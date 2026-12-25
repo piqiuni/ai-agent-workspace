@@ -59,6 +59,17 @@ export function ImageStudioTemplateModal({
       ? t('imageStudio.templates.modalEditTitle')
       : t('imageStudio.templates.modalCreateTitle');
 
+  const effectiveAspectRatio = form.aspectRatio?.trim() || '1:1';
+  const effectiveSize = form.size?.trim() || '1024x1024';
+  const aspectRatioOptions = (IMAGE_ASPECT_RATIO_PRESETS as readonly string[]).includes(
+    effectiveAspectRatio,
+  )
+    ? [...IMAGE_ASPECT_RATIO_PRESETS]
+    : [effectiveAspectRatio, ...IMAGE_ASPECT_RATIO_PRESETS];
+  const sizeOptions = (IMAGE_SIZE_PRESETS as readonly string[]).includes(effectiveSize)
+    ? [...IMAGE_SIZE_PRESETS]
+    : [effectiveSize, ...IMAGE_SIZE_PRESETS];
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.name.trim()) {
@@ -70,7 +81,15 @@ export function ImageStudioTemplateModal({
       return;
     }
     setError('');
-    onSave(form);
+    onSave(
+      form.includeAspectRatio
+        ? {
+            ...form,
+            aspectRatio: effectiveAspectRatio,
+            size: effectiveSize,
+          }
+        : form,
+    );
   };
 
   return (
@@ -204,9 +223,15 @@ export function ImageStudioTemplateModal({
                 type="checkbox"
                 data-image-studio-template-include-ratio="true"
                 checked={Boolean(form.includeAspectRatio)}
-                onChange={(e) =>
-                  setForm({ ...form, includeAspectRatio: e.target.checked })
-                }
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setForm((prev) => ({
+                    ...prev,
+                    includeAspectRatio: checked,
+                    aspectRatio: checked ? prev.aspectRatio?.trim() || '1:1' : prev.aspectRatio,
+                    size: checked ? prev.size?.trim() || '1024x1024' : prev.size,
+                  }));
+                }}
               />
               <span>{t('imageStudio.templates.includeAspectRatio')}</span>
             </label>
@@ -220,10 +245,10 @@ export function ImageStudioTemplateModal({
                   <span>{t('imageStudio.composer.aspectRatio')}</span>
                   <select
                     data-image-studio-template-aspect-select="true"
-                    value={form.aspectRatio || '1:1'}
+                    value={effectiveAspectRatio}
                     onChange={(e) => setForm({ ...form, aspectRatio: e.target.value })}
                   >
-                    {IMAGE_ASPECT_RATIO_PRESETS.map((ratio) => (
+                    {aspectRatioOptions.map((ratio) => (
                       <option key={ratio} value={ratio}>
                         {ratio}
                       </option>
@@ -235,14 +260,10 @@ export function ImageStudioTemplateModal({
                   <span>{t('imageStudio.composer.size')}</span>
                   <select
                     data-image-studio-template-size-select="true"
-                    value={
-                      (IMAGE_SIZE_PRESETS as readonly string[]).includes(form.size || '')
-                        ? form.size
-                        : '1024x1024'
-                    }
+                    value={effectiveSize}
                     onChange={(e) => setForm({ ...form, size: e.target.value })}
                   >
-                    {IMAGE_SIZE_PRESETS.map((preset) => (
+                    {sizeOptions.map((preset) => (
                       <option key={preset} value={preset}>
                         {preset}
                       </option>

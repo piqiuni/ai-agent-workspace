@@ -20,10 +20,54 @@ export interface RecapCliModelComboboxProps {
   defaultOpen?: boolean;
 }
 
-interface MenuEntry {
+export interface CliModelMenuEntry {
   kind: 'default' | 'option' | 'custom';
   value: string | null;
   option?: CliModelOption;
+}
+
+export function buildCliModelMenuEntries(
+  filteredOptions: readonly CliModelOption[],
+  trimmedValue: string,
+  hasExactMatch: boolean,
+): CliModelMenuEntry[] {
+  const entries: CliModelMenuEntry[] = [];
+  if (!trimmedValue) {
+    entries.push({ kind: 'default', value: null });
+    for (const option of filteredOptions) {
+      entries.push({ kind: 'option', value: option.id, option });
+    }
+    return entries;
+  }
+
+  if (!hasExactMatch) {
+    entries.push({ kind: 'custom', value: trimmedValue });
+    for (const option of filteredOptions) {
+      entries.push({ kind: 'option', value: option.id, option });
+    }
+    entries.push({ kind: 'default', value: null });
+    return entries;
+  }
+
+  for (const option of filteredOptions) {
+    entries.push({ kind: 'option', value: option.id, option });
+  }
+  entries.push({ kind: 'default', value: null });
+  return entries;
+}
+
+export function defaultCliModelActiveIndex(
+  entries: readonly CliModelMenuEntry[],
+  trimmedValue: string,
+): number {
+  if (!trimmedValue) return 0;
+  const exactIdx = entries.findIndex(
+    (entry) => entry.kind === 'option' && entry.value === trimmedValue,
+  );
+  if (exactIdx >= 0) return exactIdx;
+  const customIdx = entries.findIndex((entry) => entry.kind === 'custom');
+  if (customIdx >= 0) return customIdx;
+  return 0;
 }
 
 export function RecapCliModelCombobox({
@@ -66,16 +110,17 @@ export function RecapCliModelCombobox({
     [catalog.options, trimmedValue],
   );
 
-  const menuEntries = useMemo<MenuEntry[]>(() => {
-    const entries: MenuEntry[] = [{ kind: 'default', value: null }];
-    for (const option of filteredOptions) {
-      entries.push({ kind: 'option', value: option.id, option });
-    }
-    if (trimmedValue && !hasExactMatch) {
-      entries.push({ kind: 'custom', value: trimmedValue });
-    }
-    return entries;
-  }, [filteredOptions, hasExactMatch, trimmedValue]);
+  const menuEntries = useMemo<CliModelMenuEntry[]>(
+    () => buildCliModelMenuEntries(filteredOptions, trimmedValue, hasExactMatch),
+    [filteredOptions, hasExactMatch, trimmedValue],
+  );
+
+  const clampedActiveIndex =
+    menuEntries.length > 0 ? Math.min(Math.max(0, activeIndex), menuEntries.length - 1) : 0;
+  const activeOptionId =
+    open && menuEntries[clampedActiveIndex]
+      ? `${listboxId}-option-${clampedActiveIndex}`
+      : undefined;
 
   useEffect(() => {
     setActiveIndex(0);
@@ -111,28 +156,33 @@ export function RecapCliModelCombobox({
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (!open) {
+        const allEntries = buildCliModelMenuEntries(catalog.options, trimmedValue, hasExactMatch);
         setOpen(true);
         setShowAllOptions(true);
-        setActiveIndex(0);
+        setActiveIndex(defaultCliModelActiveIndex(allEntries, trimmedValue));
         return;
       }
-      setActiveIndex((idx) => (idx + 1) % Math.max(1, menuEntries.length));
+      setActiveIndex((clampedActiveIndex + 1) % Math.max(1, menuEntries.length));
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) {
+        const allEntries = buildCliModelMenuEntries(catalog.options, trimmedValue, hasExactMatch);
         setOpen(true);
         setShowAllOptions(true);
-        setActiveIndex(Math.max(0, menuEntries.length - 1));
+        setActiveIndex(Math.max(0, allEntries.length - 1));
         return;
       }
-      setActiveIndex((idx) => (idx - 1 + Math.max(1, menuEntries.length)) % Math.max(1, menuEntries.length));
+      setActiveIndex(
+        (clampedActiveIndex - 1 + Math.max(1, menuEntries.length)) %
+          Math.max(1, menuEntries.length),
+      );
       return;
     }
     if (event.key === 'Enter' && open) {
       event.preventDefault();
-      const target = menuEntries[activeIndex];
+      const target = menuEntries[clampedActiveIndex];
       if (target) selectValue(target.value);
       else setOpen(false);
       return;
@@ -179,21 +229,28 @@ export function RecapCliModelCombobox({
           aria-autocomplete="list"
           aria-expanded={open}
           aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
           aria-label={t('recap.settings.modelLabel')}
           className="recap-scope-input recap-combobox-input"
           data-recap-cli-model-input="true"
           placeholder={placeholder}
           value={rawValue}
           onFocus={() => {
+            const allEntries = buildCliModelMenuEntries(catalog.options, trimmedValue, hasExactMatch);
             setOpen(true);
             setShowAllOptions(true);
+            setActiveIndex(defaultCliModelActiveIndex(allEntries, trimmedValue));
           }}
           onChange={(event) => {
             const nextVal = event.target.value;
+            const nextTrimmed = nextVal.trim();
+            const nextExact = catalog.options.some((item) => item.id === nextTrimmed);
+            const nextFiltered = filterCliModelOptions(catalog.options, nextVal);
+            const nextEntries = buildCliModelMenuEntries(nextFiltered, nextTrimmed, nextExact);
             onChange(nextVal ? nextVal : null);
             setOpen(true);
             setShowAllOptions(false);
-            setActiveIndex(0);
+            setActiveIndex(defaultCliModelActiveIndex(nextEntries, nextTrimmed));
           }}
           onKeyDown={handleKeyDown}
         />
@@ -223,7 +280,15 @@ export function RecapCliModelCombobox({
           onClick={() => {
             setOpen((prev) => {
               const next = !prev;
-              if (next) setShowAllOptions(true);
+              if (next) {
+                const allEntries = buildCliModelMenuEntries(
+                  catalog.options,
+                  trimmedValue,
+                  hasExactMatch,
+                );
+                setShowAllOptions(true);
+                setActiveIndex(defaultCliModelActiveIndex(allEntries, trimmedValue));
+              }
               return next;
             });
             inputRef.current?.focus();
@@ -242,11 +307,12 @@ export function RecapCliModelCombobox({
           aria-label={t('recap.settings.modelListLabel', { provider: catalog.providerLabel })}
         >
           {menuEntries.map((entry, idx) => {
-            const highlighted = idx === activeIndex;
+            const optionId = `${listboxId}-option-${idx}`;
+            const highlighted = idx === clampedActiveIndex;
             if (entry.kind === 'default') {
               const selected = !trimmedValue;
               return (
-                <li key="__default__" role="option" aria-selected={selected}>
+                <li key="__default__" id={optionId} role="option" aria-selected={selected}>
                   <button
                     type="button"
                     className={`recap-combobox-option${highlighted ? ' recap-combobox-option--active' : ''}${selected ? ' recap-combobox-option--selected' : ''}`}
@@ -270,7 +336,7 @@ export function RecapCliModelCombobox({
             }
             if (entry.kind === 'custom') {
               return (
-                <li key={`__custom__:${entry.value}`} role="option" aria-selected={true}>
+                <li key={`__custom__:${entry.value}`} id={optionId} role="option" aria-selected={true}>
                   <button
                     type="button"
                     className={`recap-combobox-option${highlighted ? ' recap-combobox-option--active' : ''}`}
@@ -292,7 +358,7 @@ export function RecapCliModelCombobox({
             const opt = entry.option!;
             const selected = trimmedValue === opt.id;
             return (
-              <li key={opt.id} role="option" aria-selected={selected}>
+              <li key={opt.id} id={optionId} role="option" aria-selected={selected}>
                 <button
                   type="button"
                   className={`recap-combobox-option${highlighted ? ' recap-combobox-option--active' : ''}${selected ? ' recap-combobox-option--selected' : ''}`}

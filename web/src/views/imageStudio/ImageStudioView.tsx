@@ -289,30 +289,21 @@ export function ImageStudioView() {
   const handleSaveTemplateModal = (input: CustomImageStudioTemplateInput) => {
     if (!templateModal) return;
     if (templateModal.mode === 'edit' && templateModal.editingId) {
-      let updatedTemplate: CustomImageStudioTemplate | null = null;
-      setCustomTemplates((prev) => {
-        const next = prev.map((entry) => {
-          if (entry.id !== templateModal.editingId) return entry;
-          updatedTemplate = updateCustomImageTemplate(entry, input);
-          return updatedTemplate;
-        });
-        saveCustomImageTemplates(next);
-        return next;
-      });
-      if (updatedTemplate) {
-        setNotice(
-          t('imageStudio.templates.customUpdated', {
-            title: (updatedTemplate as CustomImageStudioTemplate).name,
-          }),
+      const existing = customTemplates.find((entry) => entry.id === templateModal.editingId);
+      if (existing) {
+        const updated = updateCustomImageTemplate(existing, input);
+        const next = customTemplates.map((entry) =>
+          entry.id === updated.id ? updated : entry,
         );
+        saveCustomImageTemplates(next);
+        setCustomTemplates(next);
+        setNotice(t('imageStudio.templates.customUpdated', { title: updated.name }));
       }
     } else {
       const created = createCustomImageTemplate(input);
-      setCustomTemplates((prev) => {
-        const next = [created, ...prev];
-        saveCustomImageTemplates(next);
-        return next;
-      });
+      const next = [created, ...customTemplates];
+      saveCustomImageTemplates(next);
+      setCustomTemplates(next);
       setNotice(t('imageStudio.templates.customCreated', { title: created.name }));
     }
     setTemplateModal(null);
@@ -323,11 +314,9 @@ export function ImageStudioView() {
     if (typeof window !== 'undefined' && !window.confirm(confirmMessage)) {
       return;
     }
-    setCustomTemplates((prev) => {
-      const next = prev.filter((entry) => entry.id !== template.id);
-      saveCustomImageTemplates(next);
-      return next;
-    });
+    const next = customTemplates.filter((entry) => entry.id !== template.id);
+    saveCustomImageTemplates(next);
+    setCustomTemplates(next);
     if (selectedTemplateId === template.id) {
       setSelectedTemplateId(null);
     }

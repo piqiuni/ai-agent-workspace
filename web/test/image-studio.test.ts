@@ -563,4 +563,22 @@ test('ImageStudio custom templates UI renders My Templates, save action, and tem
   assert.match(modalHtml, /保存自定义模板/);
   assert.match(modalHtml, /同时保存画面比例与尺寸/);
   assert.doesNotMatch(modalHtml, /⟦imageStudio\./);
+
+  const customSizeModalHtml = renderToStaticMarkup(
+    createElement(ImageStudioTemplateModal, {
+      open: true,
+      mode: 'edit',
+      initialValue: {
+        name: 'Custom Ratio Preset',
+        prompt: 'editorial scene',
+        includeAspectRatio: true,
+        aspectRatio: '21:9',
+        size: '1200x800',
+      },
+      onClose: () => {},
+      onSave: () => {},
+    }),
+  );
+  assert.match(customSizeModalHtml, /<option value="21:9" selected="">21:9<\/option>/);
+  assert.match(customSizeModalHtml, /<option value="1200x800" selected="">1200x800<\/option>/);
 });

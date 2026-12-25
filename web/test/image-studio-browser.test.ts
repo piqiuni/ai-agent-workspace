@@ -427,6 +427,23 @@ test('Image Studio templates, batch ZIP, recovery, and responsive workflows stay
     await page.locator('[data-image-studio-template-save="true"]').click();
     await templateModal.waitFor({ state: 'detached' });
     assert.match(await customCard.innerText(), /My Studio Preset v2/);
+    await page.getByText('Updated custom template “My Studio Preset v2”.').waitFor();
+
+    await page.locator('[data-image-studio-new-template="true"]').click();
+    await templateModal.waitFor();
+    await page.locator('[data-image-studio-template-name-input="true"]').fill('Blank Ratio Preset');
+    await page.locator('[data-image-studio-template-prompt-input="true"]').fill('blank ratio test');
+    await page.locator('[data-image-studio-template-include-ratio="true"]').check();
+    assert.equal(await page.locator('[data-image-studio-template-aspect-select="true"]').inputValue(), '16:9');
+    assert.equal(await page.locator('[data-image-studio-template-size-select="true"]').inputValue(), '1792x1024');
+    await page.locator('[data-image-studio-template-save="true"]').click();
+    await templateModal.waitFor({ state: 'detached' });
+    const blankRatioCard = page.locator('[data-image-studio-custom-template]').filter({ hasText: 'Blank Ratio Preset' });
+    await blankRatioCard.waitFor();
+    assert.match(await blankRatioCard.innerText(), /16:9 · 1792x1024/);
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.locator('[data-image-studio-custom-card]').filter({ hasText: 'Blank Ratio Preset' }).locator('[data-image-studio-delete-template]').click();
+    await blankRatioCard.waitFor({ state: 'detached' });
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('[data-image-studio-item="img-1"]').waitFor();
