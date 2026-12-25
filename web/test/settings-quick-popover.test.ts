@@ -138,12 +138,13 @@ test('SettingsQuickPopover renders instant controls, 8 skins, grouping toggle, 5
   assert.match(enHtml, /data-quick-locale="zh-CN"/);
   assert.match(enHtml, /aria-checked="true"[^>]*data-quick-locale="en-US"/);
 
-  // 5 middle Level-1 shortcuts wired to exact group/section targets.
+  // 6 middle Level-1 shortcuts wired to exact group/section targets.
   assert.match(enHtml, /data-quick-section="appearance"[^>]*data-target-group="general"[^>]*data-target-section="preferences"/);
   assert.match(enHtml, /data-quick-section="models"[^>]*data-target-group="provider-accounts"/);
+  assert.match(enHtml, /data-quick-section="account"[^>]*data-target-group="account"[^>]*data-target-section="account-profile"/);
   assert.match(enHtml, /data-quick-section="hosts"[^>]*data-target-group="hosts"[^>]*data-target-section="hosts"/);
   assert.match(enHtml, /data-quick-section="security"[^>]*data-target-group="security"/);
-  assert.match(enHtml, /data-quick-section="voice"[^>]*data-target-group="general"[^>]*data-target-section="voice-input"/);
+  assert.match(enHtml, /data-quick-section="voice"[^>]*data-target-group="voice"[^>]*data-target-section="voice-input"/);
 
   // Lower global utilities.
   assert.match(enHtml, /data-quick-action="command-palette"/);
@@ -165,10 +166,11 @@ test('SettingsQuickPopover renders instant controls, 8 skins, grouping toggle, 5
   );
   assert.match(zhHtml, /快捷设置/);
   assert.match(zhHtml, /外观与界面/);
-  assert.match(zhHtml, /模型与账号/);
+  assert.match(zhHtml, /AI 模型与 CLI 账号/);
+  assert.match(zhHtml, /Sovrel 账号与登录/);
   assert.match(zhHtml, /主机与连接/);
   assert.match(zhHtml, /安全与外部 MCP/);
-  assert.match(zhHtml, /语音与会议/);
+  assert.match(zhHtml, /语音与输入/);
   assert.match(zhHtml, /按机器/);
   assert.match(zhHtml, /按项目/);
   assert.match(zhHtml, /打开全部设置/);
@@ -244,8 +246,8 @@ test('Rail and WorkspaceOnlyRail remove duplicate bottom-right Settings gear whi
 });
 
 test('pending settings target helpers and SettingsDrawer open directly on target group/section', () => {
-  setPendingSettingsTarget('general', 'voice-input');
-  assert.equal(consumePendingSettingsGroup(), 'general');
+  setPendingSettingsTarget('voice', 'voice-input');
+  assert.equal(consumePendingSettingsGroup(), 'voice');
   assert.equal(consumePendingSettingsSection(), 'voice-input');
   assert.equal(consumePendingSettingsGroup(), null);
   assert.equal(consumePendingSettingsSection(), null);
@@ -266,12 +268,13 @@ test('pending settings target helpers and SettingsDrawer open directly on target
       onSignedOut: () => {},
       onNewSession: () => {},
       onDelegateTask: () => {},
-      initialGroup: 'general',
+      initialGroup: 'voice',
       initialSection: 'voice-input',
     }),
   );
-  assert.match(drawerHtml, /id="settings-group-general"[^>]*aria-selected="true"/);
+  assert.match(drawerHtml, /id="settings-group-voice"[^>]*aria-selected="true"/);
   assert.match(drawerHtml, /data-settings-section="voice-input"/);
+  assert.match(drawerHtml, /data-settings-section="voice-duplex"/);
 });
 
 test('81-settings-quick-popover.css obeys semantic tokens, zero hex/rgba literals, and is imported by components.css', () => {
@@ -482,9 +485,10 @@ test('ActivityBar gear opens SettingsQuickPopover with live instant controls, Es
     const clicks: Array<{ selector: string; expected: string }> = [
       { selector: '[data-quick-section="appearance"]', expected: 'settings:general:preferences' },
       { selector: '[data-quick-section="models"]', expected: 'settings:provider-accounts:provider-accounts' },
+      { selector: '[data-quick-section="account"]', expected: 'settings:account:account-profile' },
       { selector: '[data-quick-section="hosts"]', expected: 'settings:hosts:hosts' },
       { selector: '[data-quick-section="security"]', expected: 'settings:security:' },
-      { selector: '[data-quick-section="voice"]', expected: 'settings:general:voice-input' },
+      { selector: '[data-quick-section="voice"]', expected: 'settings:voice:voice-input' },
       { selector: '[data-quick-action="command-palette"]', expected: 'palette' },
       { selector: '[data-quick-action="shortcuts"]', expected: 'settings:shortcuts:shortcuts' },
       { selector: '[data-quick-action="open-all-settings"]', expected: 'settings::' },

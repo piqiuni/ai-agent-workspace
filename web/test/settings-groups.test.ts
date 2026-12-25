@@ -50,24 +50,29 @@ function settingsMarkup(initialGroup?: string): string {
 }
 
 test('settings groups cover every section exactly once', () => {
-  assert.equal(SETTINGS_GROUPS.length, 13);
-  assert.equal(SETTINGS_SECTION_IDS.length, 28);
+  assert.equal(SETTINGS_GROUPS.length, 14);
+  assert.equal(SETTINGS_SECTION_IDS.length, 29);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'provider-accounts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'git-worktrees'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'storage'));
+  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'voice'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'shortcuts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'devices'));
   assert.ok(SETTINGS_SECTION_IDS.includes('notifications'));
+  assert.ok(SETTINGS_SECTION_IDS.includes('voice-input'));
+  assert.ok(SETTINGS_SECTION_IDS.includes('voice-duplex'));
   assert.ok(SETTINGS_SECTION_IDS.includes('automation-policy'));
 });
 
 test('settings groups render one active tab and one panel', () => {
   const markup = settingsMarkup();
-  assert.equal((markup.match(/role="tab"/g) ?? []).length, 13);
+  assert.equal((markup.match(/role="tab"/g) ?? []).length, 14);
   assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 1);
   assert.match(markup, /aria-label="Hosts &amp; CLIs"/);
+  assert.match(markup, /aria-label="Appearance &amp; Interface"/);
+  assert.match(markup, /aria-label="Voice &amp; Input"/);
   assert.match(markup, /aria-label="Shortcuts"/);
   assert.match(markup, /aria-selected="true"/);
   assert.match(markup, /Hosts &amp; CLIs/);

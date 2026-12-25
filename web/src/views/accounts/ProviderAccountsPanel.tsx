@@ -77,7 +77,11 @@ export function ProviderAccountsPanel({
   }
 
   return (
-    <div className="provider-accounts-panel" data-testid="provider-accounts-panel">
+    <div
+      className="provider-accounts-panel"
+      data-settings-section="provider-accounts"
+      data-testid="provider-accounts-panel"
+    >
       {feedback ? (
         <div className="provider-auth-feedback" role="status">
           {feedback}

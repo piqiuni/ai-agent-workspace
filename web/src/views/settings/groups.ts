@@ -8,6 +8,7 @@ export type SettingsGroupId =
   | 'storage'
   | 'mcp-skills'
   | 'general'
+  | 'voice'
   | 'shortcuts'
   | 'quick-window'
   | 'account'
@@ -19,6 +20,8 @@ export interface SettingsGroupDefinition {
   id: SettingsGroupId;
   labelKey: MessageKey;
   descKey: MessageKey;
+  /** Optional concise clarifying sublabel shown in the settings navigation sidebar. */
+  sublabelKey?: MessageKey;
   meta: string;
   /** Stable section identifiers, one per section rendered in this group. */
   sections: readonly string[];
@@ -36,6 +39,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'provider-accounts',
     labelKey: 'settings.group.providerAccounts',
     descKey: 'settings.groupDesc.providerAccounts',
+    sublabelKey: 'settings.groupSublabel.providerAccounts',
     meta: '3',
     sections: ['provider-accounts'],
   },
@@ -71,8 +75,15 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'general',
     labelKey: 'settings.group.general',
     descKey: 'settings.groupDesc.general',
-    meta: '5',
-    sections: ['preferences', 'notifications', 'voice-input', 'automation-policy', 'account'],
+    meta: '4',
+    sections: ['preferences', 'notifications', 'automation-policy', 'account'],
+  },
+  {
+    id: 'voice',
+    labelKey: 'settings.group.voice',
+    descKey: 'settings.groupDesc.voice',
+    meta: '2',
+    sections: ['voice-input', 'voice-duplex'],
   },
   {
     id: 'shortcuts',
@@ -92,6 +103,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'account',
     labelKey: 'settings.group.account',
     descKey: 'settings.groupDesc.account',
+    sublabelKey: 'settings.groupSublabel.account',
     meta: '3',
     sections: ['account-profile', 'github-auth', 'account-sessions'],
   },

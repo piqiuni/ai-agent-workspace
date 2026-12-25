@@ -1,5 +1,5 @@
 export const account = {
-  'settings.group.account': 'Account & Sign-in',
+  'settings.group.account': 'Sovrel Account & Sign-in',
   'account.profile.heading': 'Account profile',
   'account.profile.roleAdmin': 'Administrator',
   'account.profile.roleMember': 'Member',
@@ -74,6 +74,6 @@ export const account = {
   'account.login.githubSubtitle': 'Open the GitHub verification page and enter this one-time code:',
   'account.login.githubBack': 'Back to password sign-in',
   'account.login.githubRetry': 'Request a new code',
-  'account.login.githubUnlinked': 'This GitHub account is not linked to a local user. Sign in with password first and link it in Settings → Account & Sign-in.',
+  'account.login.githubUnlinked': 'This GitHub account is not linked to a local user. Sign in with password first and link it in Settings → Sovrel Account & Sign-in.',
   'account.login.githubOAuthError': 'GitHub OAuth sign-in did not complete. Please retry or sign in with password.',
 } as const;

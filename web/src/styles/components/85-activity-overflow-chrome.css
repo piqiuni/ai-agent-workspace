@@ -38,8 +38,8 @@
   z-index: 1080;
   display: flex;
   flex-direction: column;
-  width: min(296px, calc(100vw - 68px));
-  max-height: min(520px, calc(100dvh - 32px));
+  width: min(340px, calc(100vw - 68px));
+  max-height: min(560px, calc(100dvh - 32px));
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
@@ -139,6 +139,70 @@
 .activity-more-popover__row.is-active {
   border-color: var(--accent-border);
   background: var(--surface-selected);
+}
+
+.activity-more-popover__row.is-dragging {
+  opacity: 0.55;
+}
+
+.activity-more-popover__row.is-drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.activity-more-popover__hint {
+  margin: 0;
+  padding: 2px 6px 0;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.activity-more-popover__drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 28px;
+  color: var(--faint);
+  cursor: grab;
+  flex: none;
+}
+
+.activity-more-popover__drag-handle:active {
+  cursor: grabbing;
+}
+
+.activity-more-popover__reorder {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.activity-more-popover__move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.activity-more-popover__move:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.activity-more-popover__move:disabled {
+  color: var(--disabled-text);
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .activity-more-popover__launch {

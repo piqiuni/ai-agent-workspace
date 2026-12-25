@@ -213,7 +213,7 @@ test('SettingsDrawer mounts Account & Sign-in group cleanly with all three secti
       `Expected section ${section} once in AccountPanel`,
     );
   }
-  assert.match(html, /aria-label="Account &amp; Sign-in"/);
+  assert.match(html, /aria-label="Sovrel Account &amp; Sign-in"/);
 });
 
 test('LoginView keeps password sign-in primary and renders GitHub Device Flow entry only when configured', () => {

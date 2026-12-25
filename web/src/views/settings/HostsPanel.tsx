@@ -1,9 +1,4 @@
-import { useState } from 'react';
 import {
-  Bot,
-  ChevronDown,
-  ChevronRight,
-  Copy,
   FileDown,
   Globe,
   KeyRound,
@@ -12,7 +7,6 @@ import {
   RefreshCw,
   Server,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import { IconButton, Spinner, StatusDot } from '../../components/ui';
 import {
@@ -45,6 +39,7 @@ import {
 import type { Host } from '../../lib/api';
 import { type SettingsPanelProps, shortVersion } from './view';
 import { ClaudeModeSettingsCard } from './ClaudeModeSettingsCard';
+import { RemoteAgentsDisclosure } from './RemoteAgentsDisclosure';
 import { TelemetryIntervalBar } from '../nodes/TelemetryIntervalBar';
 import { telemetryGraceMs, useTelemetryPrefs } from '../../lib/telemetryPrefs';
 import { useT } from '../../i18n/store';
@@ -52,11 +47,8 @@ import '../../i18n/settingsCatalogs';
 
 export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
-  const [agentsExpanded, setAgentsExpanded] = useState(false);
   const { prefs: telemetryPrefs, setIntervalSec, togglePaused, toggleMetric } = useTelemetryPrefs();
   const telemetryGrace = telemetryGraceMs(telemetryPrefs);
-  const showAgentsBody =
-    agentsExpanded || snapshot.agents.length > 0 || Boolean(snapshot.agentToken);
 
   return (
     <>
@@ -434,135 +426,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
         )}
       </section>
 
-      <section
-        className={`settings-section${showAgentsBody ? '' : ' settings-section--compact'}`}
-        data-settings-section="agents"
-        data-agents-collapsed={showAgentsBody ? 'false' : 'true'}
-      >
-        <div className="settings-section-head">
-          <Bot size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">{t('settings.section.agents')}</h3>
-          <span className="settings-section-count">{snapshot.agents.length}</span>
-          {!showAgentsBody ? (
-            <span className="muted settings-agents-inline-hint">
-              {t('settings.hosts.agentsCollapsedHint')}
-            </span>
-          ) : null}
-          {snapshot.agents.length === 0 && !snapshot.agentToken ? (
-            <button
-              type="button"
-              className="button button--small button--ghost settings-head-action"
-              aria-expanded={showAgentsBody}
-              data-testid="agents-collapse-toggle"
-              onClick={() => setAgentsExpanded((open) => !open)}
-            >
-              {showAgentsBody ? (
-                <ChevronDown size={12} aria-hidden="true" />
-              ) : (
-                <ChevronRight size={12} aria-hidden="true" />
-              )}
-              <span>
-                {showAgentsBody
-                  ? t('settings.hosts.agentsCollapse')
-                  : t('settings.hosts.agentsExpand')}
-              </span>
-            </button>
-          ) : null}
-        </div>
-        {showAgentsBody ? (
-          <>
-            <p className="settings-note" data-testid="agents-plain-desc">
-              {t('settings.hosts.agentsDesc')}
-            </p>
-            {snapshot.agents.length === 0 ? (
-              <div className="settings-loading">{t('settings.hosts.noAgents')}</div>
-            ) : (
-              <div className="host-list">
-                {snapshot.agents.map((agent) => (
-                  <div className="host-item" key={agent.id}>
-                    <StatusDot status={agent.online ? 'online' : 'offline'} />
-                    <div className="host-copy">
-                      <div className="host-name">{agent.name}</div>
-                      <div className="host-meta">
-                        <span className="chip">
-                          {t('settings.hosts.agentHosts', { count: agent.hosts })}
-                        </span>
-                        <span className={`chip${agent.online ? ' chip--ok' : ''}`}>
-                          {agent.online
-                            ? t('settings.hosts.agentOnline')
-                            : t('settings.hosts.agentOffline')}
-                        </span>
-                        {agent.lastSeenAt ? (
-                          <span className="muted">{formatRelative(agent.lastSeenAt)}</span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <IconButton
-                      icon={Trash2}
-                      label={t('common.action.revokeAgentNamed', { name: agent.name })}
-                      variant="danger"
-                      onClick={() => actions.setRevokeAgentFor(agent.id)}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-            {snapshot.revokeAgentFor ? (
-              <div className="confirm-bar">
-                <span>{t('settings.hosts.revokeAgentConfirm')}</span>
-                <button
-                  type="button"
-                  className="button button--small"
-                  onClick={() => actions.setRevokeAgentFor(null)}
-                >
-                  {t('common.action.cancel')}
-                </button>
-                <button
-                  type="button"
-                  className="button button--small button--danger"
-                  disabled={snapshot.busy}
-                  onClick={() => actions.revokeAgent(snapshot.revokeAgentFor!)}
-                >
-                  {t('common.action.revoke')}
-                </button>
-              </div>
-            ) : null}
-            <div className="create-agent">
-              <input
-                value={snapshot.agentName}
-                placeholder={t('settings.hosts.agentName')}
-                aria-label={t('settings.hosts.agentName')}
-                onChange={(event) => actions.setAgentName(event.target.value)}
-              />
-              <button
-                type="button"
-                className="button button--small"
-                disabled={snapshot.busy}
-                onClick={actions.createAgent}
-              >
-                <Plus size={12} aria-hidden="true" />
-                {t('common.action.createToken')}
-              </button>
-            </div>
-            {snapshot.agentToken ? (
-              <div className="agent-token">
-                <div className="agent-token-head">
-                  <span>{snapshot.agentToken.name}</span>
-                  <button
-                    type="button"
-                    className="button button--small"
-                    onClick={actions.copyToken}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    {snapshot.copied ? t('common.action.copied') : t('common.action.copy')}
-                  </button>
-                </div>
-                <code className="agent-token-value">{snapshot.agentToken.token}</code>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-      </section>
+      <RemoteAgentsDisclosure snapshot={snapshot} actions={actions} />
 
       <section className="settings-section" data-settings-section="provider-auth">
         <div className="settings-section-head">

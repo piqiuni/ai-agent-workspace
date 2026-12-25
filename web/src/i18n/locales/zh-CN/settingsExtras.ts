@@ -307,4 +307,9 @@ export const settingsExtras = {
   'settings.accounts.feedbackTierReset': '已恢复订阅等级自动探测',
   'settings.security.pairingGuidanceCode': '配对码短期且单次有效，提交后仅生成待机主确认的配对请求。',
   'settings.security.pairingGuidanceExposure': '系统不会自动创建公网入口或中继服务；远程访问仍需通过管理员配置的隧道或防火墙完成。',
+  'settings.group.voice': '语音与输入',
+  'settings.groupDesc.voice': '按住说话语音转文字、本机 Whisper CLI 探测，以及快捷小窗免提双工与 TTS 播报设置。',
+  'settings.groupSublabel.providerAccounts': 'Codex、AGY、Claude 与服务商账号',
+  'settings.groupSublabel.account': '本机登录、GitHub 与设备会话',
+  'settings.hosts.agentsAdvancedBadge': '高级：无 SSH / 内网穿透反向代理',
 } as const;

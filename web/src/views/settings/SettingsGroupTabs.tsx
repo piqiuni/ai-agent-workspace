@@ -6,9 +6,10 @@ import {
   GitBranch,
   HardDrive,
   Keyboard,
+  Mic,
+  Palette,
   Server,
   ShieldCheck,
-  SlidersHorizontal,
   Smartphone,
   UserRound,
   Users,
@@ -28,7 +29,8 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   'git-worktrees': GitBranch,
   storage: HardDrive,
   'mcp-skills': Blocks,
-  general: SlidersHorizontal,
+  general: Palette,
+  voice: Mic,
   shortcuts: Keyboard,
   'quick-window': AppWindow,
   account: UserRound,
@@ -90,7 +92,12 @@ export function SettingsGroupTabs({
               onClick={() => onSelect(group.id)}
             >
               <Icon size={16} aria-hidden="true" />
-              <span className="settings-group-label">{t(group.labelKey)}</span>
+              <span className="settings-group-text">
+                <span className="settings-group-label">{t(group.labelKey)}</span>
+                {group.sublabelKey ? (
+                  <span className="settings-group-sublabel">{t(group.sublabelKey)}</span>
+                ) : null}
+              </span>
             </button>
           );
         })}

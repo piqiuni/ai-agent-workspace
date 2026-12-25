@@ -136,6 +136,7 @@ export function ActivityCanvasHost({
             }
             onOpenWorkerInspector={onOpenWorkerInspector}
             onOpenSettings={onOpenSettings}
+            onOpenChatDelegation={() => onSelectActivity('sessions')}
           />
         )}
       />

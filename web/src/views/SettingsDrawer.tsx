@@ -44,6 +44,7 @@ import { GitWorktreesPanel } from './settings/GitWorktreesPanel';
 import { DeviceStoragePanel } from './settings/DeviceStoragePanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
+import { VoiceSettingsPanel } from './settings/VoiceSettingsPanel';
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
 import { QuickWindowSettingsPanel } from './settings/quickWindow/QuickWindowSettingsPanel';
 import { AccountPanel } from './settings/AccountPanel';
@@ -77,25 +78,26 @@ const SEARCH_ENTRIES: readonly {
   {
     group: 'provider-accounts',
     labelKey: 'settings.group.providerAccounts',
-    keywords: 'account agy gemini codex gpt oauth api key quota auto switch',
+    keywords: 'ai model cli account agy gemini codex claude gpt oauth api key relay quota auto switch',
   },
   { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
   { group: 'git-worktrees', labelKey: 'settings.group.gitWorktrees', keywords: 'git worktree branch prefix prune hook ssh remote' },
   { group: 'storage', labelKey: 'settings.group.storage', keywords: 'storage disk space cache cleanup codex claude agy paseo sovrel' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
-  { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
-  { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
+  { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'appearance interface skin theme dark light color palette' },
+  { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography density layout sidebar' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
-  { group: 'general', labelKey: 'settings.voice.heading', keywords: 'voice microphone speech stt whisper api cli local opt-in' },
+  { group: 'voice', labelKey: 'settings.voice.heading', keywords: 'voice input microphone speech stt whisper api cli local opt-in' },
+  { group: 'voice', labelKey: 'settings.voice.duplex.heading', keywords: 'voice duplex hands-free tts speech audio vad' },
   { group: 'shortcuts', labelKey: 'settings.group.shortcuts', keywords: 'shortcut keybinding hotkey keyboard ctrl alt f2 split terminal' },
   {
     group: 'quick-window',
     labelKey: 'settings.group.quickWindow',
     keywords: 'quick window hotkey shortcut temporary scratch pin float history',
   },
-  { group: 'account', labelKey: 'account.profile.heading', keywords: 'account profile password sign out user' },
+  { group: 'account', labelKey: 'account.profile.heading', keywords: 'sovrel account login profile password sign out user' },
   { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },
   { group: 'account', labelKey: 'account.sessions.heading', keywords: 'session devices active sign in' },
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
@@ -115,6 +117,7 @@ const SEARCH_TARGETS: Partial<Record<MessageKey, string>> = {
   'settings.general.typographyHeading': '#settings-ui-font-size',
   'settings.general.codeHeading': '[data-testid="code-display-settings-card"]',
   'settings.voice.heading': '[data-settings-section="voice-input"]',
+  'settings.voice.duplex.heading': '[data-settings-section="voice-duplex"]',
   'account.profile.heading': '[data-settings-section="account-profile"]',
   'account.github.heading': '[data-settings-section="github-auth"]',
   'account.sessions.heading': '[data-settings-section="account-sessions"]',
@@ -466,6 +469,8 @@ export function SettingsDrawer({
       <McpSkillsPanel key={mcpDestination.revision} initialTab={mcpDestination.tab} />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'voice' ? (
+      <VoiceSettingsPanel />
     ) : group === 'shortcuts' ? (
       <ShortcutsSettingsPanel />
     ) : group === 'quick-window' ? (
