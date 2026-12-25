@@ -1,5 +1,8 @@
 import { getUserClaudeResumeMode } from "../../db.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
+import { MentionRequestError } from "../../mentions.js";
+import { resolveBodyCitationInjection } from "../../mentions/injectContext.js";
+import type { MentionSnapshotStore } from "../../mentions/store.js";
 import type {
   ClaudeSessionInputContext,
   ClaudeSessionInputHandler,
@@ -16,6 +19,7 @@ export interface LocalClaudeSessionInputHandlerDeps {
   readonly sendMessage?: typeof sendLocalClaudeResumeMessage;
   readonly interrupt?: typeof interruptLocalClaudeResume;
   readonly resumeMode?: typeof getUserClaudeResumeMode;
+  readonly mentionStore?: MentionSnapshotStore;
 }
 
 function assertTurnResumeAvailable(
@@ -57,7 +61,21 @@ export function createLocalClaudeSessionInputHandler(
     async sendMessage(context) {
       assertTurnResumeAvailable(context, resumeMode);
       const body = context.body;
-      const text = String(body.text ?? body.prompt ?? "");
+      const rawText = String(body.text ?? body.prompt ?? "");
+      let text = rawText;
+      try {
+        const injected = resolveBodyCitationInjection(
+          context.userId,
+          body,
+          deps.mentionStore ? { store: deps.mentionStore } : undefined,
+        );
+        if (injected) text = injected.textWithContext;
+      } catch (error) {
+        if (error instanceof MentionRequestError) {
+          throw new LocalClaudeResumeError(error.message, error.status, error.code === "not_found" ? "not_found" : error.code === "conflict" ? "conflict" : "validation_failed");
+        }
+        throw error;
+      }
       const cwd =
         typeof body.cwd === "string"
           ? body.cwd
@@ -65,7 +83,7 @@ export function createLocalClaudeSessionInputHandler(
       captureTurnCheckpointSafe({
         cwd,
         sessionId: context.sessionId,
-        label: checkpointLabelFromText(text),
+        label: checkpointLabelFromText(rawText),
       });
       const result = await sendMessage({
         userId: context.userId,

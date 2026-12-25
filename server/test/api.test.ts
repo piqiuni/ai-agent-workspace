@@ -1649,8 +1649,8 @@ test("api", async (t) => {
       nativeId: claudeEntry?.nativeId,
     },
   });
-  assert.equal(claudeMention.status, 409);
-  assert.equal((claudeMention.body as { code?: string }).code, "conflict");
+  assert.equal(claudeMention.status, 200);
+  assert.match((claudeMention.body as { citation: { text: string } }).citation.text, /fixture prompt/);
 
   const claudeStateRead = await call("/api/sessions/state", {
     method: "PATCH",
@@ -5650,7 +5650,7 @@ test("api", async (t) => {
   }).hosts.find((entry) => entry.kind === "agent" && entry.providers?.includes("agy"));
   assert.ok(agyHost);
   assert.equal(agyHost.platform, "posix", "Agent hello must report its runtime platform");
-  const unsupportedAgyCitation = await call(
+  const missingAgyCitation = await call(
     `/api/hosts/${agyHost.id}/agy/conversations/agy-source/messages`,
     {
       method: "POST",
@@ -5660,13 +5660,12 @@ test("api", async (t) => {
       },
     },
   );
-  assert.equal(unsupportedAgyCitation.status, 409);
-  assert.equal((unsupportedAgyCitation.body as { code?: string }).code, "conflict");
+  assert.equal(missingAgyCitation.status, 404);
+  assert.equal((missingAgyCitation.body as { code?: string }).code, "not_found");
   assert.equal(
-    (unsupportedAgyCitation.body as { capability?: string }).capability,
+    (missingAgyCitation.body as { capability?: string }).capability,
     "citation_context",
   );
-  assert.equal((unsupportedAgyCitation.body as { support?: string }).support, "unsupported");
 
   const agyCapability = await call(`/api/providers/agy?hostId=${agyHost.id}`);
   assert.equal(agyCapability.status, 200);

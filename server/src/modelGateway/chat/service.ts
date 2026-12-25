@@ -1,4 +1,9 @@
 import type { SqliteModelEndpointRepository } from "../../db/modelGatewayRepository.js";
+import { MentionRequestError } from "../../mentions.js";
+import {
+  prependCitationContext,
+  resolveCitationContextBlock,
+} from "../../mentions/injectContext.js";
 import type { ModelEndpointService } from "../service.js";
 import { executeModelChatAttempt } from "./attemptExecutor.js";
 import { ModelChatError } from "./errors.js";
@@ -65,6 +70,10 @@ export class ModelChatService {
   private readonly now: () => number;
   private readonly newId: (kind: "assistant" | "chat" | "message" | "attempt") => string;
   private readonly eventHub: ModelChatEventHub;
+  private readonly resolveCitationContext: (
+    userId: string,
+    snapshotIds: readonly string[],
+  ) => { text: string };
   private readonly controllers = new Map<string, AbortController>();
   private readonly running = new Map<string, Promise<void>>();
 
@@ -76,6 +85,7 @@ export class ModelChatService {
     this.now = options.now ?? (() => Date.now());
     this.newId = options.newId ?? defaultModelChatId;
     this.eventHub = options.eventHub ?? new ModelChatEventHub();
+    this.resolveCitationContext = options.resolveCitationContext ?? resolveCitationContextBlock;
     this.recoverInterruptedAttempts();
   }
 
@@ -286,6 +296,7 @@ export class ModelChatService {
       input.modelId,
       input.assistantId ?? null,
       input.content,
+      ...(input.citationSnapshotIds?.length ? [input.citationSnapshotIds] : []),
     ]);
     const prior = this.store.getAttemptByOperation(userId, input.operationId);
     if (prior) return this.deduplicatedResult(userId, prior, chatId, requestHash);
@@ -301,6 +312,23 @@ export class ModelChatService {
     if (input.assistantId && !assistantRecord) assistantNotFound();
     this.validateEndpointForMessage(endpoint, input.modelId);
 
+    let deliveredContent = input.content;
+    if (input.citationSnapshotIds?.length) {
+      try {
+        const resolved = this.resolveCitationContext(userId, input.citationSnapshotIds);
+        deliveredContent = prependCitationContext(input.content, resolved.text);
+      } catch (error) {
+        if (error instanceof MentionRequestError) {
+          throw new ModelChatError(
+            error.status,
+            error.status === 404 ? "citation_not_found" : "invalid_request",
+            error.message,
+          );
+        }
+        throw error;
+      }
+    }
+
     const assistant = this.assistantSnapshot(assistantRecord);
     const now = this.clock();
     const operationId = input.operationId;
@@ -311,7 +339,7 @@ export class ModelChatService {
       id: userMessageId,
       chatId,
       role: "user",
-      content: input.content,
+      content: deliveredContent,
       attemptId,
       operationId,
       createdAt: now,

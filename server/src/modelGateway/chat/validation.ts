@@ -192,9 +192,44 @@ export function validateCreateChatInput(raw: unknown): CreateChatInput {
   return { title, assistantId };
 }
 
+function normalizeCitationSnapshotIds(
+  topLevel: unknown,
+  contextRaw: unknown,
+): string[] | null {
+  let contextIds: unknown;
+  if (contextRaw !== undefined && contextRaw !== null) {
+    if (!isPlainObject(contextRaw)) invalid("context must be an object");
+    assertAllowedKeys(contextRaw, ["citationSnapshotIds"]);
+    contextIds = contextRaw.citationSnapshotIds;
+  }
+  if (topLevel !== undefined && topLevel !== null && contextIds !== undefined && contextIds !== null) {
+    invalid("Pass citationSnapshotIds or context.citationSnapshotIds, not both");
+  }
+  const rawIds = topLevel ?? contextIds;
+  if (rawIds === undefined || rawIds === null) return null;
+  if (!Array.isArray(rawIds)) invalid("citationSnapshotIds must be an array");
+  const ids = rawIds.map((entry) => {
+    if (typeof entry !== "string") invalid("citationSnapshotIds must contain strings");
+    const trimmed = entry.trim();
+    if (!trimmed || trimmed.length > 200 || CONTROL_RE.test(trimmed)) {
+      invalid("citationSnapshotIds contains an invalid id");
+    }
+    return trimmed;
+  });
+  return ids.length > 0 ? [...new Set(ids)] : null;
+}
+
 export function validateSendMessageInput(raw: unknown): SendMessageInput {
   if (!isPlainObject(raw)) invalid("Request body must be an object");
-  assertAllowedKeys(raw, ["operationId", "content", "endpointId", "modelId", "assistantId"]);
+  assertAllowedKeys(raw, [
+    "operationId",
+    "content",
+    "endpointId",
+    "modelId",
+    "assistantId",
+    "citationSnapshotIds",
+    "context",
+  ]);
   const content = cleanText(raw.content, "content", 64_000)!;
   if (!content) invalid("content cannot be empty");
   const endpointId = cleanText(raw.endpointId, "endpointId", 80)!;
@@ -206,12 +241,17 @@ export function validateSendMessageInput(raw: unknown): SendMessageInput {
   if (raw.assistantId !== undefined && raw.assistantId !== null) {
     assistantId = normalizeAssistantId(raw.assistantId);
   }
+  const citationSnapshotIds = normalizeCitationSnapshotIds(
+    raw.citationSnapshotIds,
+    raw.context,
+  );
   return {
     operationId: normalizeOperationId(raw.operationId),
     content,
     endpointId,
     modelId,
     assistantId,
+    ...(citationSnapshotIds ? { citationSnapshotIds } : {}),
   };
 }
 

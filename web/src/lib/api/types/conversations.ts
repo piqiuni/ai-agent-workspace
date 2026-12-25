@@ -1,6 +1,8 @@
 import type { ConversationForkKind, ProviderId } from '../../../../../server/src/contracts.js';
 import type { SessionStatus, SessionSummary } from './sessions';
 
+export type MentionProviderId = ProviderId | 'paseo' | 'direct-model';
+
 export interface ConversationForkRecord {
   id: string;
   sourceConversationId: string;
@@ -110,7 +112,7 @@ export interface AgyConversation extends SessionSummary {
 export interface MentionHit {
   id: string;
   title: string;
-  provider: ProviderId;
+  provider: MentionProviderId;
   hostId: string;
   hostName: string | null;
   nativeId: string;
@@ -125,7 +127,7 @@ export interface MentionHit {
 
 export interface MentionIndexResponse {
   mentions: MentionHit[];
-  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+  warnings: Array<{ hostId: string; provider: MentionProviderId; message: string }>;
 }
 
 export interface MentionTextItem {
@@ -142,14 +144,15 @@ export interface MentionCitation {
   capturedAt: number;
   frozenAt: number | null;
   identity: {
-    providerId: ProviderId;
+    providerId: MentionProviderId;
     hostId: string;
     nativeId: string;
   };
   identityKey: string;
   source: {
-    providerId: ProviderId;
+    providerId: MentionProviderId;
     hostId: string;
+    hostName?: string | null;
     nativeId: string;
     href: string;
   };
@@ -173,7 +176,7 @@ export interface MentionCitation {
 }
 
 export interface MentionResolveInput {
-  provider: ProviderId;
+  provider: MentionProviderId;
   hostId: string;
   nativeId: string;
   identityKey?: string;

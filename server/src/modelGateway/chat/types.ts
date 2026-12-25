@@ -190,6 +190,7 @@ export interface SendMessageInput {
   endpointId: string;
   modelId: string;
   assistantId?: string | null;
+  citationSnapshotIds?: string[] | null;
 }
 
 export interface SendMessageResult {
@@ -207,6 +208,10 @@ export interface ModelChatServiceOptions {
   now?: () => number;
   newId?: (kind: "assistant" | "chat" | "message" | "attempt") => string;
   eventHub?: import("./eventHub.js").ModelChatEventHub;
+  resolveCitationContext?: (
+    userId: string,
+    snapshotIds: readonly string[],
+  ) => { text: string };
 }
 
 export type ModelChatEventListener = (event: ModelAttemptEvent) => void;

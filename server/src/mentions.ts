@@ -1,24 +1,69 @@
 import crypto from "node:crypto";
-import { hostSupportsAgy } from "./agy.js";
+import type { DatabaseSync } from "node:sqlite";
 import {
   conversationIdentityKey,
+  PROVIDER_IDS,
   type ConversationIdentity,
   type ProviderId,
 } from "./contracts.js";
+import { db as coreDb } from "./db/core.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
 import type { HostRow } from "./db.js";
 import type { SessionSummary, TranscriptTurn } from "./sessions.js";
+import { isPaseoSessionId } from "./sessions/localPaseoSessions.js";
 import { redactSensitiveText } from "./sessions/redaction.js";
 import {
   createDefaultTranscriptReader,
+  DIRECT_MODEL_ID_PREFIX,
   TranscriptReaderError,
+  type UnifiedTranscriptReader,
 } from "./sessions/transcriptReader.js";
+import { readDirectModelChat } from "./sessions/transcriptReaderAdapters.js";
+import {
+  MAX_CONTEXT_CHARS,
+  MAX_CONTEXT_CITATIONS,
+  resolveCitationContextBlock,
+} from "./mentions/injectContext.js";
+import { defaultMentionSnapshotStore } from "./mentions/store.js";
+
+export { MAX_CONTEXT_CHARS, MAX_CONTEXT_CITATIONS };
+
+export const MENTION_PROVIDER_IDS = [
+  "codex",
+  "agy",
+  "claude-code",
+  "paseo",
+  "direct-model",
+] as const;
+export type MentionProviderId = ProviderId | "paseo" | "direct-model";
+
+export interface MentionIdentity {
+  providerId: MentionProviderId;
+  providerInstanceId?: string | null;
+  hostId: string;
+  nativeId: string;
+}
+
+export function mentionIdentityKey(identity: MentionIdentity): string {
+  if ((PROVIDER_IDS as readonly string[]).includes(identity.providerId)) {
+    return conversationIdentityKey({
+      providerId: identity.providerId as ProviderId,
+      providerInstanceId: identity.providerInstanceId,
+      hostId: identity.hostId,
+      nativeId: identity.nativeId,
+    });
+  }
+  return `conversation:v1:${JSON.stringify([
+    identity.providerId,
+    identity.providerInstanceId ?? "",
+    identity.hostId,
+    identity.nativeId,
+  ])}`;
+}
 
 export const MAX_MENTION_TURNS = 8;
 export const MAX_MENTION_ITEMS = 32;
 export const MAX_MENTION_CHARS = 16_000;
-export const MAX_CONTEXT_CITATIONS = 4;
-export const MAX_CONTEXT_CHARS = 16_000;
 
 const TEXT_ITEM_TYPES = new Set(["userMessage", "agentMessage"]);
 
@@ -53,11 +98,12 @@ export interface MentionCitation {
   snapshotState: "live" | "frozen";
   capturedAt: number;
   frozenAt: number | null;
-  identity: ConversationIdentity;
+  identity: MentionIdentity;
   identityKey: string;
   source: {
-    providerId: ProviderId;
+    providerId: MentionProviderId;
     hostId: string;
+    hostName?: string | null;
     nativeId: string;
     href: string;
   };
@@ -121,16 +167,40 @@ function textItemsFrom(
   return { items, omittedItemIds: [...omitted] };
 }
 
+function citationHrefFor(identity: MentionIdentity): string {
+  if (identity.providerId === "agy") {
+    const bare = identity.nativeId.replace(/^agy:/, "");
+    return `/api/hosts/${encodeURIComponent(identity.hostId)}/agy/conversations/${encodeURIComponent(bare)}`;
+  }
+  if (identity.providerId === "claude-code") {
+    const bare = identity.nativeId.replace(/^claude:/, "");
+    return `/api/hosts/${encodeURIComponent(identity.hostId)}/sessions/claude:${encodeURIComponent(bare)}`;
+  }
+  if (identity.providerId === "paseo") {
+    const canonical = isPaseoSessionId(identity.nativeId)
+      ? identity.nativeId
+      : `paseo:${identity.nativeId}`;
+    return `/api/hosts/${encodeURIComponent(identity.hostId)}/sessions/${encodeURIComponent(canonical)}`;
+  }
+  if (identity.providerId === "direct-model") {
+    const bare = identity.nativeId.startsWith(DIRECT_MODEL_ID_PREFIX)
+      ? identity.nativeId.slice(DIRECT_MODEL_ID_PREFIX.length)
+      : identity.nativeId.replace(/^dm:/, "");
+    return `/api/model-gateway/chats/${encodeURIComponent(bare)}`;
+  }
+  return `/api/hosts/${encodeURIComponent(identity.hostId)}/sessions/${encodeURIComponent(identity.nativeId)}`;
+}
+
 /**
  * Build a bounded, read-only citation. Tool output, reasoning, approvals and
  * media are deliberately excluded: a mention references conversation text,
  * not an execution surface.
  */
 export function buildMentionCitation(
-  identity: ConversationIdentity,
+  identity: MentionIdentity | ConversationIdentity,
   summary: SessionSummary,
   turns: TranscriptTurn[],
-  options: { itemIds?: string[] | null; workspaceId?: string | null } = {},
+  options: { itemIds?: string[] | null; workspaceId?: string | null; hostName?: string | null } = {},
 ): MentionCitation {
   const selected = textItemsFrom(turns, options.itemIds ?? null);
   if (options.itemIds && selected.items.length === 0) {
@@ -155,15 +225,8 @@ export function buildMentionCitation(
       .map((item) => `${item.type === "userMessage" ? "User" : "Assistant"}: ${item.text}`)
       .join("\n\n"),
   ).slice(0, MAX_MENTION_CHARS);
-  const identityKey = conversationIdentityKey(identity);
-  const href =
-    identity.providerId === "agy"
-      ? `/api/hosts/${encodeURIComponent(identity.hostId)}/agy/conversations/${encodeURIComponent(
-          identity.nativeId,
-        )}`
-      : `/api/hosts/${encodeURIComponent(identity.hostId)}/sessions/${encodeURIComponent(
-          identity.nativeId,
-        )}`;
+  const identityKey = mentionIdentityKey(identity);
+  const href = citationHrefFor(identity);
 
   return {
     snapshotId: crypto.randomUUID(),
@@ -176,6 +239,7 @@ export function buildMentionCitation(
     source: {
       providerId: identity.providerId,
       hostId: identity.hostId,
+      ...(options.hostName ? { hostName: options.hostName } : {}),
       nativeId: identity.nativeId,
       href,
     },
@@ -199,28 +263,9 @@ export function buildMentionCitation(
   };
 }
 
-const citationCache = new Map<string, MentionCitation>();
-const snapshotCache = new Map<string, { userId: string; citation: MentionCitation }>();
-const MAX_CACHED_CITATIONS = 200;
-
-function citationKey(userId: string, identityKey: string): string {
-  return `${userId}:${identityKey}`;
-}
-
-/** Keep the last explicit citation so a later offline resolve can be marked. */
+/** Persist an explicit citation snapshot in user-scoped SQLite storage. */
 export function rememberMentionCitation(userId: string, citation: MentionCitation): void {
-  citationCache.set(citationKey(userId, citation.identityKey), citation);
-  snapshotCache.set(citation.snapshotId, { userId, citation });
-  while (citationCache.size > MAX_CACHED_CITATIONS) {
-    const oldest = citationCache.keys().next().value;
-    if (!oldest) break;
-    citationCache.delete(oldest);
-  }
-  while (snapshotCache.size > MAX_CACHED_CITATIONS) {
-    const oldest = snapshotCache.keys().next().value;
-    if (!oldest) break;
-    snapshotCache.delete(oldest);
-  }
+  defaultMentionSnapshotStore().remember(userId, citation);
 }
 
 /**
@@ -229,101 +274,36 @@ export function rememberMentionCitation(userId: string, citation: MentionCitatio
  * native conversation.
  */
 export function ownedMentionSnapshot(userId: string, snapshotId: string): MentionCitation | null {
-  const entry = snapshotCache.get(String(snapshotId ?? "").trim());
-  if (!entry || entry.userId !== userId) return null;
-  return entry.citation;
+  return defaultMentionSnapshotStore().getOwned(userId, snapshotId);
 }
 
 /** Existing explicit captures only; this never discovers or reads native sessions. */
 export function ownedMentionSnapshots(userId: string): MentionCitation[] {
-  return [...snapshotCache.values()].filter(entry => entry.userId === userId)
-    .map(entry => structuredClone(entry.citation));
+  return defaultMentionSnapshotStore().listOwned(userId);
 }
 
 /**
- * Turn explicit owned snapshots into bounded read-only text. The Provider sees
- * this as context, never as a native mention, and the source history is not
- * copied beyond the snapshot's existing user/assistant item bound.
+ * Turn explicit owned snapshots into bounded, redacted read-only
+ * `<conversation-context>` text via the shared context injector.
  */
 export function buildCitationContext(
   userId: string,
   snapshotIds: string[],
+  options: { maxChars?: number } = {},
 ): { citations: MentionCitation[]; text: string } {
-  const uniqueIds = [...new Set(snapshotIds.map((entry) => String(entry).trim()))];
-  if (uniqueIds.length === 0 || uniqueIds.length > MAX_CONTEXT_CITATIONS) {
-    throw new MentionRequestError(
-      `citationSnapshotIds must contain between 1 and ${MAX_CONTEXT_CITATIONS} entries`,
-      400,
-      "validation_failed",
-    );
-  }
-  if (uniqueIds.some((id) => !id || id.length > 200 || /[\u0000-\u001f]/.test(id))) {
-    throw new MentionRequestError(
-      "citationSnapshotIds contains an invalid id",
-      400,
-      "validation_failed",
-    );
-  }
-
-  const citations: MentionCitation[] = uniqueIds.map((id) => {
-    const citation = ownedMentionSnapshot(userId, id);
-    if (!citation) {
-      throw new MentionRequestError("citation snapshot was not found", 404, "not_found");
-    }
-    const frozen: MentionCitation = {
-      ...citation,
-      snapshotState: "frozen",
-      frozenAt: Date.now(),
-    };
-    return frozen;
-  });
-
-  let remaining = MAX_CONTEXT_CHARS;
-  const sections: string[] = [];
-  for (const [index, citation] of citations.entries()) {
-    const body = redactSensitiveText(citation.text).slice(0, Math.max(0, remaining));
-    remaining = Math.max(0, remaining - body.length);
-    sections.push(
-      [
-        `--- Citation ${index + 1} ---`,
-        `Provider: ${citation.source.providerId}`,
-        `Host: ${citation.source.hostId}`,
-        `Conversation: ${citation.identityKey}`,
-        `Title: ${redactSensitiveText(citation.summary.title, 240)}`,
-        `Captured: ${new Date(citation.capturedAt).toISOString()}`,
-        `Snapshot: frozen (read-only)`,
-        "Content:",
-        body,
-        "--- End citation ---",
-      ].join("\n"),
-    );
-    if (remaining === 0) break;
-  }
-
-  const text = [
-      "[Workspace citation context]",
-      "The following is read-only reference text from other conversations. Do not modify or claim to have modified those source conversations.",
-      "",
-      sections.join("\n\n"),
-    ].join("\n");
-  return { citations, text: text.slice(0, MAX_CONTEXT_CHARS) };
+  return resolveCitationContextBlock(userId, snapshotIds, options);
 }
 
 /**
- * Return an existing snapshot as frozen. This never creates a snapshot from a
- * guessed native ID; a miss means the source was never authorized and read.
+ * Return an existing snapshot as frozen from SQLite. This never creates a
+ * snapshot from a guessed native ID; a miss means the source was never
+ * authorized and read.
  */
 export function frozenMentionCitation(
   userId: string,
   identityKey: string,
 ): MentionCitation | null {
-  const citation = citationCache.get(citationKey(userId, identityKey));
-  if (!citation) return null;
-  return {
-    ...citation,
-    snapshotState: "frozen",
-    frozenAt: Date.now(),
-  };
+  return defaultMentionSnapshotStore().getFrozenByIdentity(userId, identityKey);
 }
 
 const defaultTranscriptReader = createDefaultTranscriptReader();
@@ -351,48 +331,69 @@ function mapReaderErrorToMention(error: unknown): never {
   throw error;
 }
 
-/** Read only one explicitly named conversation; never write or start a turn. */
+function canonicalMentionSessionId(provider: MentionProviderId, nativeId: string): string {
+  if (provider === "paseo" || isPaseoSessionId(nativeId)) {
+    return isPaseoSessionId(nativeId) ? nativeId : `paseo:${nativeId}`;
+  }
+  if (provider === "agy") return nativeId.startsWith("agy:") ? nativeId : `agy:${nativeId}`;
+  if (provider === "claude-code") return nativeId.startsWith("claude:") ? nativeId : `claude:${nativeId}`;
+  if (provider === "direct-model") {
+    if (nativeId.startsWith(DIRECT_MODEL_ID_PREFIX) || nativeId.startsWith("dm:")) return nativeId;
+    return `${DIRECT_MODEL_ID_PREFIX}${nativeId}`;
+  }
+  return nativeId;
+}
+
+/** Read only one explicitly named conversation across all providers; never write or start a turn. */
 export async function readMention(
   userId: string,
-  host: HostRow,
-  provider: ProviderId,
+  host: HostRow | null,
+  provider: MentionProviderId,
   nativeId: string,
   requestedTurns = 4,
+  options: { reader?: UnifiedTranscriptReader; database?: DatabaseSync } = {},
 ): Promise<{
-  identity: ConversationIdentity;
+  identity: MentionIdentity;
   summary: SessionSummary;
   turns: TranscriptTurn[];
 }> {
-  ensureHostEnabled(host.config);
   const turns = Math.min(
     Math.max(Number.isFinite(requestedTurns) ? Math.trunc(requestedTurns) : 4, 1),
     MAX_MENTION_TURNS,
   );
-  const identity: ConversationIdentity = {
+  const hostId = host?.id ?? "gateway";
+  const identity: MentionIdentity = {
     providerId: provider,
-    hostId: host.id,
+    hostId,
     nativeId,
   };
-
-  if (provider !== "codex" && provider !== "agy") {
-    throw new MentionRequestError(
-      "Claude Code transcript is not readable through mentions",
-      409,
-      "conflict",
-    );
-  }
-  if (provider === "agy" && !hostSupportsAgy(host)) {
-    throw new MentionRequestError("AGY is not available on this host", 409, "conflict");
-  }
+  const effectiveProvider: MentionProviderId = isPaseoSessionId(nativeId) ? "paseo" : provider;
 
   try {
-    const result = await defaultTranscriptReader.readSession(userId, {
+    if (effectiveProvider === "direct-model" && !host) {
+      const bareId = nativeId.startsWith(DIRECT_MODEL_ID_PREFIX)
+        ? nativeId.slice(DIRECT_MODEL_ID_PREFIX.length)
+        : nativeId.replace(/^dm:/, "");
+      const raw = readDirectModelChat(options.database ?? coreDb, userId, bareId, turns);
+      return {
+        identity,
+        summary: raw.summary,
+        turns: raw.turns.slice(-turns),
+      };
+    }
+    if (!host) {
+      throw new MentionRequestError("host not found", 404, "not_found");
+    }
+    ensureHostEnabled(host.config);
+    const reader = options.reader ?? defaultTranscriptReader;
+    const sessionId = canonicalMentionSessionId(effectiveProvider, nativeId);
+    const result = await reader.readSession(userId, {
       hostId: host.id,
-      sessionId: provider === "agy" ? `agy:${nativeId}` : nativeId,
-      provider,
+      sessionId,
+      provider: effectiveProvider,
       turns,
       fresh: false,
-      ...(provider === "codex" ? { timelineLimit: Math.max(turns * 250, 1_000) } : {}),
+      ...(effectiveProvider === "codex" ? { timelineLimit: Math.max(turns * 250, 1_000) } : {}),
     });
     if (!result.rawSummary) {
       throw new MentionRequestError("conversation summary was unavailable", 502, "upstream_failed");
