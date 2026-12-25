@@ -3,7 +3,7 @@ import { Archive, ChevronDown, ChevronRight, Folder, FolderKanban, FolderOpen, F
 import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
 import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
-import type { SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
+import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
 import { useAppearanceStudioPrefs, type SidebarGrouping } from '../../lib/uiAppearancePrefs';
 import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
 import { EmptyState, IconButton, StatusDot } from '../../components/ui';
@@ -11,6 +11,7 @@ import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
 import { NoProjectWorkspaceGroup } from '../../components/rail/NoProjectWorkspaceGroup';
 import { ProjectFirstWorkspaceCards } from '../../components/rail/ProjectFirstWorkspaceTree';
+import { HostWarningPopover } from '../../components/rail/HostWarningPopover';
 import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from '../../components/rail/railTreeStorage';
 import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
 import { useT } from '../../i18n/store';
@@ -119,6 +120,7 @@ export interface WorkspaceOnlyRailProps {
   initialFilter?: string;
   onHostFilter: (value: string) => void;
   onRetrySessions: () => void;
+  onRetryHost?: (hostId: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -166,6 +168,7 @@ export function WorkspaceOnlyRail({
   initialFilter = '',
   onHostFilter,
   onRetrySessions,
+  onRetryHost,
   onSelectWorkspace,
   onNewSessionForWorkspace,
   onManageWorkspace,
@@ -205,6 +208,7 @@ export function WorkspaceOnlyRail({
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
+  const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
 
   const hostNodes = useMemo(
@@ -652,6 +656,7 @@ export function WorkspaceOnlyRail({
               const { host, workspaces: managed, unmanaged } = hostNode;
               const collapsed = !filtering && collapsedHosts.has(host.id);
               const unmanagedOpen = filtering || expandedUnmanaged.has(host.id);
+              const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
 
               return (
                 <section
@@ -679,6 +684,7 @@ export function WorkspaceOnlyRail({
                       <StatusDot status={host.status} />
                       <span className="ws-rail-host__name">{host.name}</span>
                     </button>
+                    {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="right" /> : null}
                     <IconButton
                       className="ws-rail-host__add"
                       icon={FolderPlus}
@@ -751,19 +757,6 @@ export function WorkspaceOnlyRail({
             })}
           </div>
         )}
-
-        {indexWarning && !loadingSessions ? (
-          <div className="rail-loading" title={indexWarning.detail}>
-            <span>{indexWarning.summary}</span>
-            <button
-              type="button"
-              className="button button--small"
-              onClick={onRetrySessions}
-            >
-              {t('rail.empty.retry')}
-            </button>
-          </div>
-        ) : null}
       </div>
 
       <footer className="rail-foot rail-hostbar" aria-label={t('common.label.hostStatus')}>
@@ -786,6 +779,7 @@ export function WorkspaceOnlyRail({
         ) : (
           <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
+        <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
         <IconButton
           icon={Settings}

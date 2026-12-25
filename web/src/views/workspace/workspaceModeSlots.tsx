@@ -81,6 +81,7 @@ export function buildWorkspaceModeSlots(
     indexWarning: railProps.indexWarning,
     onHostFilter: railProps.onHostFilter,
     onRetrySessions: railProps.onRetrySessions,
+    onRetryHost: railProps.onRetryHost,
     onSelectWorkspace: input.onSelectWorkspace,
     onSelectTaskWorkspace: input.onSelectTaskWorkspace,
     onNewSessionForTaskWorkspace: input.onNewSessionForTaskWorkspace,

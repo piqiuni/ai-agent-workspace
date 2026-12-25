@@ -12,13 +12,10 @@ import { normalizeSessionOwnership } from '../../lib/readonlySession';
 import { resolveSessionMark } from '../../lib/sessionStatus';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import type { SidebarGrouping } from '../../lib/uiAppearancePrefs';
+import type { SessionIndexHostWarning } from '../../lib/sessionIndexWarnings';
 import { IconButton, StatusDot } from '../ui';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
-import {
-  AgentProviderBadge,
-  resolveAgentProvider,
-  tagToneIndex,
-} from '../AgentProviderBadge';
+import { AgentProviderBadge, resolveAgentProvider, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
@@ -26,12 +23,8 @@ import { partitionWorkspaceNodes } from '../../lib/standaloneWorkspaces';
 import { NoProjectWorkspaceGroup } from './NoProjectWorkspaceGroup';
 import { WorkspaceTreeRow } from './WorkspaceTreeRow';
 import { ProjectFirstWorkspaceTree } from './ProjectFirstWorkspaceTree';
-import {
-  COLLAPSED_PROJECTS_KEY,
-  loadCollapsedSet,
-  saveCollapsedSet,
-  toggled,
-} from './railTreeStorage';
+import { HostWarningPopover } from './HostWarningPopover';
+import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './railTreeStorage';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
 
@@ -53,11 +46,7 @@ export interface PaseoHostTreeProps {
   onToggleWorkspace?: (workspaceKey: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onSelectSession?: (hostId: string, sessionId: string) => void;
-  onOpenSessionInNewTab?: (
-    hostId: string,
-    sessionId: string,
-    workspaceKey: string,
-  ) => void;
+  onOpenSessionInNewTab?: (hostId: string, sessionId: string, workspaceKey: string) => void;
   onAddWorkspace: (host: Host) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -66,6 +55,9 @@ export interface PaseoHostTreeProps {
   onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
   onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenSettings?: () => void;
+  hostWarnings?: readonly SessionIndexHostWarning[];
+  onRetryHost?: (hostId: string) => void;
+  onRetryAllWarnings?: () => void;
 }
 
 export function visibleWorkspaceSessions(
@@ -323,6 +315,7 @@ export function PaseoHostTree({
   onToggleWorkspacePin,
   onRequestArchiveWorkspace,
   onOpenSettings,
+  hostWarnings = [], onRetryHost, onRetryAllWarnings,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
@@ -466,6 +459,7 @@ export function PaseoHostTree({
         const { host, workspaces, unmanaged } = hostNode;
         const hostCollapsed = collapsedHosts.has(host.id);
         const unmanagedOpen = expandedUnmanaged.has(host.id);
+        const hostWarning = hostWarnings.find((entry) => entry.hostId === host.id);
 
         return (
           <section
@@ -491,6 +485,7 @@ export function PaseoHostTree({
                 <StatusDot status={host.status} />
                 <span className="paseo-host__name">{host.name}</span>
               </button>
+              {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetryAllWarnings} placement="right" /> : null}
               <IconButton
                 className="paseo-host__add"
                 icon={FolderPlus}
