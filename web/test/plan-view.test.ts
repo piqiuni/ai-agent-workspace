@@ -223,3 +223,17 @@ test('72-m5-plan.css obeys CSS token, zero-literal, zero-static-transition, and 
   assert.equal(/\b(?:rgb|hsl)a?\s*\(/i.test(css), false, 'rgb/hsl literal found');
   assert.equal(/\btransition\s*:/i.test(css), false, 'static transition found');
 });
+
+test('87-plan-board-upgrade.css and milestones.css obey CSS token, zero-literal, zero-static-transition, and <= 800 line rules', () => {
+  for (const rel of [
+    'src/styles/components/87-plan-board-upgrade.css',
+    'src/views/plan/milestones.css',
+  ]) {
+    const css = readFileSync(join(ROOT, rel), 'utf8');
+    const lines = css.split(/\r?\n/).length;
+    assert.ok(lines <= 800, `${rel} has ${lines} lines`);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(css), false, `${rel}: hex literal found`);
+    assert.equal(/\b(?:rgb|hsl)a?\s*\(/i.test(css), false, `${rel}: rgb/hsl literal found`);
+    assert.equal(/\btransition\s*:/i.test(css), false, `${rel}: static transition found`);
+  }
+});

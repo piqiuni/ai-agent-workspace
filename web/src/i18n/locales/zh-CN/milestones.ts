@@ -44,4 +44,10 @@ export const milestones = {
   'pm.milestones.schedule.unscheduled': '无日期',
   'pm.milestones.schedule.scheduled': '已排期',
   'pm.milestones.schedule.overdue': '已逾期',
+  'pm.milestones.progressLabel': '完成 {pct}%',
+  'pm.milestones.doneCount': '{count} 已完成',
+  'pm.milestones.remainingCount': '{count} 剩余',
+  'pm.milestones.blockedCount': '{count} 受阻',
+  'pm.milestones.cancelledCount': '{count} 已取消',
+  'pm.milestones.blockedAttention': '存在受阻项需要处理',
 } as const;

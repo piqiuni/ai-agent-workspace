@@ -44,4 +44,10 @@ export const milestones = {
   'pm.milestones.schedule.unscheduled': 'Undated',
   'pm.milestones.schedule.scheduled': 'Scheduled',
   'pm.milestones.schedule.overdue': 'Overdue',
+  'pm.milestones.progressLabel': '{pct}% complete',
+  'pm.milestones.doneCount': '{count} done',
+  'pm.milestones.remainingCount': '{count} remaining',
+  'pm.milestones.blockedCount': '{count} blocked',
+  'pm.milestones.cancelledCount': '{count} cancelled',
+  'pm.milestones.blockedAttention': 'Blocked items need attention',
 } as const;
