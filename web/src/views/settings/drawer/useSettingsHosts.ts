@@ -24,6 +24,7 @@ import {
   telemetryRequestTtlMs,
   useTelemetryPrefs,
 } from '../../../lib/telemetryPrefs';
+import { createTelemetryPoller } from '../../../lib/telemetryPolling';
 import type { Translator } from '../../../i18n/store';
 import { messageOf } from './helpers';
 
@@ -51,7 +52,8 @@ export function useSettingsHosts({
   const [providerAuthError, setProviderAuthError] = useState('');
   // Probe and toggle results replace the prop snapshot they were based on.
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
-  // A later sample supersedes an older one; stale batches never overwrite rows.
+  // Single-flight guard prevents overlapping telemetry batches from piling up.
+  const resourceInFlightRef = useRef<Promise<void> | null>(null);
   const resourceRun = useRef(0);
   const { prefs: telemetryPrefs } = useTelemetryPrefs();
   const telemetryTtlMs = telemetryRequestTtlMs(telemetryPrefs);
@@ -100,47 +102,59 @@ export function useSettingsHosts({
 
   const sampleResources = useCallback(
     async (fresh = false) => {
+      if (resourceInFlightRef.current) {
+        if (!fresh) return resourceInFlightRef.current;
+        await resourceInFlightRef.current;
+      }
       const targets = telemetryTargets(displayHostsRef.current);
       if (targets.length === 0) return;
       const run = ++resourceRun.current;
       setSamplingResources(true);
-      try {
-        for (const group of batchItems(targets, 2)) {
-          const results = await Promise.all(
-            group.map(async (id): Promise<[string, HostTelemetry | null]> => {
-              try {
-                return [
-                  id,
-                  (await api.hostTelemetry(id, { fresh, ttlMs: telemetryTtlMs })).telemetry,
-                ];
-              } catch {
-                return [id, null];
-              }
-            }),
-          );
-          if (run !== resourceRun.current) return;
-          setTelemetry((known) => {
-            const next = { ...known };
-            for (const [id, sample] of results) next[id] = sample;
-            return next;
-          });
+      const task = (async () => {
+        try {
+          for (const group of batchItems(targets, 2)) {
+            const results = await Promise.all(
+              group.map(async (id): Promise<[string, HostTelemetry | null]> => {
+                try {
+                  return [
+                    id,
+                    (await api.hostTelemetry(id, { fresh, ttlMs: telemetryTtlMs })).telemetry,
+                  ];
+                } catch {
+                  return [id, null];
+                }
+              }),
+            );
+            if (run !== resourceRun.current) return;
+            setTelemetry((known) => {
+              const next = { ...known };
+              for (const [id, sample] of results) next[id] = sample;
+              return next;
+            });
+          }
+        } finally {
+          if (run === resourceRun.current) setSamplingResources(false);
         }
+      })();
+      resourceInFlightRef.current = task;
+      try {
+        await task;
       } finally {
-        if (run === resourceRun.current) setSamplingResources(false);
+        if (resourceInFlightRef.current === task) {
+          resourceInFlightRef.current = null;
+        }
       }
     },
     [telemetryTtlMs],
   );
 
-  // Auto-sample telemetry on mount and keep it fresh while the drawer is open.
+  // Auto-sample telemetry on mount, pause in hidden tabs, and keep single-flight.
   useEffect(() => {
-    void sampleResources(false);
-    if (telemetryPollMs === null) return undefined;
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void sampleResources(false);
-    }, telemetryPollMs);
-    return () => window.clearInterval(timer);
+    const poller = createTelemetryPoller({
+      intervalMs: telemetryPollMs,
+      poll: () => sampleResources(false),
+    });
+    return () => poller.dispose();
   }, [hostRevisionKey, telemetryPollMs, sampleResources]);
 
   const refreshProviderAuth = async (hostIds?: string[]) => {

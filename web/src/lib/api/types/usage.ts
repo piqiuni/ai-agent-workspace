@@ -31,6 +31,8 @@ export interface UsageSpeedBucket {
   concurrency: number;
 }
 
+export type UsageSpeedActivityState = 'streaming' | 'thinking' | 'idle';
+
 export interface UsageSpeedSessionItem {
   hostId: string;
   hostName: string;
@@ -38,6 +40,7 @@ export interface UsageSpeedSessionItem {
   sessionId: string;
   model: string | null;
   active: boolean;
+  activityState?: UsageSpeedActivityState;
   currentTps: number;
   outputTokens60s: number;
   totalTokens60s: number;
@@ -57,6 +60,8 @@ export interface UsageSpeedHostItem {
 export interface UsageSpeedSnapshot {
   generatedAt: number;
   activeConcurrency: number;
+  streamingConcurrency?: number;
+  thinkingConcurrency?: number;
   currentTps: number;
   peakTps60s: number;
   avgTps60s: number;

@@ -23,6 +23,8 @@ import { classifySshStderr } from "../sshFailure.js";
 import { observeCodexNotification, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
 import { resolveSshCodexBinary, withSshCodexLookup } from "../provider-probe.js";
+import { recordCodexNotificationSpeed } from "../usage/liveTurnSpeedSource.js";
+import { clearHostActiveSpeedSessions } from "../usage/speedTracker.js";
 import {
   hasHostCapabilityRevocation,
   nextHostCapabilityTimestamp,
@@ -483,6 +485,7 @@ export class HostConnection {
       }
       this.observedReplay.emit(observed);
     }
+    recordCodexNotificationSpeed(this.host, notification);
     this.emit(notification);
   }
 
@@ -595,6 +598,7 @@ export class HostConnection {
             if (getHost(this.host.userId, this.host.id)) {
               markHostTurnActivityUnknown(this.host.userId, this.host.id);
             }
+            clearHostActiveSpeedSessions(this.host.userId, this.host.id, "codex");
           } catch (error) {
             // Activity cleanup is best-effort and must not alter transport state.
             logManagedDiagnostic(`turn_activity_unknown_failed code=${managedDiagnosticCode(error)}`);

@@ -8,6 +8,7 @@ import {
   formatTelemetryGpuCards,
   formatTelemetryGpuSummary,
   formatUptimeDuration,
+  type TelemetryGpuCardItem,
 } from '../../lib/environmentsSummary';
 import type { TelemetryVisibleMetrics } from '../../lib/telemetryPrefs';
 import { formatBytes } from '../../lib/format';
@@ -26,6 +27,7 @@ function meterToneClass(percent: number): string {
 
 interface MetricTileProps {
   tileKey: string;
+  slotKey?: 'cpu' | 'gpu' | 'memory' | 'disk' | 'network';
   label: string;
   value: string;
   percent: number | null;
@@ -38,6 +40,7 @@ interface MetricTileProps {
 
 function MetricTile({
   tileKey,
+  slotKey,
   label,
   value,
   percent,
@@ -53,6 +56,7 @@ function MetricTile({
         className ? ` ${className}` : ''
       }${empty ? ' nodes-clean-metric--empty' : ''}`}
       data-metric-tile={tileKey}
+      data-metric-slot={slotKey}
     >
       <div className="nodes-metric__head">
         <span className="nodes-metric__label">{label}</span>
@@ -89,6 +93,87 @@ function MetricTile({
           {thermalsLabel}
         </span>
       ) : null}
+    </div>
+  );
+}
+
+interface MultiGpuSlotTileProps {
+  cards: TelemetryGpuCardItem[];
+}
+
+/**
+ * Issue 612: Merges multi-GPU hosts (e.g. dual-GPU servers) into the single GPU
+ * slot using compact stacked per-GPU bars so single-GPU, multi-GPU, and no-GPU
+ * host cards keep a strictly aligned 5-slot structure and identical tile height.
+ */
+function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
+  const { t } = useT();
+  const validPercents = cards
+    .map((card) => card.percent ?? card.barPercent)
+    .filter((value): value is number => value !== null);
+  const peakPercent = validPercents.length > 0 ? Math.max(...validPercents) : null;
+  const headerValue =
+    peakPercent !== null
+      ? `${peakPercent}%`
+      : t('shell.nodes.hosts.gpuMultiCount', { count: cards.length });
+
+  return (
+    <div
+      className="nodes-metric nodes-clean-metric nodes-clean-metric--gpu-multi"
+      data-metric-tile="gpu"
+      data-metric-slot="gpu"
+      data-gpu-multi="true"
+      data-gpu-count={cards.length}
+    >
+      <div className="nodes-metric__head">
+        <span className="nodes-metric__label">
+          {t('shell.nodes.hosts.metricGpu')}
+          <span className="nodes-clean-gpu-count">
+            {t('shell.nodes.hosts.gpuMultiCount', { count: cards.length })}
+          </span>
+        </span>
+        <span className="nodes-metric__value">{headerValue}</span>
+      </div>
+      <div className="nodes-clean-gpu-stack">
+        {cards.map((card) => {
+          const rowTitle = [
+            `${card.title} ${card.modelName}`,
+            card.valueLabel,
+            card.vramLabel,
+            card.thermalsLabel,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          const metaParts = [card.vramLabel, card.thermalsLabel].filter(Boolean);
+          return (
+            <div
+              key={card.key}
+              className="nodes-clean-gpu-row"
+              data-gpu-row={card.index}
+              title={rowTitle}
+            >
+              <div className="nodes-clean-gpu-row__head">
+                <span className="nodes-clean-gpu-row__id">{card.title}</span>
+                <span className="nodes-clean-gpu-row__model">{card.modelName}</span>
+                <span className="nodes-clean-gpu-row__val">{card.valueLabel}</span>
+              </div>
+              <div className="nodes-clean-gpu-row__bar">
+                {card.barPercent !== null ? (
+                  <div
+                    className={meterToneClass(card.barPercent)}
+                    style={{ width: `${card.barPercent}%` }}
+                  />
+                ) : null}
+              </div>
+              {metaParts.length > 0 ? (
+                <span className="nodes-clean-gpu-row__meta" title={metaParts.join(' · ')}>
+                  {metaParts.join(' · ')}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -130,15 +215,31 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
     netDetailParts.length > 0
       ? netDetailParts.join(' · ')
       : t('shell.nodes.hosts.metricWaiting');
+  const hasLoadFallback = !hasTrafficValues && !bandwidthLabel && sample?.load1 != null;
+  const loadPercent =
+    hasLoadFallback && sample?.load1 != null && sample.cpuCount && sample.cpuCount > 0
+      ? clampPercent((sample.load1 / sample.cpuCount) * 100)
+      : null;
+  const loadDetailParts = [
+    sample?.cpuCount ? t('shell.nodes.hosts.cores', { count: sample.cpuCount }) : null,
+    sample?.uptimeSec != null
+      ? t('shell.nodes.hosts.uptimeLabel', {
+          value: formatUptimeDuration(sample.uptimeSec, t),
+        })
+      : null,
+  ].filter(Boolean);
   const swapPercent = sample?.swap ? clampPercent(sample.swap.percent) : null;
   const hasUptime = sample?.uptimeSec != null;
   const hasSwap = Boolean(sample?.swap);
 
+  const singleGpuCard = gpuCards.length === 1 ? gpuCards[0]! : null;
+
   return (
-    <div className="nodes-metrics-grid nodes-clean-metrics">
+    <div className="nodes-metrics-grid nodes-clean-metrics" data-metrics-layout="5-slot">
       {metrics.cpu ? (
         <MetricTile
           tileKey="cpu"
+          slotKey="cpu"
           label={t('shell.nodes.hosts.metricCpu')}
           value={cpuPercent === null ? t('shell.nodes.hosts.metricEmpty') : `${cpuPercent}%`}
           percent={cpuPercent}
@@ -147,24 +248,25 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
         />
       ) : null}
 
-      {metrics.gpuPerCard && gpuCards.length > 0 ? (
-        gpuCards.map((card) => (
-          <MetricTile
-            key={card.key}
-            tileKey={card.key}
-            label={card.title}
-            value={card.valueLabel}
-            percent={card.barPercent}
-            detail={card.detailLabel}
-            className={`nodes-clean-metric--gpu-card${
-              card.thermalsLabel ? ' nodes-clean-metric--gpu-thermals' : ''
-            }`}
-            thermalsLabel={card.thermalsLabel}
-          />
-        ))
+      {metrics.gpuPerCard && gpuCards.length > 1 ? (
+        <MultiGpuSlotTile cards={gpuCards} />
+      ) : singleGpuCard ? (
+        <MetricTile
+          tileKey="gpu"
+          slotKey="gpu"
+          label={singleGpuCard.title}
+          value={singleGpuCard.valueLabel}
+          percent={singleGpuCard.barPercent}
+          detail={singleGpuCard.detailLabel}
+          className={`nodes-clean-metric--gpu-card${
+            singleGpuCard.thermalsLabel ? ' nodes-clean-metric--gpu-thermals' : ''
+          }`}
+          thermalsLabel={singleGpuCard.thermalsLabel}
+        />
       ) : (
         <MetricTile
           tileKey="gpu"
+          slotKey="gpu"
           label={t('shell.nodes.hosts.metricGpu')}
           value={
             gpuSummary.state === 'unavailable'
@@ -185,6 +287,7 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
       {metrics.memory ? (
         <MetricTile
           tileKey="memory"
+          slotKey="memory"
           label={t('shell.nodes.hosts.metricMemory')}
           value={memPercent === null ? t('shell.nodes.hosts.metricEmpty') : `${memPercent}%`}
           percent={memPercent}
@@ -200,6 +303,7 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
       {metrics.disk ? (
         <MetricTile
           tileKey="disk"
+          slotKey="disk"
           label={t('shell.nodes.hosts.metricDisk')}
           value={diskPercent === null ? t('shell.nodes.hosts.metricEmpty') : `${diskPercent}%`}
           percent={diskPercent}
@@ -217,6 +321,7 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
           <div
             className="nodes-metric nodes-clean-metric nodes-clean-metric--network nodes-clean-metric--network-traffic"
             data-metric-tile="network"
+            data-metric-slot="network"
           >
             <div className="nodes-metric__head">
               <span className="nodes-metric__label">{t('shell.nodes.hosts.metricNetwork')}</span>
@@ -242,9 +347,24 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
               {netDetailLabel}
             </span>
           </div>
+        ) : hasLoadFallback ? (
+          <MetricTile
+            tileKey="network"
+            slotKey="network"
+            label={t('shell.nodes.hosts.metricLoad')}
+            value={sample!.load1!.toFixed(2)}
+            percent={loadPercent}
+            detail={
+              loadDetailParts.length > 0
+                ? loadDetailParts.join(' · ')
+                : t('shell.nodes.hosts.load', { value: sample!.load1!.toFixed(2) })
+            }
+            className="nodes-clean-metric--network"
+          />
         ) : (
           <MetricTile
             tileKey="network"
+            slotKey="network"
             label={t('shell.nodes.hosts.metricNetwork')}
             value={bandwidthLabel ?? t('shell.nodes.hosts.metricEmpty')}
             percent={null}

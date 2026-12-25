@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { desktopBridge } from './desktop';
 
-export type TelemetryIntervalSec = 5 | 10 | 15 | 30 | 60 | 0;
+export type TelemetryIntervalSec = 1 | 2 | 5 | 10 | 15 | 30 | 60 | 0;
 
 export const TELEMETRY_INTERVAL_OPTIONS: readonly TelemetryIntervalSec[] = [
-  5, 10, 15, 30, 60, 0,
+  1, 2, 5, 10, 15, 30, 60, 0,
 ];
 export const TELEMETRY_DEFAULT_INTERVAL_SEC: TelemetryIntervalSec = 15;
+export const TELEMETRY_HIGH_FREQ_WARN_THRESHOLD_SEC = 3;
+
+export function isTelemetryIntervalHighFrequency(intervalSec: TelemetryIntervalSec): boolean {
+  return intervalSec > 0 && intervalSec < TELEMETRY_HIGH_FREQ_WARN_THRESHOLD_SEC;
+}
 
 export interface TelemetryVisibleMetrics {
   cpu: boolean;
@@ -77,6 +82,8 @@ function writeStorage(key: string, value: string): void {
 function normalizeIntervalSec(raw: unknown): TelemetryIntervalSec {
   const numeric = typeof raw === 'number' ? raw : Number(raw);
   if (
+    numeric === 1 ||
+    numeric === 2 ||
     numeric === 5 ||
     numeric === 10 ||
     numeric === 15 ||
@@ -160,6 +167,7 @@ export function telemetryPollingIntervalMs(prefs: TelemetryPrefs): number | null
  */
 export function telemetryRequestTtlMs(prefs: TelemetryPrefs): number {
   if (prefs.intervalSec <= 0) return 60_000;
+  if (prefs.intervalSec < 10) return Math.max(1_000, prefs.intervalSec * 2_000);
   return Math.max(20_000, Math.min(120_000, prefs.intervalSec * 2_000));
 }
 

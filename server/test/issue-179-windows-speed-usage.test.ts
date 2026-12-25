@@ -31,11 +31,16 @@ const { buildLocalAgyResumeCommand, sendLocalAgyResumeMessage } = await import(
 );
 const { buildLocalClaudeResumeCommand } = await import("../src/providers/claude/resumeTypes.js");
 const {
+  clearHostActiveSpeedSessions,
   getSpeedSnapshot,
   recordSpeedEvent,
   resetSpeedTracker,
   subscribeSpeedEvents,
 } = await import("../src/usage/speedTracker.js");
+const {
+  recordCodexNotificationSpeed,
+  registerDefaultLiveSpeedProviders,
+} = await import("../src/usage/liveTurnSpeedSource.js");
 const { recordEphemeralNotificationMetrics } = await import(
   "../src/providers/codex/ephemeralEvents.js"
 );
@@ -408,4 +413,118 @@ test("collectorAgy prefers transcript_full.jsonl and notifySessionUsageChanged +
   const overviewAfterForce = buildUsageOverview(user.id, { range: "all" });
   assert.equal(overviewAfterForce.totals.inputTokens, 700);
   assert.equal(overviewAfterForce.totals.outputTokens, 150);
+});
+
+test("#612 speedTracker keeps thinking/executing sessions active past 15s, fuses turn_activity, streams tok/s, and returns cleanly to idle", () => {
+  resetSpeedTracker();
+  registerDefaultLiveSpeedProviders();
+  const user = dbMod.createUser({
+    id: "user-speed-612",
+    username: "speed-user-612",
+    passwordHash: authMod.hashPassword("pass-612"),
+    role: "member",
+  });
+  const host = dbMod.insertHost(user.id, "host-speed-612", {
+    name: "Remote GPU Node",
+    kind: "local",
+    codexHome,
+    enabled: true,
+  });
+
+  const t0 = 1_800_000_000_000;
+
+  // 1. Active thinking/tool execution without fresh tokens stays active well beyond old 15s TTL.
+  recordSpeedEvent({
+    userId: user.id,
+    hostId: host.id,
+    hostName: host.config.name,
+    provider: "agy",
+    sessionId: "agy:thinking-session",
+    model: "gemini-4-neon",
+    active: true,
+    activeReason: "thinking",
+    timestamp: t0,
+  });
+
+  const thinkingSnap = getSpeedSnapshot(user.id, t0 + 45_000);
+  assert.equal(thinkingSnap.activeConcurrency, 1, "active thinking turn must not drop to 0 after 15s");
+  assert.equal(thinkingSnap.thinkingConcurrency, 1);
+  assert.equal(thinkingSnap.streamingConcurrency, 0);
+  assert.equal(thinkingSnap.currentTps, 0);
+  assert.equal(thinkingSnap.slowdownDetected, false, "thinking with zero tokens must not flag slowdown");
+  assert.equal(thinkingSnap.activeSessions[0]?.activityState, "thinking");
+
+  // 2. Streaming token deltas report live tok/s and activityState = "streaming".
+  recordSpeedEvent({
+    userId: user.id,
+    hostId: host.id,
+    hostName: host.config.name,
+    provider: "agy",
+    sessionId: "agy:thinking-session",
+    model: "gemini-4-neon",
+    deltaOutputTokens: 250,
+    active: true,
+    timestamp: t0 + 46_000,
+  });
+  const streamingSnap = getSpeedSnapshot(user.id, t0 + 48_000);
+  assert.equal(streamingSnap.activeConcurrency, 1);
+  assert.equal(streamingSnap.streamingConcurrency, 1);
+  assert.equal(streamingSnap.thinkingConcurrency, 0);
+  assert.equal(streamingSnap.currentTps, 25);
+  assert.equal(streamingSnap.activeSessions[0]?.activityState, "streaming");
+
+  // 3. Explicit turn completion returns cleanly to idle.
+  recordSpeedEvent({
+    userId: user.id,
+    hostId: host.id,
+    hostName: host.config.name,
+    provider: "agy",
+    sessionId: "agy:thinking-session",
+    active: false,
+    timestamp: t0 + 49_000,
+  });
+  const idleSnap = getSpeedSnapshot(user.id, t0 + 49_500);
+  assert.equal(idleSnap.activeConcurrency, 0);
+  assert.equal(idleSnap.thinkingConcurrency, 0);
+
+  // 4. Authoritative `turn_activity` row with status="running" fuses into speed snapshots even without speed events.
+  let notified = 0;
+  const unsub = subscribeSpeedEvents(user.id, () => {
+    notified += 1;
+  });
+  dbMod.recordTurnActivity({
+    userId: user.id,
+    hostId: host.id,
+    threadId: "codex-turn-activity-612",
+    turnId: "turn-612-a",
+    status: "running",
+    at: t0 + 50_000,
+  });
+  assert.ok(notified >= 1, "turn_activity write should notify speed SSE subscribers");
+  const fusedSnap = getSpeedSnapshot(user.id, t0 + 80_000);
+  assert.equal(fusedSnap.activeConcurrency, 1);
+  assert.equal(fusedSnap.thinkingConcurrency, 1);
+  assert.equal(fusedSnap.activeSessions[0]?.sessionId, "codex-turn-activity-612");
+  assert.equal(fusedSnap.activeSessions[0]?.activityState, "thinking");
+
+  // Completing the turn_activity row returns snapshot to idle.
+  dbMod.recordTurnActivity({
+    userId: user.id,
+    hostId: host.id,
+    threadId: "codex-turn-activity-612",
+    turnId: "turn-612-a",
+    status: "completed",
+    at: t0 + 85_000,
+  });
+  assert.equal(getSpeedSnapshot(user.id, t0 + 85_100).activeConcurrency, 0);
+
+  // 5. Persistent Codex HostConnection notification helper feeds speedTracker and clears on disconnect.
+  recordCodexNotificationSpeed(host, {
+    method: "turn/started",
+    params: { threadId: "codex-persistent-612", turn: { id: "t-p-1" } },
+  });
+  assert.equal(getSpeedSnapshot(user.id).activeConcurrency, 1);
+  clearHostActiveSpeedSessions(user.id, host.id, "codex");
+  assert.equal(getSpeedSnapshot(user.id).activeConcurrency, 0);
+  unsub();
 });

@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, RefreshCw, Server, Zap } from 'lucide-react';
 import { api, type UsageSpeedBucket, type UsageSpeedSnapshot } from '../../lib/api';
 import { useT } from '../../i18n/store';
-import {
-  loadUsageSpeedPrefs,
-  subscribeUsageSpeedPrefs,
-} from '../../lib/usageSpeedPrefs';
+import { loadUsageSpeedPrefs, subscribeUsageSpeedPrefs } from '../../lib/usageSpeedPrefs';
 import { formatTokensCompact, providerBadgeClass, providerDisplayName } from './usageFormat';
 
 const IDLE_POLL_MS = 15_000;
@@ -84,12 +81,16 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
       void run();
     };
 
+    const onFocus = () => { if (!document.hidden) void run(); };
+
     void run();
+    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
       controller?.abort();
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [autoLoad, fetchSpeed, prefs.refreshSec]);
@@ -145,7 +146,7 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
             ) : isActive ? (
               <span className="canvas-chip canvas-chip--ok agent-speed-panel__live-chip" data-testid="agent-speed-panel-status">
                 <span className="agent-speed-pill__dot is-active" aria-hidden="true" />
-                <span>{t('usage.speed.pillActive', { count: concurrency, tps: formatTps(currentTps) })}</span>
+                <span>{currentTps > 0 ? t('usage.speed.pillActive', { count: concurrency, tps: formatTps(currentTps) }) : t('usage.speed.pillThinking', { count: concurrency })}</span>
               </span>
             ) : (
               <span className="canvas-chip" data-testid="agent-speed-panel-status">
@@ -279,7 +280,7 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
                         {sess.active ? t('usage.speed.sessionActive') : t('usage.speed.sessionRecent')}
                       </span>
                     </span>
-                    <span className="agent-speed-row__meta">{`${formatTps(sess.currentTps)} tok/s`}</span>
+                    <span className="agent-speed-row__meta">{sess.active && sess.currentTps <= 0 ? t('usage.speed.sessionThinking') : `${formatTps(sess.currentTps)} tok/s`}</span>
                   </li>
                 ))}
               </ul>

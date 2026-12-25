@@ -325,7 +325,11 @@ export function formatTelemetryGpuSummary(
 
 export interface TelemetryGpuCardItem {
   key: string;
+  index: number;
   title: string;
+  modelName: string;
+  vramLabel: string | null;
+  temperatureLabel: string | null;
   percent: number | null;
   barPercent: number | null;
   valueLabel: string;
@@ -361,10 +365,14 @@ export function formatTelemetryGpuCards(
             ? formatBytes(entry.memoryTotalBytes)
             : null;
       const cardIndex = entry.index ?? idx;
+      const temperatureLabel =
+        includeThermals && entry.temperatureC != null && Number.isFinite(entry.temperatureC)
+          ? `${Math.round(entry.temperatureC)}°C`
+          : null;
       const thermalParts: string[] = [];
       if (includeThermals) {
-        if (entry.temperatureC != null && Number.isFinite(entry.temperatureC)) {
-          thermalParts.push(`${Math.round(entry.temperatureC)}°C`);
+        if (temperatureLabel) {
+          thermalParts.push(temperatureLabel);
         }
         if (entry.powerWatts != null && Number.isFinite(entry.powerWatts)) {
           thermalParts.push(
@@ -377,7 +385,11 @@ export function formatTelemetryGpuCards(
       const thermalsLabel = thermalParts.length > 0 ? thermalParts.join(' · ') : null;
       return {
         key: `gpu-${cardIndex}-${entry.name}`,
+        index: cardIndex,
         title: t('shell.nodes.hosts.gpuCardTitle', { index: cardIndex }),
+        modelName: entry.name!,
+        vramLabel: memLabel,
+        temperatureLabel,
         percent: gpuPercent,
         barPercent: gpuPercent ?? memPct,
         valueLabel:

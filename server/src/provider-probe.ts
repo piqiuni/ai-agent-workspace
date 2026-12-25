@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import {
   PROVIDER_IDS,
   type ProviderId,
@@ -28,10 +25,14 @@ import {
   observeSharedAbortableTask,
   type SharedAbortableTask,
 } from "./sharedAbortableTask.js";
+import {
+  classifyLoginStatus,
+  probeAgyLoginStatus,
+  probeClaudeLoginStatus,
+} from "./providerProbeAuth.js";
 
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
-const AUTH_PROBE_TIMEOUT_MS = 5_000;
 const LOGIN_SHELL_PROBE_TIMEOUT_MS = 4_000;
 const PROBE_OVERALL_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_CACHE_MS = 60_000;
@@ -297,211 +298,6 @@ function classifyProbe(
     error: "provider CLI probe failed",
     errorKind: "failed",
   };
-}
-
-/**
- * Map a bounded `<cli> login status` / `<cli> auth status` onto a stable login
- * state. Raw output can contain account identifiers or keys, so it never leaves
- * this module.
- */
-function classifyLoginStatus(result: RemoteAsyncResult): ProviderLoginStatus {
-  if (result.timedOut || result.code === null) return "unknown";
-  const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
-  // Some CLI versions exit 0 even while printing a not-logged-in message, so
-  // negative text is checked before the exit code is trusted.
-  if (/not logged in|not authenticated|no credentials|not signed in|login required/i.test(output)) {
-    return "unauthenticated";
-  }
-  if (result.code !== 0) return "unknown";
-  if (
-    /logged in|authenticated|signed in|using (chatgpt|api key)|api[ _-]?key\s+(?:is\s+)?configured/i.test(
-      output,
-    )
-  ) {
-    return "authenticated";
-  }
-  // A bare exit 0 is not positive evidence of a usable login.
-  return "unknown";
-}
-
-function classifyJsonAuthStatus(stdout: string): ProviderLoginStatus | null {
-  const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object") return null;
-    if (typeof parsed.loggedIn === "boolean") {
-      return parsed.loggedIn ? "authenticated" : "unauthenticated";
-    }
-    if (typeof parsed.authenticated === "boolean") {
-      return parsed.authenticated ? "authenticated" : "unauthenticated";
-    }
-    if (typeof parsed.signedIn === "boolean") {
-      return parsed.signedIn ? "authenticated" : "unauthenticated";
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function classifyWhoamiStatus(result: RemoteAsyncResult): ProviderLoginStatus {
-  if (result.timedOut || result.code === null) return "unknown";
-  const fromJson = classifyJsonAuthStatus(result.stdout);
-  if (fromJson) return fromJson;
-  const fromText = classifyLoginStatus(result);
-  if (fromText !== "unknown") return fromText;
-  if (!result.ok || result.code !== 0) return "unknown";
-  const trimmed = result.stdout.trim();
-  if (!trimmed || /^usage:|unknown command|unexpected argument|error:/i.test(trimmed)) {
-    return "unknown";
-  }
-  return "authenticated";
-}
-
-function resolveLocalHome(envMap: NodeJS.ProcessEnv): string {
-  const explicit = envMap.USERPROFILE || envMap.HOME || "";
-  if (explicit.trim()) return explicit.trim();
-  return os.homedir();
-}
-
-function nonEmptyFileExists(filePath: string): boolean {
-  try {
-    const stat = fs.statSync(filePath);
-    return stat.isFile() && stat.size > 2;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Boolean-only check of whether a JSON file contains at least one truthy
- * identity/credential marker key. Never logs, caches, or returns any value.
- */
-function jsonFileHasTruthyKey(filePath: string, keys: readonly string[]): boolean {
-  if (!nonEmptyFileExists(filePath)) return false;
-  try {
-    const raw = fs.readFileSync(filePath, "utf8");
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    return keys.some((key) => {
-      const value = parsed[key];
-      if (typeof value === "string") return value.trim().length > 0;
-      if (typeof value === "boolean") return value;
-      if (value && typeof value === "object") return Object.keys(value).length > 0;
-      return false;
-    });
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Local-only fallback for Claude Code auth status when CLI subcommands do not
- * report a definitive status. Strictly boolean existence — never reads or
- * exposes raw tokens or API keys.
- */
-function checkLocalClaudeAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatus {
-  if (typeof envMap.ANTHROPIC_API_KEY === "string" && envMap.ANTHROPIC_API_KEY.trim().length > 0) {
-    return "authenticated";
-  }
-  const home = resolveLocalHome(envMap);
-  if (home) {
-    const credentialsFile = path.join(home, ".claude", ".credentials.json");
-    if (
-      jsonFileHasTruthyKey(credentialsFile, [
-        "claudeAiOauth",
-        "oauthAccount",
-        "apiKey",
-        "accessToken",
-      ])
-    ) {
-      return "authenticated";
-    }
-    const claudeStateFile = path.join(home, ".claude.json");
-    if (jsonFileHasTruthyKey(claudeStateFile, ["oauthAccount", "primaryApiKey"])) {
-      return "authenticated";
-    }
-  }
-  return "unauthenticated";
-}
-
-/**
- * Local-only fallback for AGY auth status when the CLI binary does not support
- * `auth status` or `whoami`. Checks file presence/size and env presence only,
- * never reading secret file contents.
- */
-function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatus {
-  const apiKeys = [envMap.GEMINI_API_KEY, envMap.GOOGLE_API_KEY, envMap.AGY_API_KEY];
-  if (apiKeys.some((value) => typeof value === "string" && value.trim().length > 0)) {
-    return "authenticated";
-  }
-  const home = resolveLocalHome(envMap);
-  const localAppData = (envMap.LOCALAPPDATA || "").trim();
-  const candidates: string[] = [];
-  if (home) {
-    candidates.push(
-      path.join(home, ".gemini", "oauth_creds.json"),
-      path.join(home, ".gemini", "google_accounts.json"),
-      path.join(home, ".gemini", "antigravity-cli", "jetski_state.pbtxt"),
-      path.join(home, ".gemini", "antigravity", "antigravity_state.pbtxt"),
-      path.join(home, ".agy", "auth.json"),
-      path.join(home, ".agy", "credentials.json"),
-    );
-  }
-  if (localAppData) {
-    candidates.push(
-      path.join(localAppData, "agy", "auth.json"),
-      path.join(localAppData, "agy", "credentials.json"),
-      path.join(localAppData, "agy", "state.json"),
-    );
-  }
-  return candidates.some((candidate) => nonEmptyFileExists(candidate))
-    ? "authenticated"
-    : "unauthenticated";
-}
-
-async function probeClaudeLoginStatus(
-  config: HostConfig,
-  binary: string,
-  runCommand: BoundProbeRunner,
-  envMap: NodeJS.ProcessEnv,
-): Promise<ProviderLoginStatus> {
-  const result = await runCommand([binary, "auth", "status", "--json"], AUTH_PROBE_TIMEOUT_MS);
-  if (!result.timedOut && result.code !== null) {
-    const fromJson = classifyJsonAuthStatus(result.stdout);
-    if (fromJson) return fromJson;
-    const fromText = classifyLoginStatus(result);
-    if (fromText !== "unknown") return fromText;
-  }
-  if (config.kind === "local") {
-    return checkLocalClaudeAuthMarkers(envMap);
-  }
-  return "unknown";
-}
-
-async function probeAgyLoginStatus(
-  config: HostConfig,
-  binary: string,
-  runCommand: BoundProbeRunner,
-  envMap: NodeJS.ProcessEnv,
-): Promise<ProviderLoginStatus> {
-  const authResult = await runCommand([binary, "auth", "status"], AUTH_PROBE_TIMEOUT_MS);
-  if (!authResult.timedOut && authResult.code !== null) {
-    const fromJson = classifyJsonAuthStatus(authResult.stdout);
-    if (fromJson) return fromJson;
-    const fromText = classifyLoginStatus(authResult);
-    if (fromText !== "unknown") return fromText;
-  }
-
-  const whoamiResult = await runCommand([binary, "whoami"], AUTH_PROBE_TIMEOUT_MS);
-  const fromWhoami = classifyWhoamiStatus(whoamiResult);
-  if (fromWhoami !== "unknown") return fromWhoami;
-
-  if (config.kind === "local") {
-    return checkLocalAgyAuthMarkers(envMap);
-  }
-  return "unknown";
 }
 
 async function probeUncached(

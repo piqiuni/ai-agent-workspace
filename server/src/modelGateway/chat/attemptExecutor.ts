@@ -11,6 +11,7 @@ import {
   normalizeAttemptFinishReason,
   normalizeAttemptUsage,
 } from "./serviceHelpers.js";
+import { recordSpeedEvent } from "../../usage/speedTracker.js";
 import type { ModelAttemptUsage } from "./types.js";
 
 interface ModelChatAttemptExecution {
@@ -41,10 +42,25 @@ export async function executeModelChatAttempt(
   controller: AbortController,
 ): Promise<void> {
   const { store } = execution;
+  let speedSessionId: string | null = null;
+  let speedModelId: string | null = null;
   try {
     if (!store.markAttemptInFlight(userId, attemptId, execution.clock())) return;
     const attempt = store.getAttempt(userId, attemptId);
     if (!attempt) return;
+    speedSessionId = `dm:${attempt.chatId}`;
+    speedModelId = attempt.modelId;
+    recordSpeedEvent({
+      userId,
+      hostId: "direct-model",
+      hostName: "Direct Model",
+      provider: "delegation",
+      sessionId: speedSessionId,
+      model: speedModelId,
+      active: true,
+      activeReason: "thinking",
+      timestamp: execution.clock(),
+    });
     const messages = buildModelChatContext(store, userId, attempt);
     let usage: ModelAttemptUsage | null = null;
     let settled = false;
@@ -74,36 +90,75 @@ export async function executeModelChatAttempt(
         continue;
       }
       if (event.type === "text_delta") {
+        const now = execution.clock();
         const persisted = store.appendTextDelta(
           userId,
           attemptId,
           event.text,
-          execution.clock(),
+          now,
         );
         execution.eventHub.publish(userId, attemptId, persisted);
+        recordSpeedEvent({
+          userId,
+          hostId: "direct-model",
+          hostName: "Direct Model",
+          provider: "delegation",
+          sessionId: speedSessionId,
+          model: speedModelId,
+          deltaOutputTokens: Math.max(1, Math.ceil(event.text.length / 4)),
+          active: true,
+          activeReason: "streaming",
+          timestamp: now,
+        });
         continue;
       }
       if (event.type === "reasoning_delta") {
+        const now = execution.clock();
         const persisted = store.appendEvent(
           userId,
           attemptId,
           "reasoning_delta",
           { delta: event.text },
-          execution.clock(),
+          now,
         );
         execution.eventHub.publish(userId, attemptId, persisted);
+        recordSpeedEvent({
+          userId,
+          hostId: "direct-model",
+          hostName: "Direct Model",
+          provider: "delegation",
+          sessionId: speedSessionId,
+          model: speedModelId,
+          deltaOutputTokens: Math.max(1, Math.ceil(event.text.length / 4)),
+          active: true,
+          activeReason: "streaming",
+          timestamp: now,
+        });
         continue;
       }
       if (event.type === "usage") {
+        const now = execution.clock();
         usage = normalizeAttemptUsage(event);
         const persisted = store.appendEvent(
           userId,
           attemptId,
           "usage",
           { usage },
-          execution.clock(),
+          now,
         );
         execution.eventHub.publish(userId, attemptId, persisted);
+        recordSpeedEvent({
+          userId,
+          hostId: "direct-model",
+          hostName: "Direct Model",
+          provider: "delegation",
+          sessionId: speedSessionId,
+          model: speedModelId,
+          cumulativeOutputTokens: usage?.outputTokens ?? null,
+          cumulativeTotalTokens: usage?.totalTokens ?? null,
+          active: true,
+          timestamp: now,
+        });
         continue;
       }
       if (event.type === "finish") {
@@ -170,5 +225,18 @@ export async function executeModelChatAttempt(
       usage: current.usage,
       settledAt: execution.clock(),
     });
+  } finally {
+    if (speedSessionId) {
+      recordSpeedEvent({
+        userId,
+        hostId: "direct-model",
+        hostName: "Direct Model",
+        provider: "delegation",
+        sessionId: speedSessionId,
+        model: speedModelId,
+        active: false,
+        timestamp: execution.clock(),
+      });
+    }
   }
 }

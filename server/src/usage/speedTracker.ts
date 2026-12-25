@@ -1,6 +1,7 @@
 import { sanitizeUsageText } from "./pricing.js";
 import type {
   UsageProviderId,
+  UsageSpeedActivityState,
   UsageSpeedBucket,
   UsageSpeedHostItem,
   UsageSpeedSessionItem,
@@ -8,13 +9,15 @@ import type {
 } from "./types.js";
 
 /**
- * Wave 10A (#1): Ultra-low-overhead, event-driven cross-host concurrency &
- * real-time TPS tracker inspired by `zoefix/agent-speed`.
+ * Wave 10A (#1) + Issue 612: Ultra-low-overhead, event-driven cross-host
+ * concurrency & real-time TPS tracker fused with live turn lifecycle state.
  *
  * - Pure in-memory bounded ring buffer (zero background timers, 0% CPU when idle, < 1 MB RAM).
  * - Strict per-user tenant isolation.
- * - Handles both direct token deltas and cumulative token counters (without fabricating a
- *   spike on initial session attach).
+ * - Distinguishes explicit turn-lifecycle activity (persists while thinking / running tools)
+ *   from token-inferred activity (15s TTL).
+ * - Fuses live running session providers (e.g. `turn_activity` rows) into snapshots so
+ *   active thinking/executing sessions never wrongly drop to `0 active · Idle`.
  */
 
 const MAX_TRACKED_USERS = 64;
@@ -25,10 +28,12 @@ const SPARKLINE_BUCKETS = 12;
 const BUCKET_MS = WINDOW_MS / SPARKLINE_BUCKETS; // 5_000ms
 const CURRENT_WINDOW_MS = 10_000;
 const ACTIVE_TTL_MS = 15_000;
+export const LIFECYCLE_ACTIVE_TTL_MS = 30 * 60_000;
 const STALE_SESSION_MS = 5 * 60_000;
 const SLOWDOWN_MIN_PEAK_TPS = 8;
 const SLOWDOWN_RATIO = 0.35;
 const SLOWDOWN_STALL_MS = 8_000;
+const SLOWDOWN_MAX_STALL_WINDOW_MS = 60_000;
 
 export interface SpeedEventInput {
   userId: string;
@@ -43,8 +48,24 @@ export interface SpeedEventInput {
   cumulativeOutputTokens?: number | null;
   cumulativeTotalTokens?: number | null;
   active?: boolean;
+  activeReason?: "thinking" | "executing" | "streaming";
   timestamp?: number;
 }
+
+export interface LiveSpeedSessionEntry {
+  hostId: string;
+  hostName: string;
+  provider: UsageProviderId;
+  sessionId: string;
+  model?: string | null;
+  startedAt?: number | null;
+  updatedAt?: number;
+}
+
+export type LiveSpeedSessionProvider = (
+  userId: string,
+  now: number,
+) => readonly LiveSpeedSessionEntry[];
 
 interface SpeedSample {
   ts: number;
@@ -62,6 +83,9 @@ interface TrackedSession {
   sessionId: string;
   model: string | null;
   active: boolean;
+  /** True when explicitly started by a turn/process lifecycle event (`active: true`). */
+  lifecycleActive: boolean;
+  activeReason: "thinking" | "executing" | "streaming" | null;
   lastEventAt: number;
   lastTokenAt: number;
   lastCumulativeOutput: number | null;
@@ -76,6 +100,23 @@ interface UserSpeedState {
 
 const byUser = new Map<string, UserSpeedState>();
 const speedSubscribers = new Map<string, Set<() => void>>();
+const liveProviders = new Map<string, LiveSpeedSessionProvider>();
+
+export function registerLiveSpeedSessionProvider(
+  id: string,
+  provider: LiveSpeedSessionProvider,
+): () => void {
+  liveProviders.set(id, provider);
+  return () => {
+    if (liveProviders.get(id) === provider) {
+      liveProviders.delete(id);
+    }
+  };
+}
+
+export function clearLiveSpeedSessionProvidersForTests(): void {
+  liveProviders.clear();
+}
 
 export function subscribeSpeedEvents(
   userId: string,
@@ -95,7 +136,7 @@ export function subscribeSpeedEvents(
   };
 }
 
-function notifySpeedSubscribers(userId: string): void {
+export function notifySpeedChanged(userId: string): void {
   const listeners = speedSubscribers.get(userId);
   if (!listeners || listeners.size === 0) return;
   for (const listener of [...listeners]) {
@@ -115,6 +156,10 @@ function nonNegInt(value: number | null | undefined): number {
 function roundTps(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.round(value * 10) / 10;
+}
+
+function sessionKeyOf(hostId: string, provider: UsageProviderId, sessionId: string): string {
+  return `${hostId}\0${provider}\0${sessionId}`;
 }
 
 function getOrCreateUserState(userId: string, now: number): UserSpeedState {
@@ -153,8 +198,11 @@ function pruneUserState(state: UserSpeedState, now: number): void {
   }
 
   for (const [key, sess] of state.sessions.entries()) {
-    if (sess.active && now - sess.lastEventAt > ACTIVE_TTL_MS) {
+    const ttl = sess.lifecycleActive ? LIFECYCLE_ACTIVE_TTL_MS : ACTIVE_TTL_MS;
+    if (sess.active && now - sess.lastEventAt > ttl) {
       sess.active = false;
+      sess.lifecycleActive = false;
+      sess.activeReason = null;
     }
     if (!sess.active && now - sess.lastEventAt > STALE_SESSION_MS) {
       state.sessions.delete(key);
@@ -169,6 +217,27 @@ function pruneUserState(state: UserSpeedState, now: number): void {
   }
 }
 
+export function clearHostActiveSpeedSessions(
+  userId: string,
+  hostId: string,
+  provider?: UsageProviderId,
+): void {
+  const state = byUser.get(userId);
+  if (!state) return;
+  let changed = false;
+  for (const sess of state.sessions.values()) {
+    if (sess.hostId !== hostId) continue;
+    if (provider && sess.provider !== provider) continue;
+    if (sess.active || sess.lifecycleActive) {
+      sess.active = false;
+      sess.lifecycleActive = false;
+      sess.activeReason = null;
+      changed = true;
+    }
+  }
+  if (changed) notifySpeedChanged(userId);
+}
+
 export function recordSpeedEvent(input: SpeedEventInput): void {
   if (!input.userId || !input.hostId || !input.sessionId) return;
   const ts =
@@ -176,7 +245,7 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
       ? Math.round(input.timestamp)
       : Date.now();
   const state = getOrCreateUserState(input.userId, ts);
-  const key = `${input.hostId}\0${input.provider}\0${input.sessionId}`;
+  const key = sessionKeyOf(input.hostId, input.provider, input.sessionId);
   const cleanHost = sanitizeUsageText(input.hostName, 80) || input.hostId;
   const cleanModel = input.model?.trim() ? sanitizeUsageText(input.model, 128) : null;
 
@@ -190,6 +259,8 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
       sessionId: input.sessionId,
       model: cleanModel,
       active: Boolean(input.active),
+      lifecycleActive: input.active === true,
+      activeReason: input.activeReason ?? (input.active === true ? "thinking" : null),
       lastEventAt: ts,
       lastTokenAt: 0,
       lastCumulativeOutput: null,
@@ -233,14 +304,29 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
 
   if (deltaTotal < deltaOutput) deltaTotal = deltaOutput;
 
+  const hasTokens = deltaTotal > 0 || deltaOutput > 0;
   if (typeof input.active === "boolean") {
     sess.active = input.active;
-  } else if (deltaTotal > 0 || deltaOutput > 0) {
+    sess.lifecycleActive = input.active;
+    if (!input.active) {
+      sess.activeReason = null;
+    } else if (input.activeReason) {
+      sess.activeReason = input.activeReason;
+    } else if (hasTokens) {
+      sess.activeReason = "streaming";
+    } else if (!sess.activeReason) {
+      sess.activeReason = "thinking";
+    }
+  } else if (hasTokens) {
     sess.active = true;
+    sess.activeReason = "streaming";
   }
 
-  if (deltaTotal > 0 || deltaOutput > 0) {
+  if (hasTokens) {
     sess.lastTokenAt = Math.max(sess.lastTokenAt, ts);
+    if (sess.active && !input.activeReason) {
+      sess.activeReason = "streaming";
+    }
     state.samples.push({
       ts,
       hostId: input.hostId,
@@ -254,14 +340,46 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   }
 
   pruneUserState(state, ts);
-  notifySpeedSubscribers(input.userId);
+  notifySpeedChanged(input.userId);
 }
 
 function effectiveSampleTokens(sample: SpeedSample): number {
   return sample.deltaOutput > 0 ? sample.deltaOutput : sample.deltaTotal;
 }
 
-export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSnapshot {
+function collectLiveSessions(
+  userId: string,
+  now: number,
+  extra?: readonly LiveSpeedSessionEntry[],
+): Map<string, LiveSpeedSessionEntry> {
+  const merged = new Map<string, LiveSpeedSessionEntry>();
+  const ingest = (entries: readonly LiveSpeedSessionEntry[]) => {
+    for (const entry of entries) {
+      if (!entry.hostId || !entry.sessionId) continue;
+      const key = sessionKeyOf(entry.hostId, entry.provider, entry.sessionId);
+      if (!merged.has(key)) merged.set(key, entry);
+    }
+  };
+  for (const provider of liveProviders.values()) {
+    try {
+      ingest(provider(userId, now));
+    } catch {
+      /* ignore provider errors so speed snapshots stay resilient */
+    }
+  }
+  if (extra) ingest(extra);
+  return merged;
+}
+
+export interface SpeedSnapshotOptions {
+  liveSessions?: readonly LiveSpeedSessionEntry[];
+}
+
+export function getSpeedSnapshot(
+  userId: string,
+  now = Date.now(),
+  options: SpeedSnapshotOptions = {},
+): UsageSpeedSnapshot {
   const windowStart = now - WINDOW_MS;
   const currentStart = now - CURRENT_WINDOW_MS;
   const sparkline: UsageSpeedBucket[] = Array.from({ length: SPARKLINE_BUCKETS }, (_, idx) => ({
@@ -272,10 +390,14 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
   }));
 
   const state = byUser.get(userId);
-  if (!state) {
+  const liveMap = collectLiveSessions(userId, now, options.liveSessions);
+
+  if (!state && liveMap.size === 0) {
     return {
       generatedAt: now,
       activeConcurrency: 0,
+      streamingConcurrency: 0,
+      thinkingConcurrency: 0,
       currentTps: 0,
       peakTps60s: 0,
       avgTps60s: 0,
@@ -289,7 +411,7 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
     };
   }
 
-  pruneUserState(state, now);
+  if (state) pruneUserState(state, now);
 
   const bucketSessionSets = Array.from({ length: SPARKLINE_BUCKETS }, () => new Set<string>());
   const sessionRecentTokens = new Map<string, number>();
@@ -300,7 +422,7 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
   let totalTokens60s = 0;
   let recentEffectiveTokens = 0;
 
-  for (const sample of state.samples) {
+  for (const sample of state?.samples ?? []) {
     if (sample.ts < windowStart || sample.ts > now + 1000) continue;
     const eff = effectiveSampleTokens(sample);
     outputTokens60s += sample.deltaOutput;
@@ -336,6 +458,7 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
   const avgTps60s = roundTps((outputTokens60s > 0 ? outputTokens60s : totalTokens60s) / (WINDOW_MS / 1000));
 
   const activeSessions: UsageSpeedSessionItem[] = [];
+  const seenKeys = new Set<string>();
   const hostMap = new Map<string, {
     hostId: string;
     hostName: string;
@@ -346,58 +469,104 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
     providers: Set<UsageProviderId>;
   }>();
 
-  let stalledActive = false;
-  for (const sess of state.sessions.values()) {
-    const sessOut = sessionOut60s.get(sess.key) ?? 0;
-    const sessTot = sessionTot60s.get(sess.key) ?? 0;
-    const sessRecent = sessionRecentTokens.get(sess.key) ?? 0;
-    const sessTps = roundTps(sessRecent / currentWindowSec);
-    if (!sess.active && sessTot <= 0) continue;
-
-    if (sess.active && sess.lastTokenAt > 0 && now - sess.lastTokenAt >= SLOWDOWN_STALL_MS) {
-      stalledActive = true;
-    }
-
-    if (sess.active || sessTps > 0) {
-      activeSessions.push({
-        hostId: sess.hostId,
-        hostName: sess.hostName,
-        provider: sess.provider,
-        sessionId: sess.sessionId,
-        model: sess.model,
-        active: sess.active,
-        currentTps: sessTps,
-        outputTokens60s: sessOut,
-        totalTokens60s: sessTot,
-        lastEventAt: sess.lastEventAt,
-      });
-    }
-
-    let h = hostMap.get(sess.hostId);
+  const ensureHost = (hostId: string, hostName: string) => {
+    let h = hostMap.get(hostId);
     if (!h) {
       h = {
-        hostId: sess.hostId,
-        hostName: sess.hostName,
+        hostId,
+        hostName: sanitizeUsageText(hostName, 80) || hostId,
         activeConcurrency: 0,
         currentTps: 0,
         outputTokens60s: 0,
         totalTokens60s: 0,
         providers: new Set(),
       };
-      hostMap.set(sess.hostId, h);
+      hostMap.set(hostId, h);
     }
-    if (sess.active) h.activeConcurrency += 1;
+    return h;
+  };
+
+  let stalledActive = false;
+  for (const sess of state?.sessions.values() ?? []) {
+    const liveMatch = liveMap.get(sess.key);
+    const effectiveActive = sess.active || Boolean(liveMatch);
+    const sessOut = sessionOut60s.get(sess.key) ?? 0;
+    const sessTot = sessionTot60s.get(sess.key) ?? 0;
+    const sessRecent = sessionRecentTokens.get(sess.key) ?? 0;
+    const sessTps = roundTps(sessRecent / currentWindowSec);
+    if (!effectiveActive && sessTot <= 0) continue;
+
+    seenKeys.add(sess.key);
+    const sinceLastToken = sess.lastTokenAt > 0 ? now - sess.lastTokenAt : -1;
+    if (
+      effectiveActive &&
+      sinceLastToken >= SLOWDOWN_STALL_MS &&
+      sinceLastToken <= SLOWDOWN_MAX_STALL_WINDOW_MS &&
+      sess.activeReason === "streaming"
+    ) {
+      stalledActive = true;
+    }
+
+    const activityState: UsageSpeedActivityState =
+      sessTps > 0 ? "streaming" : effectiveActive ? "thinking" : "idle";
+
+    if (effectiveActive || sessTps > 0) {
+      activeSessions.push({
+        hostId: sess.hostId,
+        hostName: sess.hostName,
+        provider: sess.provider,
+        sessionId: sess.sessionId,
+        model: sess.model ?? liveMatch?.model ?? null,
+        active: effectiveActive,
+        activityState,
+        currentTps: sessTps,
+        outputTokens60s: sessOut,
+        totalTokens60s: sessTot,
+        lastEventAt: Math.max(sess.lastEventAt, liveMatch?.updatedAt ?? 0),
+      });
+    }
+
+    const h = ensureHost(sess.hostId, sess.hostName);
+    if (effectiveActive) h.activeConcurrency += 1;
     h.currentTps = roundTps(h.currentTps + sessTps);
     h.outputTokens60s += sessOut;
     h.totalTokens60s += sessTot;
     h.providers.add(sess.provider);
   }
 
+  // Fuse live running sessions (e.g. `turn_activity`) that have not emitted token deltas yet.
+  for (const [key, entry] of liveMap.entries()) {
+    if (seenKeys.has(key)) continue;
+    const cleanHost = sanitizeUsageText(entry.hostName, 80) || entry.hostId;
+    const cleanModel = entry.model?.trim() ? sanitizeUsageText(entry.model, 128) : null;
+    const lastEventAt = entry.updatedAt ?? entry.startedAt ?? now;
+    activeSessions.push({
+      hostId: entry.hostId,
+      hostName: cleanHost,
+      provider: entry.provider,
+      sessionId: entry.sessionId,
+      model: cleanModel,
+      active: true,
+      activityState: "thinking",
+      currentTps: 0,
+      outputTokens60s: 0,
+      totalTokens60s: 0,
+      lastEventAt,
+    });
+    const h = ensureHost(entry.hostId, cleanHost);
+    h.activeConcurrency += 1;
+    h.providers.add(entry.provider);
+  }
+
   activeSessions.sort((a, b) =>
     Number(b.active) - Number(a.active) || b.currentTps - a.currentTps || b.lastEventAt - a.lastEventAt,
   );
 
-  const activeConcurrency = activeSessions.filter((s) => s.active).length;
+  const activeOnly = activeSessions.filter((s) => s.active);
+  const activeConcurrency = activeOnly.length;
+  const streamingConcurrency = activeOnly.filter((s) => s.currentTps > 0).length;
+  const thinkingConcurrency = activeConcurrency - streamingConcurrency;
+
   const byHost: UsageSpeedHostItem[] = [...hostMap.values()]
     .map((h) => ({
       hostId: h.hostId,
@@ -425,6 +594,8 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
   return {
     generatedAt: now,
     activeConcurrency,
+    streamingConcurrency,
+    thinkingConcurrency,
     currentTps,
     peakTps60s,
     avgTps60s,
@@ -448,7 +619,7 @@ export function getSessionSpeed(
   const state = byUser.get(userId);
   if (!state) return null;
   pruneUserState(state, now);
-  const key = `${hostId}\0${provider}\0${sessionId}`;
+  const key = sessionKeyOf(hostId, provider, sessionId);
   const sess = state.sessions.get(key);
   if (!sess) return null;
   const currentStart = now - CURRENT_WINDOW_MS;

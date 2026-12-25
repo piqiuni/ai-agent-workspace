@@ -3,7 +3,10 @@ import { Activity, AlertTriangle, Server, Zap } from 'lucide-react';
 import { api, type UsageSpeedSnapshot } from '../lib/api';
 import { hasAnyActiveOptimisticSend, SEND_ACTIVITY_EVENT } from '../lib/optimisticSend';
 import type { StreamPhase } from '../lib/sse';
-import { subscribeSharedSpeedStream } from '../lib/usageSpeedStream';
+import {
+  publishSharedSpeedSnapshot,
+  subscribeSharedSpeedStream,
+} from '../lib/usageSpeedStream';
 import { useT } from '../i18n/store';
 import {
   loadUsageSpeedPrefs,
@@ -64,6 +67,7 @@ export function AgentSpeedPill({
     try {
       const next = await api.usageSpeed(signal ? { signal } : undefined);
       setSpeed(next);
+      publishSharedSpeedSnapshot(next);
     } catch {
       /* silent fallback when unauthenticated or offline */
     }
@@ -125,6 +129,10 @@ export function AgentSpeedPill({
           if (phase === 'live') stopPoll();
           else if (shouldHoldStream()) schedule();
         },
+        onReconnect: () => {
+          if (cancelled || document.hidden) return;
+          void run();
+        },
       });
     };
 
@@ -152,7 +160,9 @@ export function AgentSpeedPill({
       }
       if (document.hidden) return;
       connectStream();
-      if (streamPhase !== 'live') void run();
+      // Always fetch fresh snapshot immediately on focus so active thinking/streaming
+      // sessions never lag behind stale pre-blur UI state.
+      void run();
     };
 
     const onBlur = () => {
@@ -241,13 +251,14 @@ export function AgentSpeedPill({
     return null;
   }
 
+  const speedMode = isActive ? (currentTps > 0 ? 'streaming' : 'thinking') : 'idle';
   const pillLabel = isActive
     ? currentTps > 0
       ? t('usage.speed.pillActive', {
           count: concurrency,
           tps: formatTps(currentTps),
         })
-      : t('usage.speed.pillGenerating', { count: concurrency })
+      : t('usage.speed.pillThinking', { count: concurrency })
     : t('usage.speed.pillIdle');
 
   return (
@@ -261,6 +272,7 @@ export function AgentSpeedPill({
         className={`agent-speed-pill${isActive ? ' is-active' : ''}${slowdown ? ' is-slowdown' : ''}`}
         data-testid="agent-speed-pill"
         data-speed-active={isActive ? 'true' : 'false'}
+        data-speed-mode={speedMode}
         data-speed-slowdown={slowdown ? 'true' : 'false'}
         aria-expanded={open}
         aria-label={t('usage.speed.title')}
@@ -389,7 +401,9 @@ export function AgentSpeedPill({
                       </span>
                     </span>
                     <span className="agent-speed-row__meta">
-                      {`${formatTps(sess.currentTps)} tok/s`}
+                      {sess.active && sess.currentTps <= 0
+                        ? t('usage.speed.sessionThinking')
+                        : `${formatTps(sess.currentTps)} tok/s`}
                     </span>
                   </li>
                 ))}

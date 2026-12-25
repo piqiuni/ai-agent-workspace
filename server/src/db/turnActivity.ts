@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { db } from "./core.js";
+import { notifySpeedChanged } from "../usage/speedTracker.js";
 
 export type TurnActivityStatus =
   | "running"
@@ -106,6 +107,7 @@ export function recordTurnActivity(input: {
     );
   }
   pruneTurnActivityHistory(input.userId, input.hostId);
+  notifySpeedChanged(input.userId);
 }
 
 export function markHostTurnActivityUnknown(
@@ -119,6 +121,7 @@ export function markHostTurnActivityUnknown(
      WHERE user_id = ? AND host_id = ? AND status = 'running'`,
   ).run(now, now, userId, hostId);
   pruneTurnActivityHistory(userId, hostId);
+  notifySpeedChanged(userId);
 }
 
 /**

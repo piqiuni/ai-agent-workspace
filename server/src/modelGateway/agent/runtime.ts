@@ -44,6 +44,7 @@ import type {
   CreateAgentRunInput,
 } from "./types.js";
 import { AGENT_ATTEMPT_SCHEMA_VERSION, AGENT_RUN_SCHEMA_VERSION } from "./types.js";
+import { recordSpeedEvent } from "../../usage/speedTracker.js";
 import { toAgentRunPublicView } from "./view.js";
 
 export interface AgentRunExecutionOptions {
@@ -323,10 +324,29 @@ export class ModelAgentRuntime {
     const key = this.key(userId, runId);
     if (this.active.has(key)) throw new AgentRuntimeError("run_busy");
     this.active.add(key);
+    recordSpeedEvent({
+      userId,
+      hostId: "direct-model",
+      hostName: "Direct Model",
+      provider: "delegation",
+      sessionId: `dm-agent:${runId}`,
+      active: true,
+      activeReason: "thinking",
+      timestamp: this.clock(),
+    });
     try {
       return await operation();
     } finally {
       this.active.delete(key);
+      recordSpeedEvent({
+        userId,
+        hostId: "direct-model",
+        hostName: "Direct Model",
+        provider: "delegation",
+        sessionId: `dm-agent:${runId}`,
+        active: false,
+        timestamp: this.clock(),
+      });
     }
   }
 

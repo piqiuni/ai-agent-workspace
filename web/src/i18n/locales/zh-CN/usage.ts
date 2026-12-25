@@ -274,6 +274,8 @@ export const usage = {
   'usage.speed.pillIdle': '0 并发 · 待命',
   'usage.speed.pillActive': '{count} 并发 · {tps} tok/s',
   'usage.speed.pillGenerating': '{count} 并发 · 生成中',
+  'usage.speed.pillThinking': '{count} 并发 · 思考/执行中',
+  'usage.speed.sessionThinking': '思考 / 执行中',
   'usage.speed.standbyChip': '0 并发 · 待命',
   'usage.speed.concurrencyLabel': '全主机并发',
   'usage.speed.concurrencyChip': '{count} 活跃并发',
