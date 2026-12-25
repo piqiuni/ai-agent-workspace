@@ -1,0 +1,226 @@
+/* Issue 583: Per-Host & aggregated session-index warning status indicator popover.
+   Uses semantic theme.css variables exclusively (zero raw colors, zero blur, zero color transitions). */
+
+.host-warning-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.host-warning-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-pill);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.host-warning-trigger:hover,
+.host-warning-trigger:focus-visible,
+.host-warning-trigger.is-open {
+  border-color: var(--warn-border-strong);
+  box-shadow: 0 0 0 2px var(--warn-glow);
+}
+
+.host-warning-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.host-warning-trigger--aggregated {
+  height: 22px;
+  padding: 0 6px;
+}
+
+.host-warning-trigger__count {
+  line-height: 1;
+}
+
+.host-warning-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(296px, calc(100vw - 16px));
+  max-height: min(65vh, 360px);
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float), inset 0 1px 0 var(--highlight-top);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  z-index: 80;
+}
+
+.host-warning-popover--aggregated {
+  width: min(332px, calc(100vw - 16px));
+}
+
+.host-warning-popover--portaled {
+  position: fixed;
+}
+
+.host-warning-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.host-warning-popover__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.host-warning-popover__title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-warning-popover__title svg {
+  flex: none;
+  color: var(--warn);
+}
+
+.host-warning-popover__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.host-warning-popover__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.host-warning-popover__close:hover,
+.host-warning-popover__close:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.host-warning-popover__providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.host-warning-popover__provider {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.host-warning-popover__reason {
+  margin: 0;
+  color: var(--text-soft);
+  word-break: break-word;
+}
+
+.host-warning-popover__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.host-warning-popover__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.host-warning-popover__retry,
+.host-warning-popover__retry-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.host-warning-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.host-warning-popover__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.host-warning-popover__item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.host-warning-popover__host {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .host-warning-trigger {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 7px;
+  }
+
+  .host-warning-popover__close {
+    width: 32px;
+    height: 32px;
+  }
+}

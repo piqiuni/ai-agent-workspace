@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, ListFilter, Plus, Search, Settings, SquareTerminal, X } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, User, Workspace } from '../lib/api';
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
-import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
+import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
 import { SOVREL_CONTEXT_MENU_EVENT, type ContextMenuCustomEventDetail } from '../lib/contextMenu';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../lib/sessionContextMenu';
 import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
+import { HostWarningPopover } from './rail/HostWarningPopover';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
@@ -54,6 +55,7 @@ export interface RailProps {
   drawer?: boolean;
   onSearch: (value: string) => void;
   onRetrySessions: () => void;
+  onRetryHost?: (hostId: string) => void;
   onArchivedView?: (value: boolean) => void;
   onHostFilter: (value: string) => void;
   onProviderFilter: (value: ProviderId | 'all') => void;
@@ -113,6 +115,7 @@ export function Rail({
   drawer = false,
   onSearch,
   onRetrySessions,
+  onRetryHost,
   onArchivedView,
   onHostFilter,
   onProviderFilter,
@@ -206,6 +209,7 @@ export function Rail({
   const titleCount =
     totalManagedWorkspaces > 0 ? totalManagedWorkspaces : totalWorkspaces;
 
+  const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
   const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_HOSTS_KEY),
   );
@@ -702,21 +706,12 @@ export function Rail({
               setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
             }}
             onOpenSettings={onOpenSettings}
+            hostWarnings={hostWarnings}
+            onRetryHost={onRetryHost}
+            onRetryAllWarnings={onRetrySessions}
           />
         )}
 
-        {indexWarning && !loadingSessions ? (
-          <div className="rail-loading" title={indexWarning.detail}>
-            <span>{indexWarning.summary}</span>
-            <button
-              type="button"
-              className="button button--small"
-              onClick={onRetrySessions}
-            >
-              {t('rail.empty.retry')}
-            </button>
-          </div>
-        ) : null}
         {(sessionsStale || sessionsRefreshing) && sessionsSnapshotAt ? (
           <div
             className="rail-cache-state"
@@ -754,6 +749,7 @@ export function Rail({
         ) : (
           <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
+        <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton
           icon={Plus}
           label={t('common.action.addHost')}
