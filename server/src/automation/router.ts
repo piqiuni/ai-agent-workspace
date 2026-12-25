@@ -9,6 +9,7 @@ import {
   decideAutomationApproval,
   getAutomationPolicy,
   listAutomationApprovals,
+  redactAutomationText,
   setAutomationPolicy,
 } from "./policy.js";
 import {
@@ -40,7 +41,10 @@ function sendError(res: Response, error: unknown): void {
     return;
   }
   res.status(502).json({
-    error: error instanceof Error ? error.message : "Automation request failed",
+    error: redactAutomationText(
+      error instanceof Error ? error.message : "Automation request failed",
+      200,
+    ),
     code: "automation_error",
   });
 }
@@ -237,6 +241,13 @@ export function createAutomationRouter(deps: AutomationRouterDeps = {}): express
       };
       const userId = userIdOf(req);
       const policy = readPolicy(userId);
+      if (actionRequest.actionKind !== "navigate" && policy.desktopBridgeMode !== "approval-gated") {
+        throw new AutomationError(
+          403,
+          "desktop_actions_disabled",
+          `Desktop bridge mode "${policy.desktopBridgeMode}" does not permit UI actions`,
+        );
+      }
       const auth = authorizeAutomationAction(userId, policy, actionRequest);
 
       let result: AutomationActionResult;

@@ -3,6 +3,7 @@ import net from "node:net";
 import type { DatabaseSync } from "node:sqlite";
 import { db } from "../db/core.js";
 import { ensureUserSettingsSchema, getUserSetting, setUserSetting } from "../db/userSettings.js";
+import { classifyIpAddress } from "../modelGateway/urlPolicy.js";
 import {
   AUTOMATION_ACTION_KINDS,
   AutomationError,
@@ -118,44 +119,6 @@ export function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(stripBrackets(hostname));
 }
 
-function parseIpv4Octets(ip: string): [number, number, number, number] | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  if (parts.some((p) => !/^(?:0|[1-9]\d{0,2})$/.test(p))) return null;
-  const nums = parts.map((p) => Number(p));
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return nums as [number, number, number, number];
-}
-
-function isBlockedNonLoopbackIpv4(octets: [number, number, number, number]): boolean {
-  const [a, b, c] = octets;
-  if (a === 0 || a >= 224) return true; // unspecified, multicast, reserved
-  if (a === 10) return true; // RFC1918
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / cloud internal
-  if (a === 169 && b === 254) return true; // link-local / cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
-  if (a === 192 && b === 168) return true; // RFC1918
-  if (a === 192 && b === 0 && c === 0) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  return false;
-}
-
-function isBlockedNonLoopbackIpv6(rawIp: string): boolean {
-  const ip = stripBrackets(rawIp);
-  if (ip === "::1") return false;
-  if (ip === "::" || ip.includes("%")) return true;
-  if (ip.startsWith("::ffff:")) {
-    const mapped = ip.slice(7);
-    const octets = parseIpv4Octets(mapped);
-    if (!octets) return true;
-    return octets[0] === 127 ? false : isBlockedNonLoopbackIpv4(octets);
-  }
-  if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // ULA
-  if (/^fe[89ab]/.test(ip)) return true; // link-local
-  if (ip.startsWith("ff")) return true; // multicast
-  return false;
-}
-
 /** Validates that a CDP HTTP or WebSocket endpoint is strictly loopback-only. */
 export function assertLoopbackCdpEndpoint(
   rawUrl: string,
@@ -240,17 +203,14 @@ export function assertSafeNavigationUrl(
   if (!hostname || METADATA_HOSTNAMES.has(hostname)) {
     throw new AutomationError(403, "navigation_ssrf_blocked", "Navigation target host is blocked by SSRF guard");
   }
-  if (net.isIPv4(hostname)) {
-    const octets = parseIpv4Octets(hostname);
-    if (!octets) {
-      throw new AutomationError(403, "navigation_ssrf_blocked", "Malformed IPv4 navigation target blocked");
-    }
-    if (octets[0] !== 127 && isBlockedNonLoopbackIpv4(octets)) {
-      throw new AutomationError(403, "navigation_ssrf_blocked", "Private or metadata IPv4 target is blocked");
-    }
-  } else if (net.isIPv6(hostname)) {
-    if (isBlockedNonLoopbackIpv6(hostname)) {
-      throw new AutomationError(403, "navigation_ssrf_blocked", "Private or reserved IPv6 target is blocked");
+  if (net.isIP(hostname) !== 0) {
+    const scope = classifyIpAddress(hostname);
+    if (scope !== "public" && scope !== "loopback") {
+      throw new AutomationError(
+        403,
+        "navigation_ssrf_blocked",
+        "Private, transition, or reserved IP navigation target is blocked",
+      );
     }
   }
   if (!matchesHostAllowlist(hostname, allowedUrlHosts)) {
@@ -279,11 +239,9 @@ export function redactAutomationText(input: string, maxChars = 0): string {
     .replace(/[A-Za-z]:\/Users\/[^/:*?"<>|\r\n]+/gi, "<USER_HOME>")
     .replace(/\/Users\/[^/\s"'<>]+/g, "<USER_HOME>")
     .replace(/\/home\/[^/\s"'<>]+/g, "<USER_HOME>")
-    .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, (match, s1, s2, s3, s4) => {
-      const octets = [Number(s1), Number(s2), Number(s3), Number(s4)] as [number, number, number, number];
-      if (octets.some((n) => n < 0 || n > 255)) return match;
-      if (octets[0] === 127) return match;
-      return isBlockedNonLoopbackIpv4(octets) ? "[PRIVATE_IP]" : match;
+    .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, (match) => {
+      const scope = classifyIpAddress(match);
+      return scope === "private" || scope === "blocked" ? "[PRIVATE_IP]" : match;
     });
   if (maxChars > 0 && out.length > maxChars) {
     return `${out.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
@@ -563,9 +521,14 @@ export function decideAutomationApproval(
   if (current.status !== "pending") {
     throw new AutomationError(409, "approval_not_pending", `Approval is already ${current.status}`);
   }
-  db.prepare(
-    "UPDATE automation_approvals SET status = ?, decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-  ).run(decision, now, approvalId, userId);
+  const update = db
+    .prepare(
+      "UPDATE automation_approvals SET status = ?, decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+    )
+    .run(decision, now, approvalId, userId);
+  if (Number(update.changes ?? 0) !== 1) {
+    throw new AutomationError(409, "approval_not_pending", "Approval state changed concurrently");
+  }
   return { ...current, status: decision, decidedAt: now };
 }
 

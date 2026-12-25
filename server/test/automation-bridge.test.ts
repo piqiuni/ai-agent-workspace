@@ -236,6 +236,20 @@ test("#201 SSRF guard, scheme guard, host allowlist, and redaction work determin
     "api.docs.example.org",
   );
 
+  // Transition / IPv4-compatible IPv6 addresses must be blocked even when explicitly allowlisted.
+  const nat64Meta = `64:ff9b::${META_IP}`;
+  const sixToFourMeta = "2002:a9fe:a9fe::";
+  const teredoAddr = "2001:0000::1";
+  const ipv4CompatMeta = "::a9fe:a9fe";
+  const hostPermissive = [nat64Meta, sixToFourMeta, teredoAddr, ipv4CompatMeta, "64:ff9b::a9fe:a9fe", "::ffff:" + META_IP];
+  for (const host of hostPermissive) {
+    assert.throws(
+      () => policyMod.assertSafeNavigationUrl(`http://[${host}]/latest`, hostPermissive),
+      (err: unknown) => err instanceof AutomationError && err.code === "navigation_ssrf_blocked",
+      `Expected IPv6 transition/reserved SSRF rejection even when allowlisted: ${host}`,
+    );
+  }
+
   const redacted = policyMod.redactAutomationText(
     `Bearer abcdef12345 sk-${"abcdefghijklmnop"} ${FAKE_WIN_HOME} ${FAKE_POSIX_HOME} ${PRIVATE_192}`,
   );
@@ -498,13 +512,24 @@ test("#201 router enforces auth, approval gating, single-use replay protection, 
     assert.equal(replay.status, 403);
     assert.equal(replay.json.code, "approval_not_approved");
 
-    // Desktop click with approval succeeds via injectable adapter
+    // Desktop click must NOT burn single-use approval when desktopBridgeMode is read-only
+    await call("PUT", "/policy", userA.cookie, { desktopBridgeMode: "read-only" });
     const winAp = await call("POST", "/approvals", userA.cookie, {
       actionKind: "click",
       targetId: "w1",
     });
     const winApId = String((winAp.json.approval as { id: string }).id);
     await call("POST", `/approvals/${winApId}/approve`, userA.cookie, {});
+    const blockedDesktop = await call("POST", "/actions/execute", userA.cookie, {
+      actionKind: "click",
+      targetId: "w1",
+      approvalId: winApId,
+    });
+    assert.equal(blockedDesktop.status, 403);
+    assert.equal(blockedDesktop.json.code, "desktop_actions_disabled");
+
+    // Re-enabling approval-gated lets the unconsumed approval succeed once
+    await call("PUT", "/policy", userA.cookie, { desktopBridgeMode: "approval-gated" });
     const winExec = await call("POST", "/actions/execute", userA.cookie, {
       actionKind: "click",
       targetId: "w1",
@@ -524,6 +549,42 @@ test("#201 router enforces auth, approval gating, single-use replay protection, 
     assert.equal(resolveRes.status, 200);
     const items = resolveRes.json.items as Array<{ text: string }>;
     assert.doesNotMatch(items[0]?.text ?? "", /sample-user/);
+
+    // Unexpected non-AutomationError messages are redacted before leaving router
+    const errApp = express();
+    errApp.use(express.json());
+    errApp.use((req, _res, next) => {
+      (req as express.Request & { cookies: Record<string, string> }).cookies = {
+        ch_session: userA.cookie.split("=")[1]!,
+      };
+      next();
+    });
+    errApp.use(
+      "/api/automation",
+      createAutomationRouter({
+        broker: {
+          listTabs: async () => {
+            throw new Error(`upstream failed Bearer secretXYZ987 ${FAKE_WIN_HOME}`);
+          },
+        } as unknown as InstanceType<typeof CdpBrowserBroker>,
+      }),
+    );
+    const errSrv = await new Promise<http.Server>((resolve) => {
+      const s = errApp.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const errPort = (errSrv.address() as { port: number }).port;
+      const r = await fetch(`http://127.0.0.1:${errPort}/api/automation/browser/tabs`);
+      assert.equal(r.status, 502);
+      const payload = (await r.json()) as { error: string; code: string };
+      assert.equal(payload.code, "automation_error");
+      assert.doesNotMatch(payload.error, /secretXYZ987|sample-user/);
+      assert.match(payload.error, /Bearer \[REDACTED\]/);
+      assert.match(payload.error, /<USER_HOME>/);
+    } finally {
+      errSrv.closeAllConnections?.();
+      await new Promise<void>((resolve) => errSrv.close(() => resolve()));
+    }
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
