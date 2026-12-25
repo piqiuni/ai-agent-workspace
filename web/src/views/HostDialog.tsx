@@ -99,6 +99,8 @@ export function HostDialog({
   const [inventory, setInventory] = useState<HostConfigInventory | null>(null);
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
   const telemetryRequestRef = useRef(0);
   const proxySocketRef = useRef<HTMLInputElement | null>(null);
   const [sshImportOpen, setSshImportOpen] = useState(initialImportOpen);
@@ -211,6 +213,13 @@ export function HostDialog({
       setError(messageOf(cause, t('dialog.host.error.probe')));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const closeDeleteConfirm = (restoreFocus: boolean) => {
+    setConfirmDelete(false);
+    if (restoreFocus) {
+      window.setTimeout(() => deleteTriggerRef.current?.focus(), 0);
     }
   };
 
@@ -337,15 +346,23 @@ export function HostDialog({
   }, [kind]);
 
   useEffect(() => {
+    if (confirmDelete) cancelDeleteRef.current?.focus();
+  }, [confirmDelete]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
+      if (confirmDelete) {
+        closeDeleteConfirm(true);
+        return;
+      }
       onClose();
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [onClose]);
+  }, [confirmDelete, onClose]);
 
   useEffect(() => {
     if (!initialImportOpen) return;
@@ -576,7 +593,6 @@ export function HostDialog({
           />
 
           {savedHost?.error ? <div className="field-error">{savedHost.error}</div> : null}
-          <FieldError>{error}</FieldError>
           {assistIssue ? (
             <div className="host-assist-callout" data-testid="host-dialog-assist-callout">
               <span className="host-assist-callout__copy">
@@ -593,40 +609,59 @@ export function HostDialog({
               </button>
             </div>
           ) : null}
+        </div>
 
-          {confirmDelete ? (
-            <div className="confirm-bar">
-              <span>
-                {t('dialog.host.deleteConfirm', {
+        {error || confirmDelete ? (
+          <div className="dialog-foot-bar" data-testid="host-dialog-foot-bar">
+            <FieldError>{error}</FieldError>
+            {confirmDelete ? (
+              <div
+                id="host-dialog-confirm-bar"
+                className="confirm-bar"
+                role="region"
+                aria-label={t('dialog.host.deleteConfirm', {
                   name: savedHost?.name ?? t('common.label.host'),
                 })}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => setConfirmDelete(false)}
+                data-testid="host-dialog-confirm-bar"
               >
-                {t('common.action.cancel')}
-              </button>
-              <button
-                type="button"
-                className="button button--small button--danger"
-                disabled={busy}
-                onClick={() => void remove()}
-              >
-                {t('common.action.delete')}
-              </button>
-            </div>
-          ) : null}
-        </div>
+                <span>
+                  {t('dialog.host.deleteConfirm', {
+                    name: savedHost?.name ?? t('common.label.host'),
+                  })}
+                </span>
+                <button
+                  ref={cancelDeleteRef}
+                  type="button"
+                  className="button button--small"
+                  onClick={() => closeDeleteConfirm(true)}
+                >
+                  {t('common.action.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--danger"
+                  disabled={busy}
+                  data-testid="host-dialog-confirm-delete-btn"
+                  onClick={() => void remove()}
+                >
+                  {t('common.action.delete')}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <footer className="dialog-foot">
           {savedHost ? (
             <button
+              ref={deleteTriggerRef}
               type="button"
               className="button button--small button--ghost"
               disabled={busy}
-              onClick={() => setConfirmDelete(true)}
+              aria-expanded={confirmDelete}
+              aria-controls={confirmDelete ? 'host-dialog-confirm-bar' : undefined}
+              data-testid="host-dialog-delete-btn"
+              onClick={() => setConfirmDelete((current) => !current)}
             >
               <Trash2 size={13} aria-hidden="true" />
               {t('common.action.delete')}
