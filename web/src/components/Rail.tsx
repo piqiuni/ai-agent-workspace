@@ -1,34 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Folder,
-  ListFilter,
-  Plus,
-  Search,
-  Settings,
-  SquareTerminal,
-  X,
-} from 'lucide-react';
-import type {
-  Host,
-  LogicalProject,
-  ProjectInfo,
-  ProviderId,
-  SessionStatus,
-  SessionSummary,
-  User,
-  Workspace,
-} from '../lib/api';
-import {
-  groupHostWorkspaces,
-  searchGlobalSessions,
-  type PaseoWorkspaceNode,
-} from '../lib/projectGroups';
+import { Folder, ListFilter, Plus, Search, Settings, SquareTerminal, X } from 'lucide-react';
+import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, User, Workspace } from '../lib/api';
+import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
-import {
-  SOVREL_CONTEXT_MENU_EVENT,
-  type ContextMenuCustomEventDetail,
-} from '../lib/contextMenu';
+import { SOVREL_CONTEXT_MENU_EVENT, type ContextMenuCustomEventDetail } from '../lib/contextMenu';
 import {
   buildSessionContextMenuItems,
   dispatchSessionKeyboardAction,
@@ -38,21 +14,12 @@ import {
 import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
-import {
-  COLLAPSED_HOSTS_KEY,
-  EXPANDED_WORKSPACES_KEY,
-  loadCollapsedSet,
-  saveCollapsedSet,
-  toggled,
-} from './rail/railTreeStorage';
+import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { EmptyState, IconButton, StatusDot } from './ui';
 import { useT } from '../i18n/store';
-import {
-  WORKSPACE_WARNING_PREFS_EVENT,
-  loadIgnoredWorkspaceWarnings,
-  setWorkspaceWarningIgnored,
-} from '../lib/workspaceWarningPrefs';
+import { WORKSPACE_WARNING_PREFS_EVENT, loadIgnoredWorkspaceWarnings, setWorkspaceWarningIgnored } from '../lib/workspaceWarningPrefs';
+import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../styles/components/32-paseo-nav.css');
@@ -67,6 +34,7 @@ export interface RailProps {
   logicalProjects: LogicalProject[];
   workspaces?: Workspace[];
   archivedView?: boolean;
+  sidebarGrouping?: SidebarGrouping;
   hostFilter: string;
   providerFilter: ProviderId | 'all';
   statusFilter: SessionStatus | 'all';
@@ -126,6 +94,7 @@ export function Rail({
   logicalProjects,
   workspaces = [],
   archivedView = false,
+  sidebarGrouping,
   hostFilter,
   providerFilter,
   statusFilter,
@@ -166,6 +135,7 @@ export function Rail({
   onImportProjects,
 }: RailProps) {
   const { t } = useT();
+  const { studio } = useAppearanceStudioPrefs();
   const asideRef = useRef<HTMLElement | null>(null);
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
@@ -701,6 +671,8 @@ export function Rail({
         ) : (
           <PaseoHostTree
             hostNodes={hostNodes}
+            logicalProjects={logicalProjects}
+            sidebarGrouping={sidebarGrouping ?? studio.sidebarGrouping}
             selectedWorkspaceKey={selectedWorkspaceKey}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}

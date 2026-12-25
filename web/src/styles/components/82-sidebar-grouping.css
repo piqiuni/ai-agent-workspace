@@ -1,0 +1,344 @@
+/* Issue 581: Two-mode sidebar grouping (by-host vs by-project),
+   borderless inline Host badge, softened No Project group, compact rows,
+   hover-only secondary actions, and borderless session provider pills.
+   Uses theme.css semantic variables exclusively (zero raw color literals,
+   zero backdrop-filter blur, zero static color/background transitions). */
+
+/* 1. Project-first Level-1 group header */
+.paseo-project {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.paseo-project__head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 2px;
+}
+
+.paseo-project__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-align: left;
+}
+
+.paseo-project__toggle:hover,
+.paseo-project__toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.paseo-project__toggle svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.paseo-project__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paseo-project__count {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Softened collapsible "No project" header (no boxed icon, no thick divider, hover-only +) */
+.paseo-no-project,
+.ws-rail-no-project {
+  margin-top: 4px;
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.paseo-no-project__head,
+.ws-rail-no-project__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 2px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.paseo-no-project__toggle,
+.ws-rail-no-project__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.paseo-no-project__toggle:hover,
+.paseo-no-project__toggle:focus-visible,
+.ws-rail-no-project__toggle:hover,
+.ws-rail-no-project__toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--muted);
+}
+
+.paseo-no-project__toggle svg,
+.ws-rail-no-project__toggle svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.paseo-no-project__create,
+.ws-rail-no-project__create {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+  transition: opacity var(--motion-fast);
+}
+
+.paseo-no-project__head:hover .paseo-no-project__create,
+.paseo-no-project__head:focus-within .paseo-no-project__create,
+.ws-rail-no-project__head:hover .ws-rail-no-project__create,
+.ws-rail-no-project__head:focus-within .ws-rail-no-project__create {
+  opacity: 1;
+}
+
+.paseo-no-project__list,
+.ws-rail-no-project__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 3. Compact single-line 28-30px workspace rows & hover-only secondary actions
+   Use .rail-scoped selectors to override 04-rail-tree.css specificity (0,2,0). */
+.paseo-workspace {
+  position: relative;
+  min-height: 28px;
+}
+
+.rail .paseo-workspace__chevron {
+  width: 20px;
+  min-height: 24px;
+}
+
+.rail .paseo-workspace__main,
+.paseo-workspace__main {
+  flex-wrap: nowrap;
+  min-height: 28px;
+  row-gap: 0;
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+
+.rail .paseo-workspace__copy,
+.paseo-workspace__copy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rail .paseo-workspace__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail .rail-list .paseo-workspace__branch {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail .paseo-workspace__badges,
+.paseo-workspace__badges {
+  flex: none;
+  flex-wrap: nowrap;
+  max-width: none;
+}
+
+.paseo-workspace__actions {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  padding-left: 2px;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast);
+}
+
+.paseo-workspace:hover .paseo-workspace__actions,
+.paseo-workspace:focus-within .paseo-workspace__actions {
+  background: var(--surface-hover);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.paseo-workspace.is-selected:hover .paseo-workspace__actions,
+.paseo-workspace.is-selected:focus-within .paseo-workspace__actions {
+  background: var(--surface-selected-hover);
+}
+
+.rail .paseo-workspace__actions .paseo-workspace__new,
+.rail .paseo-workspace__actions .paseo-workspace__action,
+.paseo-workspace__actions .paseo-workspace__new,
+.paseo-workspace__actions .paseo-workspace__action {
+  width: 20px;
+  height: 20px;
+  margin-right: 0;
+  opacity: 1;
+}
+
+/* Override 32-paseo-nav.css and 04-rail-tree.css so secondary actions stay hidden until hover/focus-within */
+.rail .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__actions,
+.rail .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__new,
+.paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__actions,
+.paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__new {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 4. Borderless inline Host pill (rendered only in by-project mode) */
+.rail .paseo-workspace__host,
+.paseo-workspace__host,
+.ws-rail-card__host {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 72px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail .paseo-workspace.is-selected .paseo-workspace__host,
+.paseo-workspace.is-selected .paseo-workspace__host,
+.ws-rail-card.is-selected .ws-rail-card__host {
+  border: 0;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* 5. Borderless session provider pills (subtle tint + leading dot) */
+.paseo-session-row .paseo-session-row__provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 16px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.paseo-session-row .paseo-session-row__provider::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.78;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .rail .rail-list .paseo-workspace__main,
+  .rail .paseo-workspace__main,
+  .paseo-workspace,
+  .paseo-workspace__main {
+    min-height: 44px;
+  }
+
+  .paseo-workspace__actions {
+    position: static;
+    transform: none;
+    background: transparent;
+    padding-left: 0;
+    pointer-events: auto;
+  }
+
+  .rail .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__actions,
+  .rail .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__new,
+  .paseo-workspace__actions,
+  .paseo-no-project__create,
+  .ws-rail-no-project__create,
+  .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__actions,
+  .paseo-workspace.is-selected:not(:hover):not(:focus-within) .paseo-workspace__new {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .rail .paseo-workspace__actions .paseo-workspace__new,
+  .rail .paseo-workspace__actions .paseo-workspace__action,
+  .paseo-workspace__actions .paseo-workspace__new,
+  .paseo-workspace__actions .paseo-workspace__action {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paseo-workspace__actions,
+  .paseo-no-project__create,
+  .ws-rail-no-project__create {
+    transition: none;
+  }
+}

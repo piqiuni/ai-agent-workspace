@@ -378,15 +378,21 @@ test(
         });
       assert.equal(
         await page
-          .locator('[data-fixture="rail"] [data-workspace-host-badge="win"]')
+          .locator('[data-fixture="rail"] [data-workspace-host="win"]')
           .count(),
         1,
       );
       assert.equal(
         await page
-          .locator('[data-fixture="rail"] [data-workspace-host-badge="zgca"]')
+          .locator('[data-fixture="rail"] [data-workspace-host="zgca"]')
           .count(),
         1,
+      );
+      assert.equal(
+        await page
+          .locator('[data-fixture="rail"] [data-workspace-host-badge]')
+          .count(),
+        0,
       );
 
       await page
@@ -667,6 +673,9 @@ test(
       await page
         .locator('[data-fixture="preview"] .workspace-directory-preview__entries')
         .waitFor();
+      await page
+        .locator('[data-fixture="rail"] .paseo-workspace[data-host-id="win"]')
+        .hover();
       await page
         .locator('[data-fixture="rail"] [data-workspace-verify="ws-win"]')
         .click();

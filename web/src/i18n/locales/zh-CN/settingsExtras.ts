@@ -296,4 +296,7 @@ export const settingsExtras = {
   'settings.hostMeta.saved': 'Host 元数据说明已保存。',
   'settings.hostMeta.cleared': '已清除该 Host 的元数据说明。',
   'settings.hostMeta.saveError': '保存 Host 元数据说明失败。',
+  'settings.appearance.sidebarGroupingLabel': '侧栏分组方式',
+  'settings.appearance.sidebarGroupingByHost': '按机器',
+  'settings.appearance.sidebarGroupingByProject': '按项目',
 } as const;

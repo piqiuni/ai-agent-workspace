@@ -20,6 +20,7 @@ export type UiDensity = 'compact' | 'comfortable' | 'spacious';
 export type ChatWidthPreset = 'narrow' | 'standard' | 'wide' | 'full';
 export type CornerRadiusPreset = 'sharp' | 'balanced' | 'rounded';
 export type MessageStylePreset = 'cards' | 'flat' | 'bubbles';
+export type SidebarGrouping = 'by-host' | 'by-project';
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
   'default',
@@ -48,6 +49,7 @@ export const MESSAGE_STYLE_PRESETS: readonly MessageStylePreset[] = [
   'flat',
   'bubbles',
 ];
+export const SIDEBAR_GROUPINGS: readonly SidebarGrouping[] = ['by-host', 'by-project'];
 
 export const CHAT_WIDTH_MAP: Record<ChatWidthPreset, string> = {
   narrow: '740px',
@@ -72,6 +74,7 @@ export interface AppearanceStudioPrefs {
   cornerRadius: CornerRadiusPreset;
   messageStyle: MessageStylePreset;
   compactSidebarIndent: boolean;
+  sidebarGrouping: SidebarGrouping;
   sidebarWidth: number;
 }
 
@@ -82,6 +85,7 @@ export const DEFAULT_APPEARANCE_STUDIO_PREFS: AppearanceStudioPrefs = {
   cornerRadius: 'balanced',
   messageStyle: 'cards',
   compactSidebarIndent: true,
+  sidebarGrouping: 'by-host',
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
 };
 
@@ -92,6 +96,7 @@ const KEYS = {
   cornerRadius: 'sovrel.ui.cornerRadius',
   messageStyle: 'sovrel.ui.messageStyle',
   compactSidebarIndent: 'sovrel.ui.compactSidebarIndent',
+  sidebarGrouping: 'sovrel.ui.sidebarGrouping',
   sidebarWidth: 'codex.prefs.railWidth',
   railMigrated: 'sovrel.railWidth.migratedV191',
 } as const;
@@ -130,6 +135,7 @@ export function loadAppearanceStudioPrefs(): AppearanceStudioPrefs {
   const radiusRaw = readPref(KEYS.cornerRadius);
   const styleRaw = readPref(KEYS.messageStyle);
   const indentRaw = readPref(KEYS.compactSidebarIndent);
+  const groupingRaw = readPref(KEYS.sidebarGrouping);
   const railRaw = readPref(KEYS.sidebarWidth);
   const migrated = readPref(KEYS.railMigrated);
 
@@ -157,6 +163,9 @@ export function loadAppearanceStudioPrefs(): AppearanceStudioPrefs {
       ? (styleRaw as MessageStylePreset)
       : DEFAULT_APPEARANCE_STUDIO_PREFS.messageStyle,
     compactSidebarIndent: indentRaw === null ? true : indentRaw !== '0' && indentRaw !== 'false',
+    sidebarGrouping: SIDEBAR_GROUPINGS.includes(groupingRaw as SidebarGrouping)
+      ? (groupingRaw as SidebarGrouping)
+      : DEFAULT_APPEARANCE_STUDIO_PREFS.sidebarGrouping,
     sidebarWidth: normalizedRail,
   };
 }
@@ -181,6 +190,7 @@ export function applyAppearanceStudioPrefs(
   root.dataset.radius = prefs.cornerRadius;
   root.dataset.messageStyle = prefs.messageStyle;
   root.dataset.sidebarIndent = prefs.compactSidebarIndent ? 'compact' : 'relaxed';
+  root.dataset.sidebarGrouping = prefs.sidebarGrouping;
 
   const radii = CORNER_RADIUS_MAP[prefs.cornerRadius];
   root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
@@ -206,6 +216,10 @@ export function setAppearanceStudioPrefs(
       patch.compactSidebarIndent !== undefined
         ? Boolean(patch.compactSidebarIndent)
         : current.compactSidebarIndent,
+    sidebarGrouping:
+      patch.sidebarGrouping && SIDEBAR_GROUPINGS.includes(patch.sidebarGrouping)
+        ? patch.sidebarGrouping
+        : current.sidebarGrouping,
     sidebarWidth:
       patch.sidebarWidth !== undefined
         ? clampSidebarWidth(patch.sidebarWidth)
@@ -218,6 +232,7 @@ export function setAppearanceStudioPrefs(
   writePref(KEYS.cornerRadius, next.cornerRadius);
   writePref(KEYS.messageStyle, next.messageStyle);
   writePref(KEYS.compactSidebarIndent, next.compactSidebarIndent ? '1' : '0');
+  writePref(KEYS.sidebarGrouping, next.sidebarGrouping);
   if (patch.sidebarWidth !== undefined) {
     writePref(KEYS.sidebarWidth, String(next.sidebarWidth));
     writePref(KEYS.railMigrated, '1');
