@@ -3,6 +3,7 @@ import { Copy, Download, RefreshCw, Settings2 } from 'lucide-react';
 import type { Host, LogicalProject } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
+import { useRecapScheduleT } from '../../i18n/recapScheduleCatalogs';
 import {
   DEFAULT_RECAP_SCOPE,
   recapApi,
@@ -12,6 +13,13 @@ import {
   type RecapRunRecord,
   type RecapSettings,
 } from '../../lib/api/recap';
+import {
+  recapScheduleApi,
+  type BackfillCandidate,
+  type RecapScheduleRecord,
+  type UpdateRecapScheduleInput,
+} from '../../lib/api/recapSchedule';
+import { RecapBackfillBanner } from './RecapBackfillBanner';
 import { RecapDocumentPane } from './RecapDocumentPane';
 import type { ParsedRecapSessionLink } from './recapMarkdown';
 import { RecapSettingsDrawer } from './RecapSettingsDrawer';
@@ -64,6 +72,8 @@ export interface RecapViewProps {
   initialRuns?: RecapRunRecord[];
   initialSettingsOpen?: boolean;
   defaultRevisionsOpen?: boolean;
+  initialSchedule?: RecapScheduleRecord | null;
+  initialBackfillCandidates?: BackfillCandidate[];
 }
 
 export function RecapView({
@@ -79,8 +89,11 @@ export function RecapView({
   initialRuns = [],
   initialSettingsOpen = false,
   defaultRevisionsOpen = false,
+  initialSchedule = null,
+  initialBackfillCandidates = [],
 }: RecapViewProps) {
   const { t } = useT();
+  const { t: ts } = useRecapScheduleT();
   const [selectedDate, setSelectedDate] = useState(
     initialDateKey || initialSelected?.periodKey || todayDateKey(),
   );
@@ -100,6 +113,14 @@ export function RecapView({
   const [notesError, setNotesError] = useState<string | null>(null);
   const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<RecapScheduleRecord | null>(initialSchedule);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [backfillCandidates, setBackfillCandidates] = useState<BackfillCandidate[]>(initialBackfillCandidates);
+  const [backfillingKey, setBackfillingKey] = useState<string | null>(null);
+  const [backfillMessage, setBackfillMessage] = useState<string | null>(null);
+  const [backfillError, setBackfillError] = useState<string | null>(null);
 
   const hostOptions = useMemo(
     () => hosts.map((host) => ({ id: host.id, name: host.name || host.id })),
@@ -154,11 +175,18 @@ export function RecapView({
   useEffect(() => {
     if (!autoLoad) return;
     let cancelled = false;
-    void Promise.all([recapApi.getSettings(), recapApi.listDocuments('daily', 90)])
-      .then(([settingsRes, docsRes]) => {
+    void Promise.all([
+      recapApi.getSettings(),
+      recapApi.listDocuments('daily', 90),
+      recapScheduleApi.getSchedule().catch(() => null),
+      recapScheduleApi.getBackfillCandidates().catch(() => null),
+    ])
+      .then(([settingsRes, docsRes, scheduleRes, backfillRes]) => {
         if (cancelled) return;
         setSettings(settingsRes.settings);
         setDocuments(docsRes.documents);
+        if (scheduleRes) setSchedule(scheduleRes.schedule);
+        if (backfillRes) setBackfillCandidates(backfillRes.candidates);
         const target = initialDateKey || docsRes.documents[0]?.periodKey || todayDateKey();
         setSelectedDate(target);
         if (docsRes.documents.some((doc) => doc.periodKey === target)) {
@@ -250,6 +278,76 @@ export function RecapView({
       setSettingsError(errorMessageOf(cause, t('recap.settings.saveError')));
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveSchedule = async (input: UpdateRecapScheduleInput) => {
+    setSavingSchedule(true);
+    setScheduleMessage(null);
+    setScheduleError(null);
+    try {
+      const res = await recapScheduleApi.saveSchedule(input);
+      setSchedule(res.schedule);
+      setScheduleMessage(ts('recap.schedule.saved'));
+    } catch (cause) {
+      setScheduleError(errorMessageOf(cause, ts('recap.schedule.saveError')));
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleBackfill = async (candidate: BackfillCandidate) => {
+    const key = `${candidate.periodKind}:${candidate.periodKey}`;
+    setBackfillingKey(key);
+    setBackfillMessage(null);
+    setBackfillError(null);
+    setUnknownWarn(false);
+    try {
+      const res = await recapScheduleApi.backfillDocument(candidate.periodKind, candidate.periodKey);
+      if (res.outcome === 'unknown') {
+        setUnknownWarn(true);
+        setBackfillError(ts('recap.backfill.unknown'));
+        return;
+      }
+      if (res.document) {
+        const updated = res.document;
+        setDocuments((prev) => [
+          updated,
+          ...prev.filter((d) => !(d.periodKind === updated.periodKind && d.periodKey === updated.periodKey)),
+        ]);
+        if (updated.periodKey === selectedDate) {
+          setSelectedDoc(updated);
+          setRuns((prev) => [res.run, ...prev.filter((r) => r.id !== res.run.id)]);
+          const revRes = await recapApi.listRevisions(updated.periodKind, updated.periodKey);
+          setRevisions(revRes.revisions);
+        }
+      }
+      const nextCandidates = autoLoad
+        ? (await recapScheduleApi.getBackfillCandidates().catch(() => null))?.candidates
+        : undefined;
+      if (nextCandidates) {
+        setBackfillCandidates(nextCandidates);
+      } else {
+        setBackfillCandidates((prev) =>
+          prev.filter((item) => !(item.periodKind === candidate.periodKind && item.periodKey === candidate.periodKey)),
+        );
+      }
+      setBackfillMessage(
+        ts(
+          res.outcome === 'succeeded' ? 'recap.backfill.doneReady' : 'recap.backfill.donePartial',
+          { period: candidate.periodKey, hits: res.cacheHits, misses: res.cacheMisses },
+        ),
+      );
+    } catch (cause) {
+      const errObj = cause as { code?: string };
+      if (errObj?.code === 'operation_outcome_unknown') {
+        setUnknownWarn(true);
+        setBackfillError(ts('recap.backfill.unknown'));
+      } else {
+        setBackfillError(errorMessageOf(cause, ts('recap.backfill.error')));
+      }
+    } finally {
+      setBackfillingKey(null);
     }
   };
 
@@ -369,6 +467,15 @@ export function RecapView({
       ) : null}
       {notice ? <div className="recap-banner">{notice}</div> : null}
 
+      <RecapBackfillBanner
+        candidates={backfillCandidates}
+        selectedDateKey={selectedDate}
+        backfillingKey={backfillingKey}
+        statusMessage={backfillMessage}
+        errorMessage={backfillError}
+        onBackfill={handleBackfill}
+      />
+
       <div className="recap-layout">
         <aside className="recap-sidebar" aria-label={t('recap.view.timelineHeading')}>
           <span className="recap-scope-label">{t('recap.view.timelineHeading')}</span>
@@ -412,6 +519,11 @@ export function RecapView({
               error={settingsError}
               onSave={handleSaveSettings}
               onClose={() => setSettingsOpen(false)}
+              schedule={schedule}
+              savingSchedule={savingSchedule}
+              scheduleMessage={scheduleMessage}
+              scheduleError={scheduleError}
+              onSaveSchedule={handleSaveSchedule}
             />
           ) : null}
 

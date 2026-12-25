@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
 import '../../i18n/recapMirrorCatalogs';
 import type { RecapCliProvider, RecapSettings } from '../../lib/api/recap';
 import { RecapMirrorAndExecutorSettings } from './RecapMirrorAndExecutorSettings';
+import type { RecapScheduleRecord, UpdateRecapScheduleInput } from '../../lib/api/recapSchedule';
+import { RecapScheduleSection } from './RecapScheduleSection';
 import { RecapScopePicker } from './RecapScopePicker';
 
 export interface RecapSettingsDrawerProps {
@@ -17,6 +19,11 @@ export interface RecapSettingsDrawerProps {
   error?: string | null;
   onSave: (next: RecapSettings) => void | Promise<void>;
   onClose: () => void;
+  schedule?: RecapScheduleRecord | null;
+  savingSchedule?: boolean;
+  scheduleMessage?: string | null;
+  scheduleError?: string | null;
+  onSaveSchedule?: (input: UpdateRecapScheduleInput) => void | Promise<void>;
 }
 
 const CLI_PROVIDERS: readonly RecapCliProvider[] = ['codex', 'claude-code', 'agy'];
@@ -32,9 +39,18 @@ export function RecapSettingsDrawer({
   error = null,
   onSave,
   onClose,
+  schedule = null,
+  savingSchedule = false,
+  scheduleMessage = null,
+  scheduleError = null,
+  onSaveSchedule,
 }: RecapSettingsDrawerProps) {
   const { t } = useT();
   const [draft, setDraft] = useState<RecapSettings>(settings);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   return (
     <aside className="recap-settings-drawer" data-recap-settings-drawer="true" aria-label={t('recap.settings.title')}>
@@ -180,6 +196,16 @@ export function RecapSettingsDrawer({
         {message ? <span className="recap-scope-muted">{message}</span> : null}
         {error ? <span className="recap-scope-error" role="alert">{error}</span> : null}
       </div>
+
+      {schedule && onSaveSchedule ? (
+        <RecapScheduleSection
+          schedule={schedule}
+          saving={savingSchedule}
+          message={scheduleMessage}
+          error={scheduleError}
+          onSave={onSaveSchedule}
+        />
+      ) : null}
     </aside>
   );
 }

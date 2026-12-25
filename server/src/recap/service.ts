@@ -62,6 +62,7 @@ export interface RecapServiceDeps {
   directModelExecutor?: RecapExecutor;
   modelChatInvoker?: ModelChatInvoker;
   now?: () => number;
+  checkHostOnline?: (userId: string, hostId: string) => boolean;
 }
 
 export interface RecapRevisionView extends RecapRevisionRecord {
@@ -113,7 +114,7 @@ export function computeMeetingDigest(meeting: CollectedRecapMeeting): RecapMeeti
   };
 }
 
-function sanitizeMicroSummary(raw: RecapMicroSummary, fallback: CollectedRecapSession, digest: string): RecapMicroSummary {
+export function sanitizeMicroSummary(raw: RecapMicroSummary, fallback: CollectedRecapSession, digest: string): RecapMicroSummary {
   return {
     identityKey: fallback.identityKey,
     sessionId: fallback.sessionId,
@@ -133,7 +134,7 @@ function sanitizeMicroSummary(raw: RecapMicroSummary, fallback: CollectedRecapSe
   };
 }
 
-function executorLabel(desc: RecapExecutorDescriptor): string {
+export function executorLabel(desc: RecapExecutorDescriptor): string {
   const parts = [desc.kind, desc.provider, ...(desc.model ? [desc.model] : [])];
   return parts.join(":");
 }
