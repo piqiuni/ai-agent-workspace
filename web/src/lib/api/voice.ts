@@ -1,10 +1,14 @@
 import { request } from './core';
 import type {
   VoiceCliProbeResult,
+  VoiceDuplexSettingsPublic,
+  VoiceDuplexSettingsUpdateRequest,
   VoiceSettingsPublic,
   VoiceSettingsUpdateRequest,
   VoiceTranscribeRequest,
   VoiceTranscribeResponse,
+  VoiceTtsRequest,
+  VoiceTtsResponse,
 } from './types/voice';
 
 export const voiceApi = {
@@ -36,5 +40,26 @@ export const voiceApi = {
     request('/voice/transcribe', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  voiceDuplexSettings: (): Promise<{ settings: VoiceDuplexSettingsPublic }> =>
+    request('/voice/duplex-settings'),
+
+  updateVoiceDuplexSettings: (
+    body: VoiceDuplexSettingsUpdateRequest,
+  ): Promise<{ settings: VoiceDuplexSettingsPublic }> =>
+    request('/voice/duplex-settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  synthesizeVoiceTts: (
+    body: VoiceTtsRequest,
+    signal?: AbortSignal,
+  ): Promise<VoiceTtsResponse> =>
+    request('/voice/tts', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal,
     }),
 };

@@ -145,10 +145,16 @@ import type {
   VaultRestoreRequest,
   VoiceBackend,
   VoiceCliProbeResult,
+  VoiceDuplexSettingsPublic,
+  VoiceDuplexSettingsUpdateRequest,
   VoiceSettingsPublic,
   VoiceSettingsUpdateRequest,
   VoiceTranscribeRequest,
   VoiceTranscribeResponse,
+  VoiceTtsBackend,
+  VoiceTtsFormat,
+  VoiceTtsRequest,
+  VoiceTtsResponse,
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
@@ -251,6 +257,7 @@ const EXPECTED_METHODS = [
   'relayQuotas', 'updateRelayQuota', 'deleteRelayQuota', 'refreshRelayQuota',
   'exportVault', 'previewVaultRestore', 'restoreVault',
   'voiceSettings', 'updateVoiceSettings', 'probeVoiceCli', 'transcribeVoice',
+  'voiceDuplexSettings', 'updateVoiceDuplexSettings', 'synthesizeVoiceTts',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
@@ -477,6 +484,12 @@ test('barrel still exports the domain types', () => {
     VoiceCliProbeResult,
     VoiceTranscribeRequest,
     VoiceTranscribeResponse,
+    VoiceTtsBackend,
+    VoiceTtsFormat,
+    VoiceDuplexSettingsPublic,
+    VoiceDuplexSettingsUpdateRequest,
+    VoiceTtsRequest,
+    VoiceTtsResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

@@ -37,6 +37,10 @@ import {
   type ComposerVoicePttHandle,
 } from '../../components/composer/ComposerVoicePtt';
 import {
+  QuickWindowDuplexVoice,
+  type QuickWindowDuplexVoiceHandle,
+} from '../../components/composer/QuickWindowDuplexVoice';
+import {
   QuickWindowProjectPickerPopover,
   QuickWindowProjectPickerTrigger,
 } from './QuickWindowProjectPicker';
@@ -81,6 +85,7 @@ export interface QuickWindowComposerBarProps {
   warning: string;
   error: string;
   voice: ComposerVoicePttHandle;
+  duplex?: QuickWindowDuplexVoiceHandle;
   messageRef: React.RefObject<HTMLTextAreaElement | null>;
   onOpenPopoverChange: (next: QuickWindowPopoverKind) => void;
   onSelectTemporary: () => void;
@@ -128,6 +133,7 @@ export function QuickWindowComposerBar({
   warning,
   error,
   voice,
+  duplex,
   messageRef,
   onOpenPopoverChange,
   onSelectTemporary,
@@ -292,6 +298,18 @@ export function QuickWindowComposerBar({
         onAbort={voice.abort}
         onDismissError={voice.dismissError}
       />
+
+      {duplex ? (
+        <QuickWindowDuplexVoice
+          settings={duplex.settings}
+          vadState={duplex.vadState}
+          disabled={!targetHostId || !canSend}
+          error={duplex.error}
+          onToggle={duplex.toggle}
+          onInterruptTts={duplex.interruptTts}
+          onDismissError={duplex.dismissError}
+        />
+      ) : null}
 
       <div className="quick-compose__toolbar" data-qw-toolbar="true">
         <div className="quick-compose__toolbar-left">

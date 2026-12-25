@@ -1,5 +1,9 @@
 export type VoiceBackend = 'api' | 'local-cli' | 'browser';
 
+export type VoiceTtsBackend = 'browser' | 'openai-compatible';
+
+export type VoiceTtsFormat = 'mp3' | 'opus' | 'wav' | 'aac' | 'flac';
+
 export interface VoiceSettingsPublic {
   enabled: boolean;
   backend: VoiceBackend;
@@ -7,6 +11,7 @@ export interface VoiceSettingsPublic {
   apiBaseUrl: string;
   apiModel: string;
   apiKeyConfigured: boolean;
+  apiKeyHint?: string | null;
   localCliPath: string;
   localModelPath: string;
   localExtraArgs: string;
@@ -43,5 +48,73 @@ export interface VoiceTranscribeRequest {
 export interface VoiceTranscribeResponse {
   text: string;
   backend: VoiceBackend;
+  durationMs: number;
+}
+
+export interface VoiceDuplexSettingsPublic {
+  enabled: boolean;
+  autoSendEnabled: boolean;
+  bargeInEnabled: boolean;
+  vadSilenceMs: number;
+  vadThreshold: number;
+  maxTurnDurationSec: number;
+  idleAutoStopSec: number;
+  maxSessionDurationMin: number;
+  maxTurnsPerSession: number;
+  ttsEnabled: boolean;
+  ttsBackend: VoiceTtsBackend;
+  ttsApiBaseUrl: string;
+  ttsAllowLoopbackEndpoint: boolean;
+  ttsModel: string;
+  ttsVoice: string;
+  ttsFormat: VoiceTtsFormat;
+  ttsSpeed: number;
+  ttsFallbackToBrowser: boolean;
+  ttsApiKeyConfigured: boolean;
+  ttsApiKeyHint: string | null;
+  voiceAutoApproveAllowed: false;
+}
+
+export interface VoiceDuplexSettingsUpdateRequest {
+  enabled?: boolean;
+  autoSendEnabled?: boolean;
+  bargeInEnabled?: boolean;
+  vadSilenceMs?: number;
+  vadThreshold?: number;
+  maxTurnDurationSec?: number;
+  idleAutoStopSec?: number;
+  maxSessionDurationMin?: number;
+  maxTurnsPerSession?: number;
+  ttsEnabled?: boolean;
+  ttsBackend?: VoiceTtsBackend;
+  ttsApiBaseUrl?: string;
+  ttsAllowLoopbackEndpoint?: boolean;
+  ttsModel?: string;
+  ttsVoice?: string;
+  ttsFormat?: VoiceTtsFormat;
+  ttsSpeed?: number;
+  ttsFallbackToBrowser?: boolean;
+  ttsApiKey?: string;
+  clearTtsApiKey?: boolean;
+}
+
+export interface VoiceTtsRequest {
+  text: string;
+  language?: string;
+  voice?: string;
+  speed?: number;
+  format?: VoiceTtsFormat;
+  backend?: VoiceTtsBackend;
+}
+
+export interface VoiceTtsResponse {
+  mode: 'audio' | 'browser';
+  backend: VoiceTtsBackend;
+  text: string;
+  language: string;
+  voice: string;
+  speed: number;
+  audioBase64: string | null;
+  mimeType: string | null;
   durationMs: number;
 }

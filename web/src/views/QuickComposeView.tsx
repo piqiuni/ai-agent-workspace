@@ -29,6 +29,7 @@ import { resolveAgyConversationId } from '../lib/sessionStream';
 import { quickWindowDesktop } from '../lib/quickWindowDesktop';
 import { useT } from '../i18n/store';
 import { useComposerVoicePtt } from '../components/composer/ComposerVoicePtt';
+import { useQuickWindowDuplexVoice } from '../components/composer/QuickWindowDuplexVoice';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { QuickWindowHeader } from './quickWindow/QuickWindowHeader';
 import { QuickWindowHistoryDrawer } from './quickWindow/QuickWindowHistoryDrawer';
@@ -284,6 +285,51 @@ export function QuickComposeView({
     },
   });
 
+  const pendingAutoSendRef = useRef(false);
+  const spokenItemIdsRef = useRef<Set<string>>(new Set());
+  const wasDuplexActiveRef = useRef(false);
+  // Do not pass activeTab.sending into disabled: sending a turn must keep the duplex session and reply TTS alive.
+  const duplex = useQuickWindowDuplexVoice({
+    disabled: !targetHostId || !canSend,
+    language: locale,
+    resetKey: activeTab.session?.identityKey ?? `${activeTab.id}:${activeTab.mode}:${targetHostId}`,
+    onCommitTranscript: (transcript, autoSend) => {
+      updateTab(activeTab.id, (tab) => ({
+        ...tab,
+        draft: mergeVoiceTranscriptIntoDraft(tab.draft, transcript),
+      }));
+      if (autoSend) pendingAutoSendRef.current = true;
+      messageRef.current?.focus();
+    },
+  });
+
+  useEffect(() => {
+    if (!duplex.active) {
+      pendingAutoSendRef.current = false;
+      wasDuplexActiveRef.current = false;
+      return;
+    }
+    if (!wasDuplexActiveRef.current) {
+      wasDuplexActiveRef.current = true;
+      const seen = new Set<string>();
+      for (const turn of structure) for (const id of turn.itemIds) seen.add(id);
+      spokenItemIdsRef.current = seen;
+      return;
+    }
+    if (!duplex.settings.ttsEnabled) return;
+    for (const turn of structure) {
+      if (turn.status === 'running') continue;
+      for (const itemId of turn.itemIds) {
+        if (spokenItemIdsRef.current.has(itemId)) continue;
+        const item = activeStore.getItem(itemId);
+        if (item?.type.toLowerCase().replace(/[_\s-]/g, '') === 'agentmessage' && item.text?.trim()) {
+          spokenItemIdsRef.current.add(itemId);
+          duplex.speakReply(item.text);
+        }
+      }
+    }
+  }, [duplex.active, duplex.settings.ttsEnabled, duplex.speakReply, structure, activeStore]);
+
   useEffect(() => {
     if (initialFocusDone.current || loading) return;
     if (targetHostId && capabilitySettledHost !== targetHostId) return;
@@ -467,6 +513,13 @@ export function QuickComposeView({
       updateTab(tabId, { sending: false });
     }
   };
+
+  useEffect(() => {
+    if (!pendingAutoSendRef.current || !duplex.active || !duplex.settings.autoSendEnabled) return;
+    if (!activeTab.draft.trim() || activeTab.sending || !canSend) return;
+    pendingAutoSendRef.current = false;
+    void send();
+  });
 
   const handleInterrupt = () => {
     const session = activeTab.session;
@@ -670,6 +723,7 @@ export function QuickComposeView({
         warning={activeTab.warning || globalWarning}
         error={activeTab.error || globalError}
         voice={voice}
+        duplex={duplex}
         messageRef={messageRef}
         onOpenPopoverChange={setOpenPopover}
         onSelectTemporary={() =>

@@ -79,3 +79,102 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.voice-settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+.qw-duplex-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+.qw-duplex-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.qw-duplex-toggle.is-active {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.qw-duplex-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.qw-duplex-badge--listening {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.qw-duplex-badge--speech {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.qw-duplex-badge--speaking {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.qw-duplex-meta {
+  color: var(--muted);
+  font-family: var(--mono-font);
+}
+
+.qw-duplex-interrupt {
+  padding: 1px 6px;
+  min-height: 20px;
+}
+
+.qw-duplex-safety {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.qw-duplex-stop-reason {
+  color: var(--warn-text);
+}
+
+.qw-duplex-error {
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  padding: 1px 6px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
