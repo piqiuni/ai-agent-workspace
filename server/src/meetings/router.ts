@@ -19,6 +19,7 @@ import {
   assertSafeProviderBaseUrl,
   probeLocalDiarizationCli,
   runDiarizationAdapter,
+  type MeetingDnsLookupFn,
 } from "./diarizationAdapters.js";
 import { redactMeetingSecret } from "./crypto.js";
 import {
@@ -52,6 +53,7 @@ export interface MeetingsRouterDeps {
   dataDir?: string;
   masterSecret?: Buffer;
   fetchImpl?: typeof fetch;
+  lookupFn?: MeetingDnsLookupFn;
   envPath?: string;
   maxAudioBytes?: number;
 }
@@ -407,7 +409,12 @@ export function createMeetingsRouter(deps: MeetingsRouterDeps = {}): express.Rou
         audioPath,
         internal.summary.mimeType,
         language,
-        { fetchImpl: deps.fetchImpl, masterSecret: deps.masterSecret, envPath: deps.envPath },
+        {
+          fetchImpl: deps.fetchImpl,
+          lookupFn: deps.lookupFn,
+          masterSecret: deps.masterSecret,
+          envPath: deps.envPath,
+        },
       );
       const meeting = saveMeetingTranscript(userId, meetingId, {
         provider,

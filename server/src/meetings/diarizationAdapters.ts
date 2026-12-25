@@ -1,6 +1,8 @@
+import dns from "node:dns/promises";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { classifyIpAddress } from "../modelGateway/urlPolicy.js";
 import { decryptMeetingApiKey, redactMeetingSecret } from "./crypto.js";
 import {
   MAX_MEETING_SEGMENTS,
@@ -14,7 +16,29 @@ import {
 } from "./types.js";
 
 const API_TIMEOUT_MS = 120_000;
-const MAX_GEMINI_INLINE_BYTES = 20 * 1024 * 1024;
+export const MAX_DEEPGRAM_AUDIO_BYTES = 200 * 1024 * 1024;
+export const MAX_OPENAI_DIARIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_GEMINI_INLINE_BYTES = 20 * 1024 * 1024;
+
+const METADATA_HOSTNAMES = new Set([
+  "metadata",
+  "metadata.google.internal",
+  "metadata.google.com",
+  "instance-data",
+  "instance-data.ec2.internal",
+]);
+
+const PRIVATE_DNS_SUFFIXES = [
+  ".internal",
+  ".lan",
+  ".local",
+  ".home",
+  ".home.arpa",
+  ".corp",
+  ".intranet",
+];
+
+export type MeetingDnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
 
 export interface ParsedDiarizationResult {
   speakers: MeetingSpeaker[];
@@ -24,44 +48,24 @@ export interface ParsedDiarizationResult {
 
 export interface DiarizationDeps {
   fetchImpl?: typeof fetch;
+  lookupFn?: MeetingDnsLookupFn;
   masterSecret?: Buffer;
   envPath?: string;
 }
 
+function normalizeHostname(rawHostname: string): string {
+  return rawHostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+}
+
 export function isLoopbackHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = normalizeHostname(hostname);
   return host === "127.0.0.1" || host === "localhost" || host === "::1";
 }
 
-function isBlockedPrivateIpv4(ip: string): boolean {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return true;
-  }
-  const [a, b] = parts as [number, number, number, number];
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  return false;
-}
-
-function isBlockedPrivateIpv6(rawIp: string): boolean {
-  const ip = rawIp.replace(/^\[|\]$/g, "").toLowerCase();
-  if (ip === "::" || ip === "::1") return true;
-  if (ip.startsWith("::ffff:")) {
-    const mapped = ip.slice(7);
-    return net.isIPv4(mapped) ? isBlockedPrivateIpv4(mapped) : true;
-  }
-  if (ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) return true;
-  if (/^fe[89ab]/.test(ip)) return true;
-  return false;
-}
-
 /**
- * Validates outbound meeting provider URLs to block SSRF against cloud metadata,
- * RFC1918 private networks, and non-HTTP schemes while permitting explicit loopback.
+ * Validates outbound meeting provider URLs to block SSRF and cleartext API key
+ * exposure. Requires HTTPS for non-loopback hosts, rejects query/hash fragments,
+ * blocks metadata/private suffixes, and delegates IP checks to classifyIpAddress.
  */
 export function assertSafeProviderBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, "");
@@ -80,19 +84,70 @@ export function assertSafeProviderBaseUrl(rawUrl: string): string {
   if (parsed.username || parsed.password) {
     throw new MeetingError(400, "invalid_api_url", "apiBaseUrl cannot include embedded credentials");
   }
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!isLoopbackHostname(host)) {
-    if (net.isIPv4(host) && isBlockedPrivateIpv4(host)) {
-      throw new MeetingError(400, "ssrf_blocked", "Private or link-local IP endpoints are blocked");
-    }
-    if (net.isIPv6(host) && isBlockedPrivateIpv6(host)) {
-      throw new MeetingError(400, "ssrf_blocked", "Private or link-local IPv6 endpoints are blocked");
-    }
-    if (host.endsWith(".local") || host.endsWith(".internal")) {
-      throw new MeetingError(400, "ssrf_blocked", "Internal hostnames are blocked for cloud providers");
+  if (parsed.search || parsed.hash) {
+    throw new MeetingError(400, "invalid_api_url", "apiBaseUrl cannot include query or hash components");
+  }
+  const host = normalizeHostname(parsed.hostname);
+  if (!host) {
+    throw new MeetingError(400, "invalid_api_url", "apiBaseUrl hostname is missing");
+  }
+  const loopback = isLoopbackHostname(host);
+  if (parsed.protocol !== "https:" && !loopback) {
+    throw new MeetingError(
+      400,
+      "insecure_provider_url",
+      "HTTPS is required for non-loopback diarization endpoints",
+    );
+  }
+  if (
+    METADATA_HOSTNAMES.has(host) ||
+    PRIVATE_DNS_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  ) {
+    throw new MeetingError(400, "ssrf_blocked", "Internal or metadata hostnames are blocked");
+  }
+  const ipScope = classifyIpAddress(host);
+  if (ipScope !== "invalid") {
+    const allowed = loopback ? ipScope === "loopback" : ipScope === "public";
+    if (!allowed) {
+      throw new MeetingError(400, "ssrf_blocked", "Private, reserved, or link-local IP endpoints are blocked");
     }
   }
   return trimmed;
+}
+
+/**
+ * Pre-flight DNS verification before dialing a provider host so DNS rebinding
+ * or private/metadata A/AAAA records cannot bypass assertSafeProviderBaseUrl.
+ */
+export async function assertResolvedProviderHost(
+  rawUrl: string,
+  lookupFn?: MeetingDnsLookupFn,
+): Promise<string> {
+  const safeBaseUrl = assertSafeProviderBaseUrl(rawUrl);
+  const host = normalizeHostname(new URL(safeBaseUrl).hostname);
+  if (classifyIpAddress(host) !== "invalid") {
+    return safeBaseUrl;
+  }
+  const loopback = isLoopbackHostname(host);
+  const resolver: MeetingDnsLookupFn =
+    lookupFn ?? (async (hostname) => dns.lookup(hostname, { all: true, verbatim: true }));
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await resolver(host);
+  } catch {
+    throw new MeetingError(502, "dns_lookup_failed", "Could not resolve provider hostname");
+  }
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new MeetingError(400, "ssrf_blocked", "Provider hostname did not resolve to any permitted address");
+  }
+  for (const entry of addresses) {
+    const scope = classifyIpAddress(entry?.address ?? "");
+    const allowed = loopback ? scope === "loopback" : scope === "public";
+    if (!allowed) {
+      throw new MeetingError(400, "ssrf_blocked", "Provider hostname resolved to a blocked IP address");
+    }
+  }
+  return safeBaseUrl;
 }
 
 function normalizeSpeakerKey(raw: unknown, fallbackIndex = 0): string {
@@ -427,101 +482,128 @@ export async function runDiarizationAdapter(
   }
 
   const cfg = settings.providers[provider];
-  const baseUrl = assertSafeProviderBaseUrl(cfg.apiBaseUrl);
+  const baseUrl = await assertResolvedProviderHost(cfg.apiBaseUrl, deps.lookupFn);
   const apiKey = decryptMeetingApiKey(cfg.apiKeyEnc, deps.masterSecret);
   if (!apiKey && !isLoopbackHostname(new URL(baseUrl).hostname)) {
     throw new MeetingError(400, "missing_api_key", `API key is required for ${provider} endpoints`);
   }
 
+  const audioSize = fs.statSync(audioPath).size;
   const fetchFn = deps.fetchImpl ?? fetch;
-  const audioBuffer = fs.readFileSync(audioPath);
 
-  if (provider === "deepgram") {
-    const params = new URLSearchParams({
-      model: cfg.model || "nova-2",
-      smart_format: "true",
-      diarize: "true",
-      utterances: "true",
-    });
-    if (language && language !== "auto") params.set("language", language);
-    const headers: Record<string, string> = { "Content-Type": mimeType };
-    if (apiKey) headers.Authorization = `Token ${apiKey}`;
+  try {
+    if (provider === "deepgram") {
+      if (audioSize > MAX_DEEPGRAM_AUDIO_BYTES) {
+        throw new MeetingError(
+          413,
+          "deepgram_audio_too_large",
+          `Deepgram audio exceeds ${MAX_DEEPGRAM_AUDIO_BYTES} bytes`,
+        );
+      }
+      const params = new URLSearchParams({
+        model: cfg.model || "nova-2",
+        smart_format: "true",
+        diarize: "true",
+        utterances: "true",
+      });
+      if (language && language !== "auto") params.set("language", language);
+      const headers: Record<string, string> = {
+        "Content-Type": mimeType,
+        "Content-Length": String(audioSize),
+      };
+      if (apiKey) headers.Authorization = `Token ${apiKey}`;
 
-    const res = await fetchFn(`${baseUrl}/listen?${params.toString()}`, {
+      const bodyStream = Readable.toWeb(fs.createReadStream(audioPath)) as unknown as NonNullable<RequestInit["body"]>;
+      const res = await fetchFn(`${baseUrl}/listen?${params.toString()}`, {
+        method: "POST",
+        headers,
+        body: bodyStream,
+        redirect: "error",
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+        ...({ duplex: "half" } as RequestInit),
+      });
+      if (!res.ok) {
+        const detail = redactMeetingSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
+        throw new MeetingError(502, "deepgram_failed", `Deepgram returned ${res.status}: ${detail || res.statusText}`);
+      }
+      return parseDeepgramResponse(await res.json());
+    }
+
+    if (provider === "openai-diarize") {
+      if (audioSize > MAX_OPENAI_DIARIZE_BYTES) {
+        throw new MeetingError(
+          413,
+          "openai_audio_too_large",
+          `OpenAI diarize audio exceeds ${MAX_OPENAI_DIARIZE_BYTES} bytes; choose Deepgram for longer recordings`,
+        );
+      }
+      const audioBuffer = await fs.promises.readFile(audioPath);
+      const form = new FormData();
+      form.append("file", new Blob([audioBuffer], { type: mimeType }), path.basename(audioPath));
+      form.append("model", cfg.model || "gpt-4o-transcribe-diarize");
+      form.append("response_format", "verbose_json");
+      if (language && language !== "auto") form.append("language", language);
+      const headers: Record<string, string> = {};
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+      const res = await fetchFn(`${baseUrl}/audio/transcriptions`, {
+        method: "POST",
+        headers,
+        body: form,
+        redirect: "error",
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        const detail = redactMeetingSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
+        throw new MeetingError(502, "openai_diarize_failed", `OpenAI diarize returned ${res.status}: ${detail || res.statusText}`);
+      }
+      return parseOpenAiDiarizeResponse(await res.json());
+    }
+
+    if (audioSize > MAX_GEMINI_INLINE_BYTES) {
+      throw new MeetingError(
+        413,
+        "gemini_audio_too_large",
+        `Gemini inline audio exceeds ${MAX_GEMINI_INLINE_BYTES} bytes; choose Deepgram or OpenAI diarize for longer recordings`,
+      );
+    }
+    const audioBuffer = await fs.promises.readFile(audioPath);
+    const model = encodeURIComponent(cfg.model || "gemini-2.0-flash");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers["x-goog-api-key"] = apiKey;
+
+    const prompt = [
+      "Transcribe this meeting audio with speaker diarization.",
+      language && language !== "auto" ? `Language hint: ${language}.` : "",
+      'Return ONLY a JSON array of objects: [{"speaker":"Speaker 1","startMs":0,"endMs":1500,"text":"..."}].',
+    ].filter(Boolean).join(" ");
+
+    const res = await fetchFn(`${baseUrl}/models/${model}:generateContent`, {
       method: "POST",
       headers,
-      body: audioBuffer,
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: audioBuffer.toString("base64") } },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: "application/json" },
+      }),
       redirect: "error",
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
     if (!res.ok) {
       const detail = redactMeetingSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
-      throw new MeetingError(502, "deepgram_failed", `Deepgram returned ${res.status}: ${detail || res.statusText}`);
+      throw new MeetingError(502, "gemini_audio_failed", `Gemini audio returned ${res.status}: ${detail || res.statusText}`);
     }
-    return parseDeepgramResponse(await res.json());
+    return parseGeminiAudioResponse(await res.json());
+  } catch (error) {
+    if (error instanceof MeetingError) throw error;
+    const raw = error instanceof Error ? error.message : String(error ?? "Provider request failed");
+    throw new MeetingError(502, "diarization_network_failed", redactMeetingSecret(raw, apiKey));
   }
-
-  if (provider === "openai-diarize") {
-    const form = new FormData();
-    form.append("file", new Blob([audioBuffer], { type: mimeType }), path.basename(audioPath));
-    form.append("model", cfg.model || "gpt-4o-transcribe-diarize");
-    form.append("response_format", "verbose_json");
-    if (language && language !== "auto") form.append("language", language);
-    const headers: Record<string, string> = {};
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-    const res = await fetchFn(`${baseUrl}/audio/transcriptions`, {
-      method: "POST",
-      headers,
-      body: form,
-      redirect: "error",
-      signal: AbortSignal.timeout(API_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      const detail = redactMeetingSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
-      throw new MeetingError(502, "openai_diarize_failed", `OpenAI diarize returned ${res.status}: ${detail || res.statusText}`);
-    }
-    return parseOpenAiDiarizeResponse(await res.json());
-  }
-
-  if (audioBuffer.byteLength > MAX_GEMINI_INLINE_BYTES) {
-    throw new MeetingError(
-      413,
-      "gemini_audio_too_large",
-      `Gemini inline audio exceeds ${MAX_GEMINI_INLINE_BYTES} bytes; choose Deepgram or OpenAI diarize for longer recordings`,
-    );
-  }
-  const model = encodeURIComponent(cfg.model || "gemini-2.0-flash");
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (apiKey) headers["x-goog-api-key"] = apiKey;
-
-  const prompt = [
-    "Transcribe this meeting audio with speaker diarization.",
-    language && language !== "auto" ? `Language hint: ${language}.` : "",
-    'Return ONLY a JSON array of objects: [{"speaker":"Speaker 1","startMs":0,"endMs":1500,"text":"..."}].',
-  ].filter(Boolean).join(" ");
-
-  const res = await fetchFn(`${baseUrl}/models/${model}:generateContent`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: audioBuffer.toString("base64") } },
-          ],
-        },
-      ],
-      generationConfig: { responseMimeType: "application/json" },
-    }),
-    redirect: "error",
-    signal: AbortSignal.timeout(API_TIMEOUT_MS),
-  });
-  if (!res.ok) {
-    const detail = redactMeetingSecret((await res.text().catch(() => "")).slice(0, 300), apiKey);
-    throw new MeetingError(502, "gemini_audio_failed", `Gemini audio returned ${res.status}: ${detail || res.statusText}`);
-  }
-  return parseGeminiAudioResponse(await res.json());
 }

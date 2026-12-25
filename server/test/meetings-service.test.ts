@@ -22,11 +22,14 @@ const {
   redactMeetingSecret,
 } = await import("../src/meetings/crypto.js");
 const {
+  assertResolvedProviderHost,
   assertSafeProviderBaseUrl,
+  MAX_GEMINI_INLINE_BYTES,
   parseDeepgramResponse,
   parseGeminiAudioResponse,
   parseOpenAiDiarizeResponse,
   probeLocalDiarizationCli,
+  runDiarizationAdapter,
 } = await import("../src/meetings/diarizationAdapters.js");
 const { createMeetingsRouter } = await import("../src/meetings/router.js");
 const { ensureMeetingsSchema } = await import("../src/meetings/store.js");
@@ -65,6 +68,7 @@ let baseUrl = "";
 let mockFetchImpl: typeof fetch = async () => {
   throw new Error("Unexpected outbound fetch");
 };
+let mockLookupFn = async () => [{ address: "93.184.216.34" }];
 let mockEnvPath = "";
 
 before(async () => {
@@ -92,6 +96,7 @@ before(async () => {
     dataDir: tmpDataDir,
     masterSecret: TEST_MASTER_SECRET,
     fetchImpl: (...args) => mockFetchImpl(...args),
+    lookupFn: (host) => mockLookupFn(host),
     get envPath() {
       return mockEnvPath;
     },
@@ -166,25 +171,113 @@ test("AES-256-GCM key encryption round-trips, rejects tampering, and redacts sec
   assert.equal(redacted.includes("query-val"), false);
 });
 
-test("SSRF guard rejects metadata, private IPs, embedded creds, and non-HTTP schemes", () => {
+test("SSRF and TLS guard rejects cleartext non-loopback, query/hash, NAT64/6to4/Teredo, metadata, and DNS rebinding", async () => {
   assert.equal(assertSafeProviderBaseUrl("http://127.0.0.1:8080/v1"), "http://127.0.0.1:8080/v1");
   assert.equal(assertSafeProviderBaseUrl("http://localhost:9000"), "http://localhost:9000");
+  assert.equal(assertSafeProviderBaseUrl("https://api.deepgram.com/v1"), "https://api.deepgram.com/v1");
 
   const metadataHost = ["169", "254", "169", "254"].join(".");
   const privateHost = ["10", "0", "0", "5"].join(".");
+  const nat64 = `http://[64:ff9b::${metadataHost}]/v1`;
+  const nat64Https = `https://[64:ff9b::${metadataHost}]/v1`;
   const blocked = [
-    `http://${metadataHost}/latest/meta-data`,
-    `http://${privateHost}:8080`,
+    "http://api.deepgram.com/v1",
+    "https://api.deepgram.com/v1?evil=1",
+    "https://api.deepgram.com/v1#frag",
+    `https://${metadataHost}/latest/meta-data`,
+    "https://metadata.google.internal./computeMetadata/v1",
+    "https://instance-data.ec2.internal./latest",
+    `https://${privateHost}:8080`,
+    nat64,
+    nat64Https,
+    "https://[2002:a9fe:a9fe::]/v1",
+    "https://[2001:0000::]/v1",
+    "https://[::a9fe:a9fe]/v1",
     "file:///etc/passwd",
     "https://user:pass@api.deepgram.com/v1",
-    "http://internal.service.local/api",
+    "https://internal.service.local/api",
   ];
   for (const url of blocked) {
     assert.throws(
       () => assertSafeProviderBaseUrl(url),
       (err: unknown) => err instanceof MeetingError,
-      `Expected SSRF rejection for ${url}`,
+      `Expected SSRF/TLS rejection for ${url}`,
     );
+  }
+
+  await assert.rejects(
+    () =>
+      assertResolvedProviderHost("https://rebind.example.com/v1", async () => [
+        { address: metadataHost },
+      ]),
+    (err: unknown) => err instanceof MeetingError && err.code === "ssrf_blocked",
+  );
+  await assert.rejects(
+    () =>
+      assertResolvedProviderHost("https://rebind-loopback.example.com/v1", async () => [
+        { address: "127.0.0.1" },
+      ]),
+    (err: unknown) => err instanceof MeetingError && err.code === "ssrf_blocked",
+  );
+  assert.equal(
+    await assertResolvedProviderHost("https://public.example.com/v1", async () => [
+      { address: "93.184.216.34" },
+    ]),
+    "https://public.example.com/v1",
+  );
+});
+
+test("runDiarizationAdapter checks stat.size before reading oversized audio and redacts network errors", async () => {
+  const bigFile = path.join(tmpDataDir, "sparse-oversized.wav");
+  const fd = fs.openSync(bigFile, "w");
+  fs.ftruncateSync(fd, MAX_GEMINI_INLINE_BYTES + 1);
+  fs.closeSync(fd);
+
+  const testKey = `gem-test-${crypto.randomBytes(6).toString("hex")}`;
+  let fetchCalled = false;
+  try {
+    await assert.rejects(
+      () =>
+        runDiarizationAdapter(
+          "gemini-audio",
+          {
+            activeProvider: "gemini-audio",
+            language: "en",
+            localCliPath: "",
+            localModelPath: "",
+            updatedAt: null,
+            providers: {
+              deepgram: { apiBaseUrl: "https://api.deepgram.com/v1", model: "nova-2", apiKeyEnc: null, apiKeyHint: null },
+              "openai-diarize": { apiBaseUrl: "https://api.openai.com/v1", model: "gpt-4o-transcribe-diarize", apiKeyEnc: null, apiKeyHint: null },
+              "gemini-audio": {
+                apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+                model: "gemini-2.0-flash",
+                apiKeyEnc: encryptMeetingApiKey(testKey, TEST_MASTER_SECRET),
+                apiKeyHint: apiKeyHintOf(testKey),
+              },
+              "local-cli": { apiBaseUrl: "", model: "", apiKeyEnc: null, apiKeyHint: null },
+            },
+          },
+          bigFile,
+          "audio/wav",
+          "en",
+          {
+            masterSecret: TEST_MASTER_SECRET,
+            lookupFn: async () => [{ address: "93.184.216.34" }],
+            fetchImpl: async () => {
+              fetchCalled = true;
+              throw new Error("should not call fetch");
+            },
+          },
+        ),
+      (err: unknown) =>
+        err instanceof MeetingError &&
+        err.status === 413 &&
+        err.code === "gemini_audio_too_large",
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    fs.rmSync(bigFile, { force: true });
   }
 });
 
@@ -500,6 +593,18 @@ test("end-to-end flow: consent gate, resumable chunked upload, Range stream, tra
   assert.equal(errTransRes.status, 502);
   const errText = await errTransRes.text();
   assert.equal(errText.includes(secretLeak), false);
+
+  mockFetchImpl = async () => {
+    throw new Error(`socket reset while sending key=${secretLeak}`);
+  };
+  const netErrRes = await apiReq(`/api/meetings/${meeting.id}/transcribe`, { method: "POST" });
+  assert.equal(netErrRes.status, 502);
+  const netErrText = await netErrRes.text();
+  assert.equal(netErrText.includes(secretLeak), false);
+  const persistedErr = db
+    .prepare(`SELECT error_message FROM meetings WHERE id = ?`)
+    .get(meeting.id) as { error_message: string | null };
+  assert.equal((persistedErr.error_message ?? "").includes(secretLeak), false);
 
   mockFetchImpl = async () =>
     new Response(
