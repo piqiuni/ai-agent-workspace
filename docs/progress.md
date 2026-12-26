@@ -5,14 +5,14 @@
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.74`/`v0.1.75` 完成本地构建与隔离验收，`v0.1.76` 汇总 Desktop UI 刷新史诗 `#579`（`#580`–`#585`）、跨主机 `@` 上下文 v2 与 Recap 复盘工作台（`#569`/`#570`–`#577`，ADR 0045）、Meetings 可选默认关闭扩展插件（`#591`）及现场缺陷修正（`#586`–`#590`），进入本地构建与 13-gate 隔离验收；签名包、Linux SSH 复核及全新用户/VM 验收仍待现场执行。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与历史安装态验收通过。`v0.1.71` 已发布，`v0.1.74`–`v0.1.76` 完成本地构建与隔离验收，`v0.1.77` 汇总桌面端 UI/外观与易用性史诗 `#607`（`#608`–`#614`，PR `#615`–`#621`）并完成三轮实机视觉进化、本地 MSI/NSIS 构建与隔离验收；签名包、Linux SSH 复核及全新用户/VM 验收仍待现场执行。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 按 ADR 0026 保持 Node Hub，WP13 三平台发布 workflow、PWA 与签名降级流程已落地；剩余 macOS/Linux 安装态与签名实机验收。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 366 个测试文件，`npm test` 1906 通过、0 断言失败、1 个浏览器套件在高负载下 120 秒取消（单独复跑 12.6 秒通过）；typecheck、build、`check:lines`、`check:i18n` 与 Rust 门禁（106 passed/1 ignored）通过。
-- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；`v0.1.71` 已发布并汇总 #351–#365；`v0.1.72` 汇总 #323/#349/#361 多域 UI 与稳定性修复，本地 Windows MSI/NSIS 构建与 MSI 隔离验收通过，仍有未签名包、注册式升级和真机桌面验收边界。
+- 回归基线：`v0.1.77` 自动发现 `536` 个测试文件（`packages/mobile-contracts=4`、`packages/p2p-transport=6`、`scripts=19`、`server/test=305`、`web/test=202`），`npm test` `2828` 通过、`0` 失败、`5` 跳过；`typecheck`、`build`、`check:lines`（`1702` 文件，max `800`）、`check:i18n`（`0` 未迁移）与 Rust 门禁（`115 passed / 0 failed / 1 ignored`）全部通过。
+- 交付事实：`v0.1.69` 已发布（tag commit `4e0adb4`）；`v0.1.70` 已生成 Draft Release（tag commit `2ab5825`），Windows/macOS/Linux 六个产物与 manifest/SHA-256 一致，Windows MSI 隔离验收通过；`v0.1.71` 已发布并汇总 #351–#365；`v0.1.72` 汇总 #323/#349/#361 多域 UI 与稳定性修复；`v0.1.76` 生成 Draft Release；`v0.1.77` 汇总史诗 `#607`（`#608`–`#614`）并完成本地 Windows MSI/NSIS 构建、双目录归档与隔离验收（未签名，待三平台 tag `v0.1.77` Draft Release）。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP8.9/WP9 与 M3 工程主线已收口（Issue #21/#23/#24/#25/#26/#27 完成）。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
@@ -29,6 +29,16 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-26 `v0.1.77` 桌面端候选发布与 UI/外观与易用性全面进化史诗 `#607` 收口（Refs #29 #323 #329 #349 #409 #417 #418 #419 #420 #466 #467 #470 #472 #578 #603；#607 #608–#614 Done）：
+  - PR #615（`6b1f072f`，`#614`）：升级项目排期与看板，拉通已有任务进度与 KPI 汇总，新增里程碑时间线与高密度看板卡片。
+  - PR #617（`ae28e99d`，`#613`）：Recap 支持 CLI 模型下拉组合框选择，生图工作台支持自定义模版 CRUD 并移除内置模版固定画幅比例锁定。
+  - PR #616（`bb5ac6b0`，`#610`）：左边栏「更多」支持排序、设置信息架构重组（解耦外观与语音、收敛远程守护进程）、账号入口消歧并优化 Orchestrate 引导。
+  - PR #620（`abb3682e`，`#608`）：侧栏 `by-project` 按项目拍平、强化机器状态圆点与标识、右键归档菜单、工作区折叠与 Windows 目录去重。
+  - PR #618（`f628f823`，`#612`）：统一节点遥测 5 槽位与多 GPU 合并卡片，新增采样频率性能护栏与隐藏页签单飞轮询，修复 AGY 1.6.4 登录探测与实时并发速率。
+  - PR #619（`04b2263b`，`#609`）：本地与在线 SSH 工作区默认自动验证路径，移除阻断式手工「验证路径」前置门槛。
+  - PR #621（`20bc6e26`，`#611`）：重构 Quick Window UI（`QuickWindowBootstrapCard`、`HostStatusDot` 顶栏徽章、无边框高抬 composer、抽屉/空态协调、错误去重）并完成三轮真实网关 + Windows `slipwing view` 视觉审计（`52/52` 页、0 ErrorBoundary/溢出/低对比度、`288/288` 8 皮肤 × 2 模式 WCAG AA `>= 4.5:1` 矩阵通过；浅色 `默认` chip 对比度从 `4.37:1` 提至 `>= 6.7:1`，深色 `--placeholder` 提至 `#878c99`，修复 `WorkspaceRailCard` 网格折行与单 GPU 温度对齐）。
+  - 本地验收与归档：`npm run typecheck`、`check:lines`（1702 文件）、`check:i18n`（0）、`build`、`npm test`（536 文件、2828 通过 / 0 失败 / 5 跳过）、Rust 门禁（115 passed / 0 failed / 1 ignored）全部通过；Windows 未签名 MSI（`65,998,085` B，SHA-256 `eb6e93d49b7e69854861f45276c274154265edf3665ce9e1e116764a3c909938`）与 NSIS（`40,411,260` B，SHA-256 `74bda5475c6ac8492f39811bb556ed6e07e93a7de7e401045cf5aaae778a8df8`）已通过隔离 MSI 验收（14/14 门禁 `true`，port `23107`）并完成双目录归档与哈希复验；版本说明见 `docs/releases/0.1.77.md`。
 
 - 2026-12-26 `v0.1.76` 桌面端候选发布与 UI 刷新史诗 / Recap / 现场缺陷修复汇总（Refs #29 #323 #329 #349 #409 #417 #418 #419 #420 #466 #467 #470 #472；#569–#577 #579–#591 Done）：
   - PR #592（`dac2cbd9`，`#582`，Part of `#579`）：在服务端与客户端统一清理会话标题中的内部 XML 包装标签（解包 `<USER_REQUEST>`），并将 Quick Resume 起始页改为无边框主题化布局。
