@@ -120,4 +120,6 @@ export const quickWindow = {
   'quickWindow.composer.captureFailed': '截屏失败，请重试',
   'quickWindow.composer.captureBrowserDenied': '已取消屏幕共享或浏览器不支持截屏',
   'quickWindow.composer.resizeGrip': '拖动调整小窗大小（自动记忆比例）',
+  'quickWindow.bootstrap.loading': '正在加载快捷小窗...',
+  'quickWindow.bootstrap.errorTitle': '快捷小窗连接失败',
 } as const;

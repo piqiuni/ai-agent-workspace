@@ -14,6 +14,10 @@ import { QuickComposeView } from '../src/views/QuickComposeView';
 import { QuickWindowHeader } from '../src/views/quickWindow/QuickWindowHeader';
 import { QuickWindowHistoryDrawer } from '../src/views/quickWindow/QuickWindowHistoryDrawer';
 import {
+  QuickWindowBootstrapErrorCard,
+  QuickWindowLoadingSkeleton,
+} from '../src/views/quickWindow/QuickWindowBootstrapCard';
+import {
   DEFAULT_QUICK_WINDOW_SETTINGS,
   QuickWindowSettingsPanel,
   isValidGlobalHotkey,
@@ -282,6 +286,8 @@ test('Quick Window CSS files use only theme tokens with zero color literals or s
   for (const rel of [
     'src/styles/components/02-quick-compose.css',
     'src/styles/components/71-quick-window-settings.css',
+    'src/styles/components/88-quick-window-redesign.css',
+    'src/styles/components/89-visual-evolution.css',
   ]) {
     const css = readFileSync(join(ROOT, rel), 'utf8');
     assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(css), false, `${rel} contains hex color literal`);
@@ -292,6 +298,45 @@ test('Quick Window CSS files use only theme tokens with zero color literals or s
   assert.equal(/user-select\s*:\s*none/i.test(quickCss), false, 'quick-compose header must remain selectable');
   assert.match(quickCss, /\.quick-compose__result-main strong\s*\{[^}]*font-size:\s*var\(--fs-sm\)/);
   assert.match(quickCss, /\.quick-window__popover-anchor\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\)/);
+});
+
+test('Issue 611 QuickWindowHeader renders HostStatusDot and bootstrap skeleton/error cards render cleanly', () => {
+  setLocale('en-US');
+  const headerHtml = renderToStaticMarkup(
+    React.createElement(QuickWindowHeader, {
+      mode: 'temporary',
+      effectiveProvider: 'codex',
+      hostName: 'Local Windows',
+      hostStatus: 'online',
+      pinned: false,
+      expanded: false,
+      historyOpen: false,
+      hasSelectedSession: false,
+      onToggleHistory: () => undefined,
+      onNewChat: () => undefined,
+      onToggleExpand: () => undefined,
+      onTogglePin: () => undefined,
+      onOpenInMain: () => undefined,
+      onHide: () => undefined,
+    }),
+  );
+  assert.match(headerHtml, /data-testid="host-status-dot"/);
+  assert.match(headerHtml, /data-host-status="online"/);
+  assert.match(headerHtml, /Local Windows/);
+
+  const skeletonHtml = renderToStaticMarkup(React.createElement(QuickWindowLoadingSkeleton));
+  assert.match(skeletonHtml, /data-qw-loading-skeleton="true"/);
+  assert.match(skeletonHtml, /role="status"/);
+
+  const errorHtml = renderToStaticMarkup(
+    React.createElement(QuickWindowBootstrapErrorCard, {
+      message: 'Gateway restarting',
+      onRetry: () => undefined,
+    }),
+  );
+  assert.match(errorHtml, /data-qw-bootstrap-error="true"/);
+  assert.match(errorHtml, /role="alert"/);
+  assert.match(errorHtml, /Gateway restarting/);
 });
 
 test('#588 requestWithTimeout honors external abort without misreporting 504 timeout', async () => {

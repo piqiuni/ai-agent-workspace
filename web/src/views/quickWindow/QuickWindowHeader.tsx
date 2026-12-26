@@ -9,7 +9,8 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import type { ProviderId, QuickWindowMode } from '../../lib/api';
+import type { HostStatus, ProviderId, QuickWindowMode } from '../../lib/api';
+import { HostStatusDot } from '../../components/HostStatusDot';
 import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
@@ -18,6 +19,8 @@ import { QUICK_WINDOW_PROVIDER_LABELS } from './types';
 export interface QuickWindowHeaderProps {
   mode: QuickWindowMode;
   effectiveProvider: ProviderId | undefined;
+  hostName?: string | null;
+  hostStatus?: HostStatus | 'auth_required' | 'degraded' | null;
   pinned: boolean;
   expanded: boolean;
   historyOpen: boolean;
@@ -33,6 +36,8 @@ export interface QuickWindowHeaderProps {
 export function QuickWindowHeader({
   mode,
   effectiveProvider,
+  hostName,
+  hostStatus,
   pinned,
   expanded,
   historyOpen,
@@ -45,6 +50,14 @@ export function QuickWindowHeader({
   onHide,
 }: QuickWindowHeaderProps) {
   const { t } = useT();
+  const modeLabel =
+    mode === 'temporary'
+      ? t('quickWindow.mode.temporaryBadge')
+      : t('quickWindow.mode.project');
+  const providerLabel = effectiveProvider
+    ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]
+    : '';
+  const contextParts = [hostName?.trim(), modeLabel, providerLabel].filter(Boolean);
 
   return (
     <header className="quick-compose__header" data-tauri-drag-region="">
@@ -58,7 +71,7 @@ export function QuickWindowHeader({
           data-qw-history-btn="true"
           onClick={onToggleHistory}
         >
-          <History size={13} aria-hidden="true" />
+          <History size={14} strokeWidth={1.6} aria-hidden="true" />
           <span>{t('quickWindow.header.history')}</span>
         </button>
 
@@ -70,7 +83,7 @@ export function QuickWindowHeader({
           aria-label={t('quickWindow.header.newChat')}
           onClick={onNewChat}
         >
-          <Plus size={13} aria-hidden="true" />
+          <Plus size={14} strokeWidth={1.6} aria-hidden="true" />
           <span>{t('quickWindow.header.newChat')}</span>
         </button>
 
@@ -78,11 +91,14 @@ export function QuickWindowHeader({
           className="quick-window__header-badge"
           data-qw-header-badge="true"
           data-tauri-drag-region=""
+          title={contextParts.join(' · ')}
         >
-          {mode === 'temporary'
-            ? t('quickWindow.mode.temporaryBadge')
-            : t('quickWindow.mode.project')}
-          {effectiveProvider ? ` · ${QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]}` : ''}
+          {hostStatus ? (
+            <HostStatusDot status={hostStatus} hostName={hostName ?? undefined} size="sm" />
+          ) : null}
+          <span className="quick-window__header-badge-text">
+            {contextParts.join(' · ')}
+          </span>
         </span>
       </div>
 
@@ -103,7 +119,11 @@ export function QuickWindowHeader({
           data-qw-expand-btn="true"
           onClick={onToggleExpand}
         >
-          {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+          {expanded ? (
+            <Minimize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+          ) : (
+            <Maximize2 size={14} strokeWidth={1.6} aria-hidden="true" />
+          )}
         </button>
 
         <button
@@ -115,7 +135,11 @@ export function QuickWindowHeader({
           data-qw-pin-btn="true"
           onClick={onTogglePin}
         >
-          {pinned ? <Pin size={14} aria-hidden="true" /> : <PinOff size={14} aria-hidden="true" />}
+          {pinned ? (
+            <Pin size={14} strokeWidth={1.6} aria-hidden="true" />
+          ) : (
+            <PinOff size={14} strokeWidth={1.6} aria-hidden="true" />
+          )}
         </button>
 
         <button
@@ -127,7 +151,7 @@ export function QuickWindowHeader({
           data-qw-open-main-btn="true"
           onClick={onOpenInMain}
         >
-          <ExternalLink size={14} aria-hidden="true" />
+          <ExternalLink size={14} strokeWidth={1.6} aria-hidden="true" />
         </button>
 
         <button
@@ -138,7 +162,7 @@ export function QuickWindowHeader({
           data-qw-close-btn="true"
           onClick={onHide}
         >
-          <X size={15} aria-hidden="true" />
+          <X size={14} strokeWidth={1.6} aria-hidden="true" />
         </button>
       </div>
     </header>

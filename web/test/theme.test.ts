@@ -627,3 +627,78 @@ test('light and dark fixtures stay legible without overflow', async (context) =>
   }
 });
 
+test('all 8 skins x dark/light modes meet WCAG AA contrast across 18 core token pairs', () => {
+  const parseVars = (css: string, selectorRe: RegExp): Record<string, string> => {
+    const vars: Record<string, string> = {};
+    for (const match of css.matchAll(selectorRe)) {
+      for (const decl of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+        vars[decl[1].trim()] = decl[2].trim();
+      }
+    }
+    return vars;
+  };
+  const baseDark = parseVars(themeCss, /(?:^|\n):root\s*\{([\s\S]*?)\}/g);
+  const baseLight = { ...baseDark, ...parseVars(themeCss, /:root\[data-theme="light"\]\s*\{([\s\S]*?)\}/g) };
+  const skins = [
+    'sovrel-cyan',
+    'obsidian-slate',
+    'graphite-mono',
+    'warm-paper',
+    'nordic-frost',
+    'emerald-forest',
+    'rose-pine',
+    'tokyo-night',
+  ];
+  const pairs: Array<[string, string]> = [
+    ['--text', '--bg'],
+    ['--text', '--rail'],
+    ['--text', '--surface-raised'],
+    ['--text', '--surface-recessed'],
+    ['--text-soft', '--bg'],
+    ['--muted', '--bg'],
+    ['--muted', '--rail'],
+    ['--muted', '--surface-raised'],
+    ['--faint', '--bg'],
+    ['--faint', '--rail'],
+    ['--faint', '--surface-raised'],
+    ['--accent-text', '--bg'],
+    ['--accent-text', '--surface-selected'],
+    ['--danger-text', '--bg'],
+    ['--ok-text', '--bg'],
+    ['--warn-text', '--bg'],
+    ['--disabled-text', '--disabled-bg'],
+    ['--on-accent', '--accent'],
+  ];
+  const resolveHex = (vars: Record<string, string>, token: string): string => {
+    let val = vars[token] ?? '';
+    let guard = 0;
+    while (val.startsWith('var(') && guard < 5) {
+      const ref = val.match(/^var\((--[a-z0-9-]+)\)/i)?.[1];
+      if (!ref) break;
+      val = vars[ref] ?? '';
+      guard += 1;
+    }
+    return val;
+  };
+
+  for (const skin of skins) {
+    for (const mode of ['dark', 'light'] as const) {
+      const skinRe =
+        mode === 'dark'
+          ? new RegExp(`:root\\[data-skin="${skin}"\\]\\s*\\{([\\s\\S]*?)\\}`, 'g')
+          : new RegExp(`:root\\[data-theme="light"\\]\\[data-skin="${skin}"\\]\\s*\\{([\\s\\S]*?)\\}`, 'g');
+      const overrides = skin === 'sovrel-cyan' ? {} : parseVars(themeCss, skinRe);
+      const merged = mode === 'dark' ? { ...baseDark, ...overrides } : { ...baseLight, ...overrides };
+      for (const [fgVar, bgVar] of pairs) {
+        const fg = resolveHex(merged, fgVar);
+        const bg = resolveHex(merged, bgVar);
+        const ratio = contrastRatio(fg, bg);
+        assert.ok(
+          ratio >= 4.5,
+          `${skin} (${mode}) ${fgVar} (${fg}) on ${bgVar} (${bg}) is ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+        );
+      }
+    }
+  }
+});
+
