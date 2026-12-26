@@ -52,7 +52,7 @@ export function NodesPairingSection({
         api.remoteEntry().catch(() => null),
       ]);
       setPairing(descriptor);
-      setRemoteEntry(entry);
+      setRemoteEntry(entry?.boundary && entry?.gateway ? entry : null);
       setPairingError('');
     } catch (cause) {
       setPairingError(messageOf(cause, t('shell.nodes.pairing.error')));

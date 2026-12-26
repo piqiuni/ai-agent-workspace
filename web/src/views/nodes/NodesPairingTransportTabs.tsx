@@ -44,7 +44,7 @@ function defaultOrigin(remoteEntry: RemoteEntryDescriptor | null): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
     return window.location.origin;
   }
-  const port = remoteEntry?.gateway.port ?? 8060;
+  const port = remoteEntry?.gateway?.port ?? 8060;
   return `http://127.0.0.1:${port}`;
 }
 
@@ -93,7 +93,7 @@ export function NodesPairingTransportTabs({
   const trimmedLan = lanUrl.trim();
   const trimmedHttps = httpsUrl.trim();
   const hasPendingIntent = Boolean(pairing?.pending);
-  const deploymentMode = remoteEntry?.boundary.deploymentMode ?? 'unknown';
+  const deploymentMode = remoteEntry?.boundary?.deploymentMode ?? 'unknown';
 
   return (
     <div className="nodes-pairing-box" data-testid="nodes-pairing-transports">
@@ -146,7 +146,7 @@ export function NodesPairingTransportTabs({
               className="input"
               aria-label={t('shell.nodes.pairing.lanUrlLabel')}
               value={lanUrl}
-              placeholder={`http://192.168.1.10:${remoteEntry?.gateway.port ?? 8060}`}
+              placeholder={`http://192.168.1.10:${remoteEntry?.gateway?.port ?? 8060}`}
               onChange={(event) => setLanUrl(event.target.value)}
             />
             <button

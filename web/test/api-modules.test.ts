@@ -193,7 +193,7 @@ import { voiceApi } from '../src/lib/api/voice';
 import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
-  'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
+  'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'cancelDevicePairingIntent', 'setupStatus',
   'getAutomationPolicy', 'updateAutomationPolicy', 'getAutomationStatus',
   'listAutomationTabs', 'listAutomationWindows', 'listAutomationScreens',
   'resolveAutomationContext', 'listAutomationApprovals',
