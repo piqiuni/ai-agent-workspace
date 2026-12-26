@@ -88,6 +88,8 @@ export function VoiceDuplexSettingsSection({
     }
   };
 
+  const childrenDisabled = !draft.enabled || saving;
+
   return (
     <div className="voice-settings-card" data-settings-section="voice-duplex">
       <div className="settings-section-head">
@@ -97,9 +99,6 @@ export function VoiceDuplexSettingsSection({
 
       <div className="settings-pref-row">
         <span className="settings-pref-label">{t('settings.voice.duplex.enableLabel')}</span>
-        <span className="settings-pref-state">
-          {draft.enabled ? t('settings.general.on') : t('settings.general.off')}
-        </span>
         <button
           type="button"
           className={`toggle${draft.enabled ? ' is-on' : ''}`}
@@ -117,118 +116,120 @@ export function VoiceDuplexSettingsSection({
         <ShieldCheck size={12} aria-hidden="true" /> {t('settings.voice.duplex.safetyNote')}
       </p>
 
-      <div className="settings-pref-row">
-        <span className="settings-pref-label">{t('settings.voice.duplex.autoSendLabel')}</span>
-        <span className="settings-pref-state">
-          {draft.autoSendEnabled ? t('settings.general.on') : t('settings.general.off')}
-        </span>
-        <button
-          type="button"
-          className={`toggle${draft.autoSendEnabled ? ' is-on' : ''}`}
-          aria-pressed={draft.autoSendEnabled}
-          aria-label={t('settings.voice.duplex.autoSendToggle')}
-          disabled={saving}
-          onClick={() => setDraft((prev) => ({ ...prev, autoSendEnabled: !prev.autoSendEnabled }))}
-        >
-          <span className="toggle-knob" aria-hidden="true" />
-        </button>
-      </div>
+      <div
+        className={`voice-duplex-children${!draft.enabled ? ' is-disabled' : ''}`}
+        aria-disabled={!draft.enabled || undefined}
+      >
+        <div className="settings-pref-row">
+          <span className="settings-pref-label">{t('settings.voice.duplex.autoSendLabel')}</span>
+          <button
+            type="button"
+            className={`toggle${draft.enabled && draft.autoSendEnabled ? ' is-on' : ''}`}
+            aria-pressed={draft.autoSendEnabled}
+            aria-label={t('settings.voice.duplex.autoSendToggle')}
+            disabled={childrenDisabled}
+            onClick={() => setDraft((prev) => ({ ...prev, autoSendEnabled: !prev.autoSendEnabled }))}
+          >
+            <span className="toggle-knob" aria-hidden="true" />
+          </button>
+        </div>
 
-      <div className="settings-pref-row">
-        <span className="settings-pref-label">{t('settings.voice.duplex.bargeInLabel')}</span>
-        <span className="settings-pref-state">
-          {draft.bargeInEnabled ? t('settings.general.on') : t('settings.general.off')}
-        </span>
-        <button
-          type="button"
-          className={`toggle${draft.bargeInEnabled ? ' is-on' : ''}`}
-          aria-pressed={draft.bargeInEnabled}
-          aria-label={t('settings.voice.duplex.bargeInToggle')}
-          disabled={saving}
-          onClick={() => setDraft((prev) => ({ ...prev, bargeInEnabled: !prev.bargeInEnabled }))}
-        >
-          <span className="toggle-knob" aria-hidden="true" />
-        </button>
-      </div>
+        <div className="settings-pref-row">
+          <span className="settings-pref-label">{t('settings.voice.duplex.bargeInLabel')}</span>
+          <button
+            type="button"
+            className={`toggle${draft.enabled && draft.bargeInEnabled ? ' is-on' : ''}`}
+            aria-pressed={draft.bargeInEnabled}
+            aria-label={t('settings.voice.duplex.bargeInToggle')}
+            disabled={childrenDisabled}
+            onClick={() => setDraft((prev) => ({ ...prev, bargeInEnabled: !prev.bargeInEnabled }))}
+          >
+            <span className="toggle-knob" aria-hidden="true" />
+          </button>
+        </div>
 
-      <div className="voice-settings-grid">
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.vadSilenceMs')}</span>
-          <input
-            type="number"
-            min={300}
-            max={5000}
-            step={50}
-            value={draft.vadSilenceMs}
-            onChange={(e) => setDraft((prev) => ({ ...prev, vadSilenceMs: Number(e.target.value) }))}
-          />
-        </label>
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.vadThreshold')}</span>
-          <input
-            type="number"
-            min={0.01}
-            max={0.5}
-            step={0.005}
-            value={draft.vadThreshold}
-            onChange={(e) => setDraft((prev) => ({ ...prev, vadThreshold: Number(e.target.value) }))}
-          />
-        </label>
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.maxTurnDurationSec')}</span>
-          <input
-            type="number"
-            min={5}
-            max={180}
-            value={draft.maxTurnDurationSec}
-            onChange={(e) =>
-              setDraft((prev) => ({ ...prev, maxTurnDurationSec: Number(e.target.value) }))
-            }
-          />
-        </label>
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.idleAutoStopSec')}</span>
-          <input
-            type="number"
-            min={15}
-            max={600}
-            value={draft.idleAutoStopSec}
-            onChange={(e) =>
-              setDraft((prev) => ({ ...prev, idleAutoStopSec: Number(e.target.value) }))
-            }
-          />
-        </label>
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.maxSessionDurationMin')}</span>
-          <input
-            type="number"
-            min={1}
-            max={60}
-            value={draft.maxSessionDurationMin}
-            onChange={(e) =>
-              setDraft((prev) => ({ ...prev, maxSessionDurationMin: Number(e.target.value) }))
-            }
-          />
-        </label>
-        <label className="voice-settings-field">
-          <span>{t('settings.voice.duplex.maxTurnsPerSession')}</span>
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={draft.maxTurnsPerSession}
-            onChange={(e) =>
-              setDraft((prev) => ({ ...prev, maxTurnsPerSession: Number(e.target.value) }))
-            }
-          />
-        </label>
+        <div className="voice-settings-grid">
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.vadSilenceMs')}</span>
+            <input
+              type="number"
+              min={300}
+              max={5000}
+              step={50}
+              disabled={childrenDisabled}
+              value={draft.vadSilenceMs}
+              onChange={(e) => setDraft((prev) => ({ ...prev, vadSilenceMs: Number(e.target.value) }))}
+            />
+          </label>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.vadThreshold')}</span>
+            <input
+              type="number"
+              min={0.01}
+              max={0.5}
+              step={0.005}
+              disabled={childrenDisabled}
+              value={draft.vadThreshold}
+              onChange={(e) => setDraft((prev) => ({ ...prev, vadThreshold: Number(e.target.value) }))}
+            />
+          </label>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.maxTurnDurationSec')}</span>
+            <input
+              type="number"
+              min={5}
+              max={180}
+              disabled={childrenDisabled}
+              value={draft.maxTurnDurationSec}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, maxTurnDurationSec: Number(e.target.value) }))
+              }
+            />
+          </label>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.idleAutoStopSec')}</span>
+            <input
+              type="number"
+              min={15}
+              max={600}
+              disabled={childrenDisabled}
+              value={draft.idleAutoStopSec}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, idleAutoStopSec: Number(e.target.value) }))
+              }
+            />
+          </label>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.maxSessionDurationMin')}</span>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              disabled={childrenDisabled}
+              value={draft.maxSessionDurationMin}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, maxSessionDurationMin: Number(e.target.value) }))
+              }
+            />
+          </label>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.duplex.maxTurnsPerSession')}</span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              disabled={childrenDisabled}
+              value={draft.maxTurnsPerSession}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, maxTurnsPerSession: Number(e.target.value) }))
+              }
+            />
+          </label>
+        </div>
       </div>
 
       <div className="settings-pref-row">
         <span className="settings-pref-label">{t('settings.voice.duplex.ttsEnableLabel')}</span>
-        <span className="settings-pref-state">
-          {draft.ttsEnabled ? t('settings.general.on') : t('settings.general.off')}
-        </span>
         <button
           type="button"
           className={`toggle${draft.ttsEnabled ? ' is-on' : ''}`}

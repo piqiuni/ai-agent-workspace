@@ -149,7 +149,7 @@ export const composer = {
   'composer.templates.allCategories': '全部',
   'composer.templates.empty': '当前筛选条件下无匹配的已启用提示词模板。',
   'composer.templates.draftOnlyHint': '仅插入草稿框，绝不自动发送。',
-  'composer.inputReuse.button': '输入库',
+  'composer.inputReuse.button': '提示词库',
   'composer.inputReuse.ariaOpen': '打开最近与收藏输入',
   'composer.inputReuse.title': '个人输入库',
   'composer.inputReuse.close': '关闭个人输入库',

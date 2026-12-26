@@ -302,13 +302,13 @@ export function OrchestrateView({
             <span className="canvas-chip">
               {t('shell.orchestrate.workers.statTotal', { count: workerStats.total })}
             </span>
-            <span className="canvas-chip canvas-chip--accent">
+            <span className={`canvas-chip${workerStats.running > 0 ? ' canvas-chip--accent' : ''}`}>
               {t('shell.orchestrate.workers.statRunning', { count: workerStats.running })}
             </span>
-            <span className="canvas-chip canvas-chip--warn">
+            <span className={`canvas-chip${workerStats.waiting > 0 ? ' canvas-chip--warn' : ''}`}>
               {t('shell.orchestrate.workers.statWaiting', { count: workerStats.waiting })}
             </span>
-            <span className="canvas-chip canvas-chip--ok">
+            <span className={`canvas-chip${workerStats.done > 0 ? ' canvas-chip--ok' : ''}`}>
               {t('shell.orchestrate.workers.statDone', { count: workerStats.done })}
             </span>
           </div>

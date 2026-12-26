@@ -34,6 +34,10 @@ export function QuickWindowBootstrapErrorCard({
   onRetry,
 }: QuickWindowBootstrapErrorCardProps) {
   const { t } = useT();
+  const isRestarting = /restarting|sidecar|failed to fetch|econnrefused|502|503|504/i.test(message);
+  const friendlyMessage = isRestarting
+    ? t('quickWindow.bootstrap.restarting')
+    : message;
   return (
     <div
       className="quick-compose__error quick-window__bootstrap-card"
@@ -47,7 +51,13 @@ export function QuickWindowBootstrapErrorCard({
         <strong className="quick-window__bootstrap-title">
           {t('quickWindow.bootstrap.errorTitle')}
         </strong>
-        <span className="quick-window__bootstrap-detail">{message}</span>
+        <span className="quick-window__bootstrap-detail">{friendlyMessage}</span>
+        {isRestarting && message ? (
+          <details className="quick-window__bootstrap-details">
+            <summary>{t('quickWindow.bootstrap.showDetails')}</summary>
+            <code>{message}</code>
+          </details>
+        ) : null}
       </div>
       <button
         type="button"

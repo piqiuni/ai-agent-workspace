@@ -110,6 +110,7 @@ export function QuickComposeView({
     ephemeralItems,
     setEphemeralItems,
     projectSessions,
+    projectSessionsTotal,
     profiles,
     capabilitiesByHost,
     setCapabilitiesByHost,
@@ -617,22 +618,24 @@ export function QuickComposeView({
         onHide={hide}
       />
 
-      <QuickWindowTabBar
-        tabs={tabState.tabs}
-        activeTabId={activeTab.id}
-        logicalProjects={logicalProjects}
-        onSelectTab={(id) => {
-          tabState.setActiveTabId(id);
-          setOpenPopover('none');
-          messageRef.current?.focus();
-        }}
-        onAddTab={() => {
-          tabState.addTab();
-          setOpenPopover('none');
-          messageRef.current?.focus();
-        }}
-        onCloseTab={(id) => tabState.closeTab(id)}
-      />
+      {tabState.tabs.length > 1 ? (
+        <QuickWindowTabBar
+          tabs={tabState.tabs}
+          activeTabId={activeTab.id}
+          logicalProjects={logicalProjects}
+          onSelectTab={(id) => {
+            tabState.setActiveTabId(id);
+            setOpenPopover('none');
+            messageRef.current?.focus();
+          }}
+          onAddTab={() => {
+            tabState.addTab();
+            setOpenPopover('none');
+            messageRef.current?.focus();
+          }}
+          onCloseTab={(id) => tabState.closeTab(id)}
+        />
+      ) : null}
 
       <QuickWindowHistoryDrawer
         open={historyOpen}
@@ -642,6 +645,7 @@ export function QuickComposeView({
         warning={globalWarning}
         ephemeralItems={ephemeralItems}
         projectSessions={projectSessions}
+        projectSessionsTotal={projectSessionsTotal}
         hosts={hosts}
         selectedIdentityKey={activeTab.session?.identityKey ?? null}
         searchInputRef={searchRef}
@@ -702,7 +706,7 @@ export function QuickComposeView({
         capability={capability}
         capabilitySettledHost={capabilitySettledHost}
         capabilityLoading={capabilityLoading}
-        canSend={canSend}
+        canSend={canSend && !bootstrapError}
         sending={activeTab.sending}
         warning={activeTab.warning || globalWarning}
         error={activeTab.error || (bootstrapError ? '' : globalError)}

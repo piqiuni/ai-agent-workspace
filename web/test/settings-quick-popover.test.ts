@@ -77,22 +77,22 @@ test('computeSettingsPopoverPosition anchors above-right and clamps within viewp
     { width: 1440, height: 900 },
   );
   assert.equal(desktop.left, 52);
-  assert.equal(desktop.bottom, 24);
+  assert.equal(desktop.bottom, 44);
   assert.ok(desktop.maxHeight >= 800);
 
   const narrow = computeSettingsPopoverPosition(
     { top: 400, right: 200, bottom: 436, left: 164 },
     { width: 320, height: 500 },
   );
-  assert.equal(narrow.left, 40);
+  assert.equal(narrow.left, 14);
   assert.equal(narrow.bottom, 64);
-  assert.equal(narrow.maxHeight, 428);
+  assert.equal(narrow.maxHeight, 422);
 
   const tiny = computeSettingsPopoverPosition(
     { top: 20, right: 44, bottom: 56, left: 8 },
     { width: 280, height: 220 },
   );
-  assert.equal(tiny.left, 8);
+  assert.equal(tiny.left, 14);
   assert.ok(tiny.bottom <= 100);
   assert.ok(tiny.maxHeight >= 200);
 });
@@ -460,14 +460,14 @@ test('ActivityBar gear opens SettingsQuickPopover with live instant controls, Es
     assert.equal(await popover.getAttribute('aria-label'), 'Quick settings');
     assert.equal(await popover.isVisible(), true, 'instant controls must keep popover open');
 
-    // Keyboard ArrowDown / ArrowUp moves focus cleanly inside menu.
-    await page.locator('[data-quick-theme="dark"]').focus();
+    // Keyboard ArrowDown / ArrowUp moves focus cleanly inside menu ([system, light, dark] order).
+    await page.locator('[data-quick-theme="system"]').focus();
     await page.keyboard.press('ArrowDown');
     const afterDown = await page.evaluate(() => document.activeElement?.getAttribute('data-quick-theme'));
     assert.equal(afterDown, 'light');
     await page.keyboard.press('ArrowUp');
     const afterUp = await page.evaluate(() => document.activeElement?.getAttribute('data-quick-theme'));
-    assert.equal(afterUp, 'dark');
+    assert.equal(afterUp, 'system');
 
     // Escape closes popover and restores focus to gear trigger.
     await page.keyboard.press('Escape');

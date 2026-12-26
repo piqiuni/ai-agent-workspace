@@ -224,7 +224,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  grid-auto-rows: 112px;
+  grid-auto-rows: minmax(112px, auto);
   gap: 8px;
 }
 
@@ -232,7 +232,6 @@
   display: grid;
   grid-template-rows: 20px 5px minmax(0, 1fr);
   align-content: start;
-  height: 112px;
   min-height: 112px;
   min-width: 0;
   gap: 5px;
@@ -240,7 +239,6 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--surface-recessed);
-  overflow: hidden;
 }
 
 .nodes-clean-metrics .nodes-clean-metric--gpu-thermals {

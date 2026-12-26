@@ -9,6 +9,9 @@ export const account = {
   'account.profile.currentPassword': '当前密码',
   'account.profile.newPassword': '新密码',
   'account.profile.confirmPassword': '确认新密码',
+  'account.profile.currentPasswordPlaceholder': '输入当前密码',
+  'account.profile.newPasswordPlaceholder': '至少 8 位新密码',
+  'account.profile.confirmPasswordPlaceholder': '再次输入新密码',
   'account.profile.passwordMismatch': '两次输入的新密码不一致',
   'account.profile.passwordTooShort': '新密码至少需要 8 个字符',
   'account.profile.passwordUpdated': '密码已更新',
@@ -21,7 +24,7 @@ export const account = {
   'account.github.purposeNote':
     '仅用于可选的第三方登录方式与同步头像（仅申请 read:user 公开资料权限）。不用于 Git 仓库读写、Issues/PR、主机连接或模型 CLI 认证。仅使用本地账号密码即可完整使用 Sovrel，无需配置 GitHub。',
   'account.github.securityNote':
-    'Device Flow 免公网回调域名，天然适配本机与局域网桌面端；设备码与临时令牌仅驻留服务端内存，绝不落盘或下发浏览器。',
+    'Device Flow 免公网回调，适配本机与局域网桌面端；临时授权码仅在内存中使用，不会写入本地磁盘。',
   'account.github.linkedTitle': '已绑定 GitHub 账号',
   'account.github.linkedAt': '绑定时间：{time}',
   'account.github.unlink': '解除绑定',

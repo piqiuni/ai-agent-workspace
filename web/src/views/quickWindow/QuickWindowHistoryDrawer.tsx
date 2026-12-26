@@ -24,6 +24,7 @@ export interface QuickWindowHistoryDrawerProps {
   warning: string;
   ephemeralItems: QuickWindowHistoryItem[];
   projectSessions: SessionSummary[];
+  projectSessionsTotal?: number;
   hosts: Host[];
   selectedIdentityKey: string | null;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
@@ -42,6 +43,7 @@ export function QuickWindowHistoryDrawer({
   warning,
   ephemeralItems,
   projectSessions,
+  projectSessionsTotal,
   hosts,
   selectedIdentityKey,
   searchInputRef,
@@ -108,7 +110,7 @@ export function QuickWindowHistoryDrawer({
             }`}
             onClick={() => onTabChange('projects')}
           >
-            {t('quickWindow.drawer.tabProjects', { count: projectSessions.length })}
+            {t('quickWindow.drawer.tabProjects', { count: projectSessionsTotal ?? projectSessions.length })}
           </button>
         </div>
       </div>
@@ -117,7 +119,12 @@ export function QuickWindowHistoryDrawer({
 
       <section className="quick-compose__results" aria-label={t('dialog.quick.recent')}>
         {tab === 'temporary' ? (
-          filteredEphemeral.length > 0 ? (
+          loading && filteredEphemeral.length === 0 ? (
+            <div className="quick-window__drawer-skeleton" aria-hidden="true">
+              <span className="quick-window__skeleton-bar quick-window__skeleton-bar--wide" />
+              <span className="quick-window__skeleton-bar quick-window__skeleton-bar--mid" />
+            </div>
+          ) : filteredEphemeral.length > 0 ? (
             filteredEphemeral.map((item) => {
               const isSelected = selectedIdentityKey === item.identityKey;
               return (
@@ -158,7 +165,11 @@ export function QuickWindowHistoryDrawer({
               );
             })
           ) : (
-            <div className="quick-compose__empty">{t('dialog.quick.noMatches')}</div>
+            <div className="quick-compose__empty">
+              {query
+                ? t('dialog.quick.noMatches')
+                : t('quickWindow.drawer.emptyTemporary')}
+            </div>
           )
         ) : projectSessions.length > 0 ? (
           projectSessions.map((session) => {
@@ -206,7 +217,11 @@ export function QuickWindowHistoryDrawer({
             <span className="quick-window__skeleton-bar quick-window__skeleton-bar--mid" />
           </div>
         ) : (
-          <div className="quick-compose__empty">{t('dialog.quick.noMatches')}</div>
+          <div className="quick-compose__empty">
+            {query
+              ? t('dialog.quick.noMatches')
+              : t('quickWindow.drawer.emptyProjects')}
+          </div>
         )}
       </section>
     </aside>

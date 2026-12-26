@@ -8,8 +8,8 @@ import '../../i18n/settingsCatalogs';
 
 function meterTone(remaining: number | null): string {
   if (remaining === null) return '';
-  if (remaining <= 10) return ' is-critical';
-  if (remaining <= 25) return ' is-warn';
+  if (remaining < 20) return ' is-critical';
+  if (remaining < 50) return ' is-warn';
   return '';
 }
 

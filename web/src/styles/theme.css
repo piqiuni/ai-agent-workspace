@@ -221,7 +221,7 @@
   --surface-code-head: #eaeef5;
   --surface-user-bubble: #eef4fc;
   --on-accent: #ffffff;
-  --line-subtle: rgba(15, 23, 42, 0.055);
+  --line-subtle: rgba(15, 23, 42, 0.085);
   --line: rgba(15, 23, 42, 0.11);
   --line-strong: rgba(15, 23, 42, 0.18);
   --line-accent: #1f6fd0;
@@ -229,8 +229,8 @@
   --text: #141923;
   --text-soft: #374151;
   --muted: #5a6475;
-  --faint: #636c7c;
-  --placeholder: #7a8394;
+  --faint: #525c6e;
+  --placeholder: #5b6577;
   --accent: #1f6fd0;
   --accent-hover: #1a61bb;
   --accent-cyan: #0891b2;

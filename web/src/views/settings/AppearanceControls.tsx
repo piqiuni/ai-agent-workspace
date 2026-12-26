@@ -109,26 +109,6 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
           <span className="chip">{`${snapshot.uiFontSize}px · ${scalePercent}%`}</span>
         </div>
 
-        <div className="settings-pref-row">
-          <span className="settings-pref-label">{t('settings.general.textSize')}</span>
-          <div className="segmented">
-            {FONT_PRESETS.map((preset) => (
-              <button
-                type="button"
-                key={preset.value}
-                data-font-preset-px={preset.px}
-                title={`${preset.px}px`}
-                className={`segment${
-                  snapshot.uiFontSize === preset.px ? ' segment--active' : ''
-                }`}
-                onClick={() => actions.setFontPreset(preset.value)}
-              >
-                {t(FONT_LABELS[preset.value] ?? 'settings.general.fontMedium')}
-              </button>
-            ))}
-          </div>
-        </div>
-
         <div className="settings-slider-row">
           <label className="settings-pref-label" htmlFor="settings-ui-font-size">
             {t('settings.general.globalScale')}

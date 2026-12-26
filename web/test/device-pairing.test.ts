@@ -68,7 +68,7 @@ test('blocked pairing stays explicit and grants nothing', () => {
     'Session',
     'Entrypoint',
   ]);
-  assert.equal(view.rows[0]?.value, 'blocked');
+  assert.equal(view.rows[0]?.value, 'Blocked');
   assert.equal(view.rows[1]?.value, 'not granted; human confirmation required');
   assert.equal(view.rows[1]?.tone, 'warn');
   assert.equal(view.rows[2]?.value, 'current user required; does not create a session');
@@ -96,7 +96,7 @@ test('pending pairing projects the single-use code and deterministic expiry', ()
   );
 
   assert.equal(view.stateLabel, 'Pending confirmation');
-  assert.equal(view.rows[0]?.value, 'pending_confirmation');
+  assert.equal(view.rows[0]?.value, 'Pending confirmation');
   assert.equal(view.rows[0]?.tone, 'warn');
   assert.equal(view.pending?.code, 'pairing-code-for-operator');
   assert.equal(view.pending?.ttlSeconds, 600);

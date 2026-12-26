@@ -783,8 +783,7 @@ test('Item 10 [P2]: Composer exposes AGY mode/model/effort controls & running fe
     }),
   );
   assert.match(agyComposerHtml, /data-composer-agy-mode="default"/);
-  assert.match(agyComposerHtml, /composer-chip--model/);
-  assert.match(agyComposerHtml, /composer-chip--effort/);
+  assert.match(agyComposerHtml, /composer-chip--model-effort/);
 
   const composerSource = fs.readFileSync(
     path.join(srcDir, 'components/Composer.tsx'),

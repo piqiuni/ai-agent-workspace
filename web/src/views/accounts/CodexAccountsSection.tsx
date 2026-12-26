@@ -42,6 +42,7 @@ export function CodexAccountsSection({
             type="button"
             className="button button--small button--ghost"
             disabled={busy || !codex.currentPresent}
+            title={t('settings.accounts.codexPresentNote')}
             data-testid="codex-snapshot-btn"
             onClick={onSnapshotCurrent}
           >

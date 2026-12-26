@@ -288,9 +288,6 @@ export function ImageStudioComposer({
             {t('imageStudio.composer.headingHint')}
           </p>
         </div>
-        <span className="image-studio-provider-pill">
-          {settings?.providers[draft.provider]?.model || draft.model}
-        </span>
       </div>
 
       {template ? (
@@ -414,7 +411,22 @@ export function ImageStudioComposer({
           <span>{t('imageStudio.composer.aspectRatio')}</span>
           <select
             value={draft.aspectRatio}
-            onChange={(e) => onChange({ ...draft, aspectRatio: e.target.value })}
+            onChange={(e) => {
+              const nextRatio = e.target.value;
+              const ratioToSize: Record<string, string> = {
+                '1:1': '1024x1024',
+                '16:9': '1792x1024',
+                '9:16': '1024x1792',
+                '3:2': '1536x1024',
+                '2:3': '1024x1536',
+              };
+              const linkedSize = ratioToSize[nextRatio];
+              onChange({
+                ...draft,
+                aspectRatio: nextRatio,
+                ...(linkedSize ? { size: linkedSize } : {}),
+              });
+            }}
           >
             {IMAGE_ASPECT_RATIO_PRESETS.map((ratio) => (
               <option key={ratio} value={ratio}>

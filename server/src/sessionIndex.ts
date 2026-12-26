@@ -289,6 +289,7 @@ export async function discoverIndexedSessions(
   filters: IndexedSessionFilters,
 ): Promise<{
   sessions: IndexedSession[];
+  total?: number;
   warnings: SessionDiscoveryWarning[];
 }> {
   filters.signal?.throwIfAborted();
@@ -358,8 +359,9 @@ export async function discoverIndexedSessions(
             ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
           })
           .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+        const total = sorted.length;
         const sessions = selectBalancedSessions(sorted, filters.limit);
-        return { sessions, warnings };
+        return { sessions, total, warnings };
       },
       filters.signal,
     );

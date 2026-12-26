@@ -9,7 +9,7 @@ import type {
   RollupGapReport,
   RollupMissingStrategy,
 } from '../../lib/api/recapRollups';
-import { isValidPeriodKeyForKind, shiftPeriodKey } from './rollupPeriodUtils';
+import { isValidPeriodKeyForKind, periodKeyForDate, shiftPeriodKey, todayDateKeyUtc } from './rollupPeriodUtils';
 
 const PERIOD_KINDS: readonly RecapViewPeriodKind[] = ['daily', 'weekly', 'monthly', 'yearly'];
 
@@ -149,6 +149,7 @@ export function RecapPeriodTabsView({
             type="button"
             className="recap-btn"
             data-recap-period-next="true"
+            disabled={selectedKey >= periodKeyForDate(activeKind, todayDateKeyUtc())}
             aria-label={t('recap.rollup.nextPeriod')}
             onClick={() => onSelectKey(shiftPeriodKey(activeKind, selectedKey, 1))}
           >

@@ -193,16 +193,27 @@ export function QuickWindowComposerBar({
     () => selectedModelInfo?.supportedReasoningEfforts ?? [],
     [selectedModelInfo],
   );
-  const displayModel = selectedModel || t('quickWindow.composer.autoModel');
+  const defaultModelInfo = useMemo(
+    () => models.find((item) => item.isDefault) ?? models[0] ?? null,
+    [models],
+  );
+  const displayModel =
+    selectedModelInfo?.displayName ||
+    selectedModel ||
+    defaultModelInfo?.displayName ||
+    defaultModelInfo?.id ||
+    providerLabel;
   const captureSupported = effectiveProvider === 'codex';
 
   const placeholder =
-    mode === 'project'
-      ? t('quickWindow.composer.placeholderProject', {
-          target: matchedProjectName ?? selectedProject?.cwd ?? targetHostId,
-          provider: effectiveProvider ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider] : 'Agent',
-        })
-      : t('quickWindow.composer.placeholderTemporary');
+    !canSend && !targetHostId
+      ? t('quickWindow.composer.disconnectedPlaceholder')
+      : mode === 'project'
+        ? t('quickWindow.composer.placeholderProject', {
+            target: matchedProjectName ?? selectedProject?.cwd ?? targetHostId,
+            provider: effectiveProvider ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider] : 'Agent',
+          })
+        : t('quickWindow.composer.placeholderTemporary');
 
   return (
     <section

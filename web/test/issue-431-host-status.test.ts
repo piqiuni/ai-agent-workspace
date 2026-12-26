@@ -843,13 +843,10 @@ test('#590 HostResourceCard avoids contradictory unprobed copy for online local 
       assert.ok(remoteTelemetryHtml.includes(expectedRemote), `${locale}: remote telemetry copy`);
       assert.equal(remoteTelemetryHtml.includes(expectedUnprobed), false, `${locale}: remote with telemetry must not say unprobed`);
 
-      // Remote host without telemetry sample or unconfirmed/offline host keeps unprobed copy.
+      // Remote host without telemetry sample or unconfirmed host keeps unprobed copy;
+      // strictly offline host with no sample renders the single unified offline empty panel.
       for (const unconfirmedProps of [
         baseProps({ host: remoteHost, sample: null }),
-        baseProps({
-          host: { ...remoteHost, status: 'offline', hostReachable: false },
-          sample: null,
-        }),
         baseProps({
           host: remoteHost,
           sample: { ...telemetryFor('remote'), status: 'offline' },
@@ -859,6 +856,18 @@ test('#590 HostResourceCard avoids contradictory unprobed copy for online local 
         assert.match(unprobedHtml, /nodes-host-probe-line--muted/);
         assert.ok(unprobedHtml.includes(expectedUnprobed), `${locale}: unconfirmed host keeps unprobed copy`);
       }
+
+      const offlineEmptyHtml = renderToStaticMarkup(
+        createElement(
+          HostResourceCard,
+          baseProps({
+            host: { ...remoteHost, status: 'offline', hostReachable: false },
+            sample: null,
+          }),
+        ),
+      );
+      assert.match(offlineEmptyHtml, /data-nodes-offline-empty="remote"/);
+      assert.equal(offlineEmptyHtml.includes(expectedUnprobed), false, `${locale}: offline host must not show contradictory unprobed line`);
 
       // Disabled and explicit manual probe states still override idle fallback.
       const disabledHtml = renderToStaticMarkup(

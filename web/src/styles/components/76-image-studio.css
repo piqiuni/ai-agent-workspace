@@ -8,13 +8,6 @@
   overflow: hidden;
 }
 
-.image-studio button,
-.image-studio input,
-.image-studio select,
-.image-studio textarea {
-  font: inherit;
-}
-
 .image-studio button:focus-visible,
 .image-studio a:focus-visible,
 .image-studio input:focus-visible,
@@ -278,6 +271,8 @@
   color: var(--warn-text);
   background: var(--warn-surface);
   border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+  border: 1px solid var(--warn-border);
 }
 
 .image-studio-error {
@@ -428,9 +423,16 @@
 
 /* Issue 613: Composer template actions, custom templates, and template editor modal */
 .image-studio-composer-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-top: auto;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--rail);
 }
 
 .image-studio-save-template-btn {
@@ -469,10 +471,10 @@
 
 .image-studio-custom-empty {
   margin: 0;
-  padding: 9px 11px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.45;

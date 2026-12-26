@@ -145,6 +145,7 @@ export function AccountPanel({
                 <input
                   type="password"
                   autoComplete="current-password"
+                  placeholder={t('account.profile.currentPasswordPlaceholder')}
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
                 />
@@ -154,6 +155,7 @@ export function AccountPanel({
                 <input
                   type="password"
                   autoComplete="new-password"
+                  placeholder={t('account.profile.newPasswordPlaceholder')}
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                 />
@@ -163,6 +165,7 @@ export function AccountPanel({
                 <input
                   type="password"
                   autoComplete="new-password"
+                  placeholder={t('account.profile.confirmPasswordPlaceholder')}
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />
@@ -199,7 +202,9 @@ export function AccountPanel({
         <div className="settings-section-head">
           <Laptop size={14} aria-hidden="true" />
           <h3 className="settings-section-title">{t('account.sessions.heading')}</h3>
-          <span className="settings-section-count">{activeDevices.length}</span>
+          <span className="settings-section-count">
+            {activeDevices.length + snapshot.agents.length + (admin ? snapshot.users.length : 0)}
+          </span>
         </div>
 
         <div className="account-card">

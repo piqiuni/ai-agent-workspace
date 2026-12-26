@@ -46,6 +46,7 @@ export function useQuickWindowBootstrap({
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [ephemeralItems, setEphemeralItems] = useState<QuickWindowHistoryItem[]>([]);
   const [projectSessions, setProjectSessions] = useState<SessionSummary[]>([]);
+  const [projectSessionsTotal, setProjectSessionsTotal] = useState<number>(0);
   const [profiles, setProfiles] = useState<ProfileV1[]>([]);
   const [capabilitiesByHost, setCapabilitiesByHost] = useState<Record<string, HostProviderCapability[]>>({});
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
@@ -106,11 +107,13 @@ export function useQuickWindowBootstrap({
         .then((result) => {
           if (!active) return;
           setProjectSessions(result.sessions);
+          setProjectSessionsTotal(result.total ?? result.sessions.length);
           setGlobalWarning(result.warnings.length > 0 ? t('dialog.quick.someHostsUnavailable') : '');
         })
         .catch((cause) => {
           if (active) {
             setProjectSessions([]);
+            setProjectSessionsTotal(0);
             setGlobalError(messageOf(cause, t('dialog.quick.error.search')));
           }
         })
@@ -130,6 +133,7 @@ export function useQuickWindowBootstrap({
     ephemeralItems,
     setEphemeralItems,
     projectSessions,
+    projectSessionsTotal,
     profiles,
     capabilitiesByHost,
     setCapabilitiesByHost,
