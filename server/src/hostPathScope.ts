@@ -45,6 +45,8 @@ const STATUS_BY_CODE: Record<ScopeErrorCode, number> = {
   path_mapping_missing: 400,
   path_unverified: 409,
   path_outside_scope: 403,
+  permission_denied: 403,
+  host_auth_required: 409,
   platform_unknown: 409,
   platform_unsupported: 409,
   host_offline: 502,

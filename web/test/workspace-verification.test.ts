@@ -182,14 +182,23 @@ test("failed mapping distinguishes a missing path without exposing raw scope err
   assert.doesNotMatch(view.detail ?? "", /workspace root has not been verified/);
 });
 
-test("session launch requires a verified Workspace mapping", () => {
+test("session launch auto-verifies unverified online Workspaces and blocks genuine failures", () => {
   assert.equal(workspaceLaunchGate(host(), workspace(mapping())).blocked, false);
+  assert.equal(workspaceLaunchGate(host(), workspace(mapping())).autoVerify, false);
   assert.equal(workspaceLaunchGate(host(), null).blocked, false);
 
-  const unverified = workspaceLaunchGate(host(), workspace());
-  assert.equal(unverified.blocked, true);
-  assert.match(unverified.message ?? "", /not ready for a session/);
-  assert.match(unverified.message ?? "", /Unverified/);
+  const unverifiedOnline = workspaceLaunchGate(host(), workspace());
+  assert.equal(unverifiedOnline.blocked, false);
+  assert.equal(unverifiedOnline.autoVerify, true);
+
+  const unverifiedOffline = workspaceLaunchGate(
+    host({ status: "offline" }),
+    workspace(),
+  );
+  assert.equal(unverifiedOffline.blocked, true);
+  assert.equal(unverifiedOffline.autoVerify, false);
+  assert.match(unverifiedOffline.message ?? "", /not ready for a session/);
+  assert.match(unverifiedOffline.message ?? "", /Host offline/);
 
   const failed = workspaceLaunchGate(
     host(),
@@ -204,6 +213,7 @@ test("session launch requires a verified Workspace mapping", () => {
     ),
   );
   assert.equal(failed.blocked, true);
+  assert.equal(failed.autoVerify, false);
   assert.match(failed.message ?? "", /Path not found/);
   assert.doesNotMatch(failed.message ?? "", /workspace root has not been verified/);
 });

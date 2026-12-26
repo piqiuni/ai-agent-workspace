@@ -17,7 +17,12 @@ import {
   HostDisabledError,
   isHostDisabled,
 } from "../hostDisabled.js";
-import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
+import { WorkspaceScopeError } from "../hostPathScope.js";
+import {
+  memoryTarget,
+  resolveMemoryTarget,
+  type MemoryTarget,
+} from "../memoryTarget.js";
 import {
   MAX_MEMORY_DOCUMENT_BYTES,
   MemoryReadError,
@@ -370,59 +375,11 @@ memoryRouter.post(
   },
 );
 
-interface MemoryTarget {
-  workspace: {
-    id: string;
-    projectId: string | null;
-    hostId: string;
-    cwd: string;
-    branch: string | null;
-  };
-  host: { id: string; config: HostConfig };
-  scope: {
-    workspaceId: string;
-    hostId: string;
-    root: string;
-    semantics: HostPathSemantics;
-  };
-}
-
-function memoryTarget(userId: string, workspaceId: string): MemoryTarget {
-  const workspace = getWorkspace(userId, workspaceId);
-  if (!workspace) {
-    throw new WorkspaceScopeError("not_found", "workspace not found");
-  }
-  const host = getHost(userId, workspace.hostId);
-  if (!host) {
-    throw new WorkspaceScopeError("not_found", "workspace host not found");
-  }
-  if (isHostDisabled(host.config)) {
-    throw new HostDisabledError();
-  }
-  const scope = verifiedWorkspaceScope(userId, host, workspace.id);
-  return {
-    workspace: {
-      id: workspace.id,
-      projectId: workspace.projectId,
-      hostId: workspace.hostId,
-      cwd: workspace.cwd,
-      branch: workspace.branch,
-    },
-    host: { id: host.id, config: host.config },
-    scope: {
-      workspaceId: scope.workspaceId,
-      hostId: scope.hostId,
-      root: scope.root,
-      semantics: scope.semantics,
-    },
-  };
-}
-
 memoryRouter.get("/workspaces/:id/memory", requireUser, async (req: Request, res: Response) => {
   const userId = userIdOf(req);
   let target: MemoryTarget;
   try {
-    target = memoryTarget(userId, String(req.params.id));
+    target = await resolveMemoryTarget(userId, String(req.params.id));
   } catch (error) {
     if (respondScopeError(res, error)) return;
     throw error;
@@ -475,7 +432,7 @@ memoryRouter.post(
     const userId = userIdOf(req);
     let target: MemoryTarget;
     try {
-      target = memoryTarget(userId, String(req.params.id));
+      target = await resolveMemoryTarget(userId, String(req.params.id));
     } catch (error) {
       if (respondScopeError(res, error)) return;
       throw error;
@@ -561,7 +518,7 @@ memoryRouter.post(
     const workspaceId = String(req.params.id);
     let target: MemoryTarget;
     try {
-      target = memoryTarget(userId, workspaceId);
+      target = await resolveMemoryTarget(userId, workspaceId);
     } catch (error) {
       if (respondScopeError(res, error)) return;
       throw error;
@@ -639,7 +596,7 @@ memoryRouter.post(
     const userId = userIdOf(req);
     let target: MemoryTarget;
     try {
-      target = memoryTarget(userId, String(req.params.id));
+      target = await resolveMemoryTarget(userId, String(req.params.id));
     } catch (error) {
       if (respondScopeError(res, error)) return;
       throw error;
@@ -704,7 +661,7 @@ memoryRouter.post(
     const workspaceId = String(req.params.id);
     let target: MemoryTarget;
     try {
-      target = memoryTarget(userId, workspaceId);
+      target = await resolveMemoryTarget(userId, workspaceId);
     } catch (error) {
       if (respondScopeError(res, error)) return;
       throw error;

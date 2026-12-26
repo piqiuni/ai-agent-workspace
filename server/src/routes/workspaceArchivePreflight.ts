@@ -22,6 +22,7 @@ import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { publicWorkspace } from "../workspacePayload.js";
 import { runArchivePreflight } from "../workspaceArchivePreflight.js";
 import { buildWorkspaceVerificationContexts } from "../workspaceVerification.js";
+import { autoVerifyWorkspaceOnRegister } from "../workspaceAutoVerify.js";
 import { getPathMappingForWorkspace } from "../db.js";
 import { publicWorkspaceWithMapping } from "../workspacePayload.js";
 
@@ -96,7 +97,7 @@ workspaceLifecycleRouter.get("/workspaces/archived", requireUser, (req: Request,
  * project or Git repo first. When `cwd` is omitted on a local Host, a private
  * per-user scratch directory is allocated under the gateway data root.
  */
-workspaceLifecycleRouter.post("/workspaces/standalone", requireUser, (req: Request, res: Response) => {
+workspaceLifecycleRouter.post("/workspaces/standalone", requireUser, async (req: Request, res: Response) => {
   ensureWorkspaceLifecycleColumns();
   const userId = userIdOf(req);
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -174,7 +175,9 @@ workspaceLifecycleRouter.post("/workspaces/standalone", requireUser, (req: Reque
         ? (setWorkspaceLifecycle(userId, inserted.workspace.id, { pinned: true }) ??
             inserted.workspace)
         : inserted.workspace;
-    res.status(201).json({ workspace: publicWorkspace(finalRow) });
+    const verifiedRow = await autoVerifyWorkspaceOnRegister(userId, host, finalRow);
+    const serialized = serializeWorkspaces(userId, [verifiedRow])[0] ?? publicWorkspace(verifiedRow);
+    res.status(201).json({ workspace: serialized });
   } catch (error) {
     if (error instanceof WorkspacePathConflictError) {
       res.status(409).json({ error: error.message, code: "conflict" });

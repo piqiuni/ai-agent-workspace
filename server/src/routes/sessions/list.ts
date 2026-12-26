@@ -25,9 +25,11 @@ import {
   pathWithinVerifiedScope,
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
-  verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
+import {
+  ensureVerifiedWorkspaceScope,
+  ensureVerifiedWorkspaceScopeForCwd,
+} from "../../workspaceAutoVerify.js";
 import {
   createLocalClaudeSession,
   LocalClaudeResumeError,
@@ -228,7 +230,11 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       return;
     }
     try {
-      workspaceScope = verifiedWorkspaceScope(context.userId, context.host, workspaceId);
+      workspaceScope = await ensureVerifiedWorkspaceScope(
+        context.userId,
+        context.host,
+        workspaceId,
+      );
       workspaceCwd = requestedCwd
         ? pathWithinVerifiedScope(requestedCwd, workspaceScope)
         : workspaceScope.root;
@@ -241,11 +247,19 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     }
   } else if (requestedCwd) {
     try {
-      const matched = verifiedWorkspaceScopeForCwd(context.userId, context.host, requestedCwd);
+      const matched = await ensureVerifiedWorkspaceScopeForCwd(
+        context.userId,
+        context.host,
+        requestedCwd,
+      );
       workspaceScope = matched.scope;
       workspaceCwd = matched.target;
     } catch (error) {
-      if (error instanceof WorkspaceScopeError && context.host.config.kind === "local") {
+      if (
+        error instanceof WorkspaceScopeError &&
+        error.code === "path_unverified" &&
+        context.host.config.kind === "local"
+      ) {
         if (!path.isAbsolute(requestedCwd)) {
           res.status(400).json({ error: "cwd must be an absolute directory", code: "invalid_path" });
           return;

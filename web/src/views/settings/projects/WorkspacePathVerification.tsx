@@ -5,7 +5,12 @@ import { formatRelative } from '../../../lib/format';
 import {
   describeWorkspaceLocalRoot,
   describeWorkspaceVerification,
+  isWorkspaceRetryState,
 } from '../../../lib/workspaceVerification';
+import {
+  isWorkspaceVerifying,
+  subscribeVerifyingWorkspaces,
+} from '../../../lib/workspaceState';
 import { Spinner } from '../../../components/ui';
 import { WorkspaceDirectoryPreview } from '../../../components/rail/WorkspaceDirectoryPreview';
 import { useT } from '../../../i18n/store';
@@ -28,10 +33,21 @@ export function WorkspacePathVerification({
   onVerify: (workspace: Workspace) => void;
 }) {
   const { t } = useT();
+  const [globalVerifying, setGlobalVerifying] = useState(() =>
+    isWorkspaceVerifying(workspace.id),
+  );
+  useEffect(() => {
+    setGlobalVerifying(isWorkspaceVerifying(workspace.id));
+    return subscribeVerifyingWorkspaces((ids) =>
+      setGlobalVerifying(ids.has(workspace.id)),
+    );
+  }, [workspace.id]);
+  const isVerifying = verifyingWorkspaceId === workspace.id || globalVerifying;
   const verificationState = describeWorkspaceVerification(host, workspace, {
     t,
-    verifying: verifyingWorkspaceId === workspace.id,
+    verifying: isVerifying,
   });
+  const retryAction = isWorkspaceRetryState(verificationState.state);
   const localRootView = describeWorkspaceLocalRoot(host, workspace);
   const mapping = workspace.verification;
   const verifiedAt = mapping?.verifiedAt ?? null;
@@ -79,7 +95,7 @@ export function WorkspacePathVerification({
           type="button"
           className="button button--small"
           data-settings-workspace-verify={workspace.id}
-          disabled={!verificationState.canVerify || verifyingWorkspaceId === workspace.id}
+          disabled={!verificationState.canVerify || isVerifying}
           title={
             verificationState.canVerify
               ? t('settings.projects.verifyActionTitle')
@@ -87,12 +103,14 @@ export function WorkspacePathVerification({
           }
           onClick={() => onVerify(workspace)}
         >
-          {verifyingWorkspaceId === workspace.id ? (
+          {isVerifying ? (
             <Spinner size={12} />
           ) : (
             <ShieldCheck size={12} aria-hidden="true" />
           )}
-          {t('common.workspacePreview.verifyAction')}
+          {retryAction
+            ? t('common.workspacePreview.retryVerify')
+            : t('common.workspacePreview.verifyAction')}
         </button>
       </div>
       <div className="workspace-verification-grid">

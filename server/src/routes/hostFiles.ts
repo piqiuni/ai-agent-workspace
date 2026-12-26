@@ -3,6 +3,7 @@ import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getHost } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { HostFilesError, listHostDirectoryEntries } from "../hostFiles.js";
+import { noteHostReachable } from "../workspaceAutoVerify.js";
 
 export const hostFilesRouter = express.Router();
 
@@ -24,6 +25,9 @@ hostFilesRouter.get("/:id/files", requireUser, async (req: Request, res: Respons
 
   try {
     const listing = await listHostDirectoryEntries(host.config, requestedPath, { query, limit });
+    if (host.config.kind === "ssh") {
+      noteHostReachable(user.id, host.id);
+    }
     res.json(listing);
   } catch (error) {
     if (error instanceof HostFilesError) {

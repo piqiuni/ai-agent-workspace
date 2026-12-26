@@ -17,11 +17,13 @@ import { verifyScopedHostRealPath } from "./hostPathRealPath.js";
 import { reportHostPath } from "./hostPathReport.js";
 import {
   type ScopeErrorCode,
-  verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForCwd,
   verifiedWorkspaceScopes,
   WorkspaceScopeError,
 } from "./hostPathScope.js";
+import {
+  ensureVerifiedWorkspaceScope,
+  ensureVerifiedWorkspaceScopeForCwd,
+} from "./workspaceAutoVerify.js";
 import { commitVerifiedPathReport } from "./workspaceVerification.js";
 
 const MAX_CWD_LENGTH = 4096;
@@ -224,7 +226,7 @@ export async function resolveShellTerminalCwd(
   const requestedCwd = String(options.cwd ?? "").trim();
 
   if (workspaceId) {
-    const scope = verifiedWorkspaceScope(userId, host, workspaceId);
+    const scope = await ensureVerifiedWorkspaceScope(userId, host, workspaceId);
     const target = requestedCwd
       ? normalizeHostAbsolutePath(requestedCwd, scope.semantics)
       : scope.root;
@@ -236,7 +238,7 @@ export async function resolveShellTerminalCwd(
       throw new WorkspaceScopeError("invalid_path", "cwd is malformed");
     }
     try {
-      const matched = verifiedWorkspaceScopeForCwd(userId, host, requestedCwd);
+      const matched = await ensureVerifiedWorkspaceScopeForCwd(userId, host, requestedCwd);
       return await verifyScopedHostRealPath(host.config, matched.scope, matched.target);
     } catch (error) {
       if (!(error instanceof WorkspaceScopeError) || error.code !== "path_unverified") {

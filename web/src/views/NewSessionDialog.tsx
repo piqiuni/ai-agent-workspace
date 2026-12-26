@@ -31,9 +31,12 @@ import {
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
 import {
+  isWorkspaceVerifying,
   mergeWorkspaceState,
   refreshWorkspaceState,
+  subscribeVerifyingWorkspaces,
   subscribeWorkspaceState,
+  triggerBackgroundWorkspaceVerify,
   verifyWorkspaceAndRefresh,
 } from '../lib/workspaceState';
 import { useDialogFocus } from '../lib/dialogFocus';
@@ -48,6 +51,7 @@ import {
   newSessionErrorMessage as messageOf,
   supportsProvider,
 } from './newSessionHelpers';
+import { NewSessionWorkspaceReadiness } from './NewSessionWorkspaceReadiness';
 
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
 
@@ -114,7 +118,9 @@ export function NewSessionDialog({
   const [codexProbeAttempt, setCodexProbeAttempt] = useState(0);
   const [codexProbeForce, setCodexProbeForce] = useState(false);
   const [workspaceVerifyBusy, setWorkspaceVerifyBusy] = useState(false);
+  const [verifyingIds, setVerifyingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
+  useEffect(() => subscribeVerifyingWorkspaces(setVerifyingIds), []);
   const { dialogRef, close, onKeyDown } = useDialogFocus(onClose, '#new-session-provider');
 
   const scope = useMemo(
@@ -164,10 +170,17 @@ export function NewSessionDialog({
     : null;
   const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
+  const effectiveWorkspaceVerifyBusy =
+    workspaceVerifyBusy ||
+    Boolean(
+      selectedWorkspace &&
+        (verifyingIds.has(selectedWorkspace.id) ||
+          isWorkspaceVerifying(selectedWorkspace.id)),
+    );
   const workspaceReadiness = selectedWorkspace
     ? describeWorkspaceVerification(selectedHost ?? undefined, selectedWorkspace, {
         t,
-        verifying: workspaceVerifyBusy,
+        verifying: effectiveWorkspaceVerifyBusy,
         allWorkspaces: workspaces,
         hosts,
       })
@@ -208,7 +221,9 @@ export function NewSessionDialog({
     : null;
   const showWorkspaceReadiness =
     workspaceReadiness !== null &&
-    (workspaceGate.blocked || workspaceReadiness.state === 'verified');
+    (workspaceGate.blocked ||
+      workspaceReadiness.state === 'verified' ||
+      workspaceReadiness.state === 'verifying');
 
   useEffect(() => {
     if (!requestedProbeHostId) {
@@ -430,11 +445,22 @@ export function NewSessionDialog({
     }
     setBusy(true);
     setError('');
+    setWorkspaceVerifyError('');
     try {
+      let targetWorkspaceId = workspaceId || null;
+      if (selectedWorkspace && workspaceGate.autoVerify) {
+        setWorkspaceVerifyBusy(true);
+        try {
+          const verified = await verifyWorkspaceAndRefresh(selectedWorkspace.id);
+          targetWorkspaceId = verified.workspace.id;
+        } finally {
+          setWorkspaceVerifyBusy(false);
+        }
+      }
       const result = await api.createSession(selectedHost.id, {
         provider,
         profileId: profileId || null,
-        workspaceId: workspaceId || null,
+        workspaceId: targetWorkspaceId,
         model: provider === 'codex' ? modelId || null : null,
         effort: effort || null,
         permission: provider === 'codex' || provider === 'claude-code' ? permission : 'default',
@@ -621,8 +647,13 @@ export function NewSessionDialog({
               }
               value={workspaceId}
               onChange={(event) => {
-                setWorkspaceId(event.target.value);
+                const nextId = event.target.value;
+                setWorkspaceId(nextId);
                 setWorkspaceVerifyError('');
+                const nextWorkspace = hostWorkspaces.find((entry) => entry.id === nextId);
+                if (nextWorkspace) {
+                  void triggerBackgroundWorkspaceVerify(nextWorkspace, selectedHost ?? undefined);
+                }
               }}
               disabled={workspacesLoading || !hostId}
             >
@@ -659,35 +690,14 @@ export function NewSessionDialog({
             </select>
           </div>
           {workspaceWarning ? <div className="field-hint">{workspaceWarning}</div> : null}
-          {showWorkspaceReadiness && workspaceReadiness ? (
-            <div
-              className={`codex-readiness codex-readiness--${
-                workspaceReadiness.tone === 'bad' ? 'error' : workspaceReadiness.tone
-              }`}
-              role="group"
-              aria-label={t('dialog.newSession.workspaceVerification')}
-              data-workspace-verification-state={workspaceReadiness.state}
-            >
-              <div className="codex-readiness__head">
-                <span className="codex-readiness__label">{workspaceReadiness.label}</span>
-                {workspaceReadiness.canVerify || workspaceVerifyBusy ? (
-                  <button
-                    type="button"
-                    className="button button--small"
-                    disabled={workspaceVerifyBusy}
-                    onClick={() => void verifySelectedWorkspace()}
-                  >
-                    {workspaceVerifyBusy ? <Spinner /> : null}
-                    {workspaceVerifyBusy
-                      ? t('settings.projects.verifying')
-                      : t('dialog.newSession.verifyWorkspace')}
-                  </button>
-                ) : null}
-              </div>
-              <div className="codex-readiness__detail">
-                {workspaceReadiness.detail ?? workspaceGate.message}
-              </div>
-            </div>
+          {showWorkspaceReadiness && workspaceReadiness && selectedWorkspace ? (
+            <NewSessionWorkspaceReadiness
+              workspaceId={selectedWorkspace.id}
+              readiness={workspaceReadiness}
+              gate={workspaceGate}
+              verifying={effectiveWorkspaceVerifyBusy}
+              onVerify={() => void verifySelectedWorkspace()}
+            />
           ) : null}
           {workspaceVerifyError ? <div className="field-error">{workspaceVerifyError}</div> : null}
           {launchGate.message ? <div className="field-error">{launchGate.message}</div> : null}

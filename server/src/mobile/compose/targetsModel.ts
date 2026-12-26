@@ -260,12 +260,14 @@ function mapWorkspaceScopeError(
 } {
   switch (error.code) {
     case "host_offline":
+    case "host_auth_required":
       return { verificationState: "host_offline", reason: "host_offline" };
     case "not_found":
       return { verificationState: "missing", reason: "missing_path" };
     case "path_mapping_missing":
     case "path_unverified":
       return { verificationState: "unverified", reason: "workspace_unverified" };
+    case "permission_denied":
     case "path_outside_scope":
     case "platform_unknown":
     case "platform_unsupported":

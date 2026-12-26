@@ -5,6 +5,7 @@ import type { HostConfig } from "./db.js";
 import {
   normalizeHostAbsolutePath,
 } from "./hostPath.js";
+import { classifyProbeFailure } from "./probe.js";
 import {
   runRemoteAsync,
   type RemoteAsyncResult,
@@ -57,11 +58,19 @@ export interface HostPathReportRuntime {
 const SSH_REPORT_SCRIPT = `
 set -e
 root=$1
+if [ ! -e "$root" ]; then
+  printf 'missing\\n'
+  exit 3
+fi
 if [ ! -d "$root" ]; then
   printf 'missing\\n'
   exit 3
 fi
-cd "$root"
+if [ ! -r "$root" ] || [ ! -x "$root" ]; then
+  printf 'permission_denied\\n'
+  exit 4
+fi
+cd -- "$root" || exit 4
 printf 'root=%s\\n' "$(pwd -P)"
 printf 'platform=%s\\n' "$(uname -s)"
 printf 'home=%s\\n' "$HOME"
@@ -75,9 +84,15 @@ function buildWindowsPathReportScript(root: string): string {
     "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
     `$cfg = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${payload}')) | ConvertFrom-Json`,
     "$root = [string]$cfg.root",
-    "if (-not (Test-Path -LiteralPath $root -PathType Container)) { Write-Output 'missing'; exit 3 }",
-    "$item = Get-Item -LiteralPath $root -Force",
-    "if (-not $item.PSIsContainer) { Write-Output 'missing'; exit 3 }",
+    "try {",
+    "  if (-not (Test-Path -LiteralPath $root -PathType Container)) { Write-Output 'missing'; exit 3 }",
+    "  $item = Get-Item -LiteralPath $root -Force",
+    "  if (-not $item.PSIsContainer) { Write-Output 'missing'; exit 3 }",
+    "  $null = [System.IO.Directory]::EnumerateFileSystemEntries($item.FullName) | Select-Object -First 1",
+    "} catch [System.UnauthorizedAccessException] {",
+    "  Write-Output 'permission_denied'",
+    "  exit 4",
+    "}",
     "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { '' }",
     "Write-Output ('root=' + $item.FullName)",
     "Write-Output 'platform=win32'",
@@ -104,16 +119,57 @@ function normalizeReport(
   };
 }
 
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
+
 function localReport(root: string): HostPathReport {
-  const stat = fs.statSync(root, { throwIfNoEntry: false });
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(root, { throwIfNoEntry: false });
+  } catch (error) {
+    if (isPermissionError(error)) {
+      throw new HostPathReportError(
+        "permission_denied",
+        "permission denied accessing workspace root on this host",
+      );
+    }
+    throw new HostPathReportError(
+      "path_unverified",
+      "workspace root cannot be inspected on this host",
+    );
+  }
   if (!stat?.isDirectory()) {
     throw new HostPathReportError(
       "path_unverified",
       "workspace root does not exist as a directory on this host",
     );
   }
-  const canonical =
-    typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(root) : fs.realpathSync(root);
+  let canonical: string;
+  try {
+    canonical =
+      typeof fs.realpathSync.native === "function"
+        ? fs.realpathSync.native(root)
+        : fs.realpathSync(root);
+    fs.accessSync(
+      canonical,
+      process.platform === "win32"
+        ? fs.constants.R_OK
+        : fs.constants.R_OK | fs.constants.X_OK,
+    );
+  } catch (error) {
+    if (isPermissionError(error)) {
+      throw new HostPathReportError(
+        "permission_denied",
+        "permission denied accessing workspace root on this host",
+      );
+    }
+    throw new HostPathReportError(
+      "path_unverified",
+      "workspace root does not exist as a directory on this host",
+    );
+  }
   const platform: HostPlatform = process.platform === "win32" ? "win32" : "posix";
   const caseSensitivity: HostCaseSensitivity =
     platform === "win32" ? "insensitive" : process.platform === "darwin" ? "unknown" : "sensitive";
@@ -163,16 +219,16 @@ async function sshReport(
   const cached = getCachedSshShellPlatform(config);
   if (cached === "win32" || (cached === null && isWindowsAbsolutePath(root))) {
     result = await runWindows();
-    if (result.ok || result.code === 3) {
+    if (result.ok || result.code === 3 || result.code === 4) {
       setCachedSshShellPlatform(config, "win32");
     }
   } else {
     result = await run(config, ["sh", "-c", SSH_REPORT_SCRIPT, "sh", root], 20_000, 10);
-    if (result.ok || result.code === 3) {
+    if (result.ok || result.code === 3 || result.code === 4) {
       setCachedSshShellPlatform(config, "posix");
     } else if (looksLikeWindowsShellFailure(result)) {
       result = await runWindows();
-      if (result.ok || result.code === 3) {
+      if (result.ok || result.code === 3 || result.code === 4) {
         setCachedSshShellPlatform(config, "win32");
       }
     }
@@ -183,7 +239,17 @@ async function sshReport(
       "workspace root does not exist as a directory on this host",
     );
   }
+  if (result.code === 4) {
+    throw new HostPathReportError(
+      "permission_denied",
+      "permission denied accessing workspace root on this host",
+    );
+  }
   if (!result.ok) {
+    const classified = classifyProbeFailure(result.stderr || "", "");
+    if (classified.kind === "auth-required" || classified.kind === "host-key") {
+      throw new HostPathReportError("host_auth_required", classified.detail);
+    }
     throw new HostPathReportError(
       "host_offline",
       result.timedOut ? "host path report timed out" : "host path report failed",

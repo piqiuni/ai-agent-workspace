@@ -36,9 +36,11 @@ import {
   resolveScopedHostPath,
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
-  verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
+import {
+  ensureVerifiedWorkspaceScope,
+  ensureVerifiedWorkspaceScopeForCwd,
+} from "../../workspaceAutoVerify.js";
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { hostOr404 } from "./shared.js";
 
@@ -300,19 +302,19 @@ async function authorizedExecCwd(
   let target = "";
 
   if (workspaceId) {
-    scope = verifiedWorkspaceScope(userId, host, workspaceId);
+    scope = await ensureVerifiedWorkspaceScope(userId, host, workspaceId);
     if (requestedCwd) target = resolveScopedHostPath(requestedCwd, scope);
     else if (knownCwd) target = pathWithinVerifiedScope(knownCwd, scope);
     else target = scope.root;
   } else if (requestedCwd) {
     // Accept either a verified Workspace root (Windows drive/slash normalized)
     // or a subdirectory contained within a verified Workspace on this Host.
-    const matched = verifiedWorkspaceScopeForCwd(userId, host, requestedCwd);
+    const matched = await ensureVerifiedWorkspaceScopeForCwd(userId, host, requestedCwd);
     scope = matched.scope;
     target = matched.target;
   } else if (knownCwd) {
     // A cached session cwd is a lookup key, never an authorization grant.
-    const matched = verifiedWorkspaceScopeForCwd(userId, host, knownCwd);
+    const matched = await ensureVerifiedWorkspaceScopeForCwd(userId, host, knownCwd);
     scope = matched.scope;
     target = matched.target;
   } else {

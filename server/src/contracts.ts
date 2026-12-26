@@ -209,6 +209,8 @@ export const HOST_PATH_ERROR_CODES = [
   "path_mapping_missing",
   "path_unverified",
   "path_outside_scope",
+  "permission_denied",
+  "host_auth_required",
   "platform_unknown",
   "platform_unsupported",
   "host_offline",

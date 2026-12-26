@@ -22,16 +22,13 @@ import { inImmediateTransaction } from "../db/core.js";
 import { listPmRuns } from "../db/pmRuns.js";
 import { listWorkItemBindings } from "../db/pmBindings.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
-import { HostPathError, hostPathSemanticsFrom } from "../hostPath.js";
+import { buildWorkspaceVerificationContexts } from "../workspaceVerification.js";
 import {
-  HostPathReportError,
-  reportHostPath,
-} from "../hostPathReport.js";
-import {
-  buildWorkspaceVerificationContexts,
-  commitVerifiedPathReport,
-  recordFailedPathVerification,
-} from "../workspaceVerification.js";
+  autoVerifyWorkspaceOnRegister,
+  autoVerifyWorkspacesOnRegister,
+  verifyWorkspacePath,
+  WorkspaceVerifyError,
+} from "../workspaceAutoVerify.js";
 import {
   buildWorkspaceReadOnlyPreview,
   WorkspacePreviewError,
@@ -217,7 +214,7 @@ projectsRouter.post("/projects", requireUser, (req: Request, res: Response) => {
  * Workspaces. This never discovers, verifies, renames or deletes a Provider
  * session; it only changes the Hub's project grouping.
  */
-projectsRouter.post("/projects/import", requireUser, (req: Request, res: Response) => {
+projectsRouter.post("/projects/import", requireUser, async (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const requested = req.body?.workspaces;
   if (!Array.isArray(requested) || requested.length === 0) {
@@ -436,9 +433,13 @@ projectsRouter.post("/projects/import", requireUser, (req: Request, res: Respons
     res.status(404).json({ error: "project not found", code: "not_found" });
     return;
   }
+  const verifiedWorkspaces = await autoVerifyWorkspacesOnRegister(
+    userId,
+    outcome.workspaces,
+  );
   res.status(201).json({
     project: outcome.project,
-    workspaces: publicWorkspaces(userId, outcome.workspaces, listWorkspaces(userId)),
+    workspaces: publicWorkspaces(userId, verifiedWorkspaces, listWorkspaces(userId)),
     reusedWorkspaceIds: outcome.reusedWorkspaceIds,
     conflicts: [],
   });
@@ -550,7 +551,7 @@ projectsRouter.get(
   },
 );
 
-projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) => {
+projectsRouter.post("/workspaces", requireUser, async (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const hostId = String(req.body?.hostId ?? "").trim();
   const host = getHost(userId, hostId);
@@ -614,8 +615,13 @@ projectsRouter.post("/workspaces", requireUser, (req: Request, res: Response) =>
       conflict(res, "workspace path is already registered on this host");
       return;
     }
+    const workspace = await autoVerifyWorkspaceOnRegister(
+      userId,
+      host,
+      inserted.workspace,
+    );
     res.status(201).json({
-      workspace: publicWorkspaceWithContext(userId, inserted.workspace),
+      workspace: publicWorkspaceWithContext(userId, workspace),
     });
   } catch (error) {
     if (
@@ -699,92 +705,27 @@ projectsRouter.patch("/workspaces/:id", requireUser, (req: Request, res: Respons
 
 /**
  * Run one bounded, read-only Host check and persist the adapter's path report.
- * This route does not grant file or execution access; consumers must still
- * require a verified mapping.
+ * Single-flight deduplicated per workspace. This route does not grant file or
+ * execution access; consumers must still require a verified mapping.
  */
 projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, res: Response) => {
   const userId = userIdOf(req);
-  const workspace = getWorkspace(userId, String(req.params.id));
-  if (!workspace) {
-    res.status(404).json({ error: "workspace not found", code: "not_found" });
-    return;
-  }
-  const host = getHost(userId, workspace.hostId);
-  if (!host) {
-    res.status(404).json({ error: "workspace host not found", code: "not_found" });
-    return;
-  }
-  if (isHostDisabled(host.config)) {
-    res.status(409).json(disabledHostPayload());
-    return;
-  }
-
-  const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);
-  const hostUpdatedAt = host.updatedAt;
   try {
-    const report = await reportHostPath(host.config, workspace.cwd);
-    const commit = commitVerifiedPathReport(
-      userId,
-      host,
-      workspace,
-      report,
-      mappingBefore,
-      hostUpdatedAt,
-    );
-    if (commit.conflict) {
-      res.status(409).json({
-        error: "Host, Workspace or path mapping changed during verification; retry",
-        code: "conflict",
-      });
-      return;
-    }
+    const result = await verifyWorkspacePath(userId, String(req.params.id));
     res.json({
-      workspace: publicWorkspaceWithContext(userId, commit.workspace),
-      verification: publicPathMapping(commit.mapping),
+      workspace: publicWorkspaceWithContext(userId, result.workspace),
+      verification: publicPathMapping(result.mapping),
     });
   } catch (error) {
-    const semantic = hostPathSemanticsFrom(host.config);
-    const code =
-      error instanceof HostPathReportError || error instanceof HostPathError
-        ? error.code
-        : "host_offline";
-    const message =
-      error instanceof HostPathReportError || error instanceof HostPathError
-        ? error.message
-        : "host path report failed";
-    // Only a definite "this path is not a usable Workspace root" may revoke an
-    // existing verified mapping. Transport, authentication and capability
-    // failures say nothing about the path; overwriting the mapping there would
-    // silently strip path authority and delete media tokens on a temporary
-    // outage.
-    const deterministicPathRejection =
-      code === "invalid_path" ||
-      code === "path_unverified" ||
-      code === "path_outside_scope";
-    const preserveVerifiedMapping =
-      mappingBefore?.state === "verified" && !deterministicPathRejection;
-    if (!preserveVerifiedMapping) {
-      recordFailedPathVerification(
-        userId,
-        host,
-        workspace,
-        mappingBefore,
-        hostUpdatedAt,
-        {
-          platform: semantic.platform,
-          caseSensitivity: semantic.caseSensitivity,
-          homePath: semantic.homePath,
-          errorCode: code,
-          error: message,
-        },
-      );
+    if (error instanceof WorkspaceVerifyError) {
+      res
+        .status(error.status)
+        .json(error.payload ?? { error: error.message, code: error.code });
+      return;
     }
-    const status =
-      code === "invalid_path" || code === "path_mapping_missing" || code === "path_outside_scope"
-        ? 400
-        : code === "host_offline"
-          ? 502
-          : 409;
-    res.status(status).json({ error: message, code });
+    res.status(502).json({
+      error: (error as Error).message || "host path report failed",
+      code: "host_offline",
+    });
   }
 });

@@ -19,7 +19,10 @@ import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import { AgentProviderBadge, resolveAgentProvider, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import { localizedWorkspaceError } from '../../lib/workspaceVerification';
-import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
+import {
+  subscribeVerifyingWorkspaces,
+  verifyWorkspaceAndRefresh,
+} from '../../lib/workspaceState';
 import { sortWorkspaceNodesWithPins } from '../../lib/standaloneWorkspaces';
 import {
   HIDDEN_UNMANAGED_DIRS_EVENT,
@@ -328,6 +331,10 @@ export function PaseoHostTree({
   const [verifyingWorkspaceIds, setVerifyingWorkspaceIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [globalVerifyingIds, setGlobalVerifyingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  useEffect(() => subscribeVerifyingWorkspaces(setGlobalVerifyingIds), []);
   const [verifyErrors, setVerifyErrors] = useState<Record<string, string>>({});
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
@@ -404,7 +411,11 @@ export function PaseoHostTree({
       flattenedProjectId={flattenedProjectId}
       selected={ws.workspaceKey === selectedWorkspaceKey}
       expanded={isWorkspaceExpanded(ws.workspaceKey)}
-      verifying={Boolean(ws.workspaceId && verifyingWorkspaceIds.has(ws.workspaceId))}
+      verifying={Boolean(
+        ws.workspaceId &&
+          (verifyingWorkspaceIds.has(ws.workspaceId) ||
+            globalVerifyingIds.has(ws.workspaceId)),
+      )}
       verifyError={ws.workspaceId ? verifyErrors[ws.workspaceId] : undefined}
       ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
       onToggleWorkspace={onToggleWorkspace}

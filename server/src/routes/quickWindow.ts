@@ -25,10 +25,12 @@ import { rememberSummary } from "../sessions/cache.js";
 import { getUserClaudeResumeMode } from "../db.js";
 import {
   pathWithinVerifiedScope,
-  verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForCwd,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
+import {
+  ensureVerifiedWorkspaceScope,
+  ensureVerifiedWorkspaceScopeForCwd,
+} from "../workspaceAutoVerify.js";
 import {
   ensureQuickWindowScratchDir,
   getUserQuickWindowSettings,
@@ -313,12 +315,12 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
             res.status(404).json({ error: "workspace not found on host", code: "not_found" });
             return;
           }
-          const scope = verifiedWorkspaceScope(user.id, host, reqWsId);
+          const scope = await ensureVerifiedWorkspaceScope(user.id, host, reqWsId);
           cwd = reqCwd ? pathWithinVerifiedScope(reqCwd, scope) : scope.root;
           workspaceId = ws.id;
           projectId = ws.projectId;
         } else if (reqCwd) {
-          const matched = verifiedWorkspaceScopeForCwd(user.id, host, reqCwd);
+          const matched = await ensureVerifiedWorkspaceScopeForCwd(user.id, host, reqCwd);
           cwd = matched.target;
           workspaceId = matched.scope.workspaceId;
           projectId = getWorkspace(user.id, matched.scope.workspaceId)?.projectId ?? null;

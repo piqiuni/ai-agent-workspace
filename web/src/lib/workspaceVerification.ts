@@ -53,6 +53,21 @@ function copy(
   );
 }
 
+export function isHostOnlineForWorkspaceVerify(host: Host | undefined): boolean {
+  if (!host) return false;
+  if (host.enabled === false || host.status === 'disabled') return false;
+  if (host.status === 'offline' || host.status === 'auth-required') return false;
+  if (host.kind === 'local') return true;
+  if (host.kind === 'ssh') {
+    return host.status === 'online' || host.hostReachable === true;
+  }
+  return false;
+}
+
+export function isWorkspaceRetryState(state: WorkspaceVerificationState): boolean {
+  return state === 'failed' || state === 'missing_path';
+}
+
 /**
  * `localRoot` is Gateway-local metadata, so only a verified mapping on a local
  * Host may present a value. Remote Hosts state that the field does not apply;
@@ -312,6 +327,25 @@ export function describeWorkspaceVerification(
     };
   }
 
+  if (
+    mapping?.errorCode === 'host_auth_required' ||
+    (contextState === 'host_offline' && reasonCode === 'host_auth_required')
+  ) {
+    return {
+      state: 'host_offline',
+      tone: 'warn',
+      label: copy(t, 'common.workspaceStatus.hostAuthRequired', 'Host sign-in required'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.hostAuthRequiredDetail',
+        '{host} requires sign-in. Sign in to it, then run Verify path.',
+        { host: host.name },
+      ),
+      canVerify: isHostOnlineForWorkspaceVerify(host),
+      reasonCode: 'host_auth_required',
+    };
+  }
+
   if (contextState === 'host_offline' || mapping?.errorCode === 'host_offline') {
     return {
       state: 'host_offline',
@@ -323,8 +357,26 @@ export function describeWorkspaceVerification(
         '{host} is offline. Reconnect it, then run Verify path.',
         { host: host.name },
       ),
-      canVerify: false,
+      canVerify: isHostOnlineForWorkspaceVerify(host),
       reasonCode: 'host_offline',
+    };
+  }
+
+  if (
+    mapping?.errorCode === 'permission_denied' ||
+    (contextState === 'failed' && reasonCode === 'permission_denied')
+  ) {
+    return {
+      state: 'failed',
+      tone: 'bad',
+      label: copy(t, 'common.workspaceStatus.permissionDenied', 'Permission denied'),
+      detail: copy(
+        t,
+        'common.workspaceStatus.permissionDeniedDetail',
+        'This Host denied access to the directory. Check folder permissions, then retry.',
+      ),
+      canVerify: true,
+      reasonCode: 'permission_denied',
     };
   }
 
@@ -350,7 +402,7 @@ export function describeWorkspaceVerification(
     detail: copy(
       t,
       'common.workspaceStatus.unverifiedDetail',
-      'Run Verify path before using this Workspace for sessions, terminals, or writes.',
+      'Will verify automatically on first use, or click Verify path now.',
     ),
     canVerify: true,
     reasonCode,
@@ -432,6 +484,17 @@ export function describeWorkspaceVerificationSnapshot(
         { host: context?.verifiedHostName ?? context?.verifiedHostId ?? 'another Host' },
       );
     case 'host_offline':
+      if (reasonCode === 'host_auth_required') {
+        return make(
+          'host_offline',
+          'warn',
+          'common.workspaceStatus.hostAuthRequired',
+          'Host sign-in required',
+          null,
+          'common.workspaceStatus.hostAuthRequiredDetail',
+          { host: hostName ?? context?.verifiedHostName ?? 'Host' },
+        );
+      }
       return make(
         'host_offline',
         'warn',
@@ -451,6 +514,16 @@ export function describeWorkspaceVerificationSnapshot(
         'common.workspaceStatus.mappingConflictDetail',
       );
     case 'failed':
+      if (reasonCode === 'permission_denied') {
+        return make(
+          'failed',
+          'bad',
+          'common.workspaceStatus.permissionDenied',
+          'Permission denied',
+          null,
+          'common.workspaceStatus.permissionDeniedDetail',
+        );
+      }
       return make(
         'failed',
         'bad',
@@ -501,24 +574,39 @@ export function describeWorkspaceVerificationSnapshot(
 
 export interface WorkspaceLaunchGate {
   blocked: boolean;
+  autoVerify: boolean;
   message: string | null;
 }
 
 /**
- * A session that names a Workspace is rejected unless its current Host mapping
- * is verified. Surface that before submit using localized, actionable copy.
+ * A session that names a Workspace must have a verified Host mapping before the
+ * provider starts. When the Workspace is simply `unverified` on an online local
+ * or SSH Host, the launch flow verifies it transparently (`autoVerify: true`)
+ * rather than blocking with a manual prerequisite gate; genuine errors remain
+ * fail-closed (`blocked: true`).
  */
 export function workspaceLaunchGate(
   host: Host | undefined,
   workspace: Workspace | null,
   options: WorkspaceVerificationOptions = {},
 ): WorkspaceLaunchGate {
-  if (!workspace) return { blocked: false, message: null };
+  if (!workspace) return { blocked: false, autoVerify: false, message: null };
   const view = describeWorkspaceVerification(host, workspace, options);
-  if (view.state === 'verified') return { blocked: false, message: null };
+  if (view.state === 'verified') {
+    return { blocked: false, autoVerify: false, message: null };
+  }
+  const canAutoVerifyNow =
+    isHostOnlineForWorkspaceVerify(host) &&
+    (view.state === 'unverified' ||
+      view.state === 'verifying' ||
+      (view.state === 'host_offline' && view.canVerify));
+  if (canAutoVerifyNow) {
+    return { blocked: false, autoVerify: true, message: null };
+  }
   if (options.t) {
     return {
       blocked: true,
+      autoVerify: false,
       message: options.t('common.workspaceLaunch.blocked', {
         reason: view.detail ? `${view.label}: ${view.detail}` : view.label,
       }),
@@ -527,6 +615,7 @@ export function workspaceLaunchGate(
   const reason = view.detail ? `${view.label}: ${view.detail}` : view.label;
   return {
     blocked: true,
+    autoVerify: false,
     message: `This Workspace is not ready for a session on this Host (${reason}).`,
   };
 }
@@ -538,6 +627,10 @@ const WORKSPACE_ERROR_FALLBACKS: Partial<Record<MessageKey, string>> = {
     'This Workspace has no Host verification mapping yet. Run Verify path.',
   'common.workspaceError.wrongHost':
     'This path is outside the verified scope of this Host. Check the Workspace binding.',
+  'common.workspaceError.permissionDenied':
+    'Permission denied accessing this directory on the Host. Check folder permissions and retry.',
+  'common.workspaceError.hostAuthRequired':
+    'Host authentication is required. Sign in or refresh credentials, then retry.',
   'common.workspaceError.hostOffline':
     'The Host is offline. Reconnect it and refresh Workspace state.',
   'common.workspaceError.missingPath':
@@ -557,6 +650,8 @@ export function isWorkspaceScopeError(cause: unknown): boolean {
       (cause.code === 'path_unverified' ||
         cause.code === 'path_mapping_missing' ||
         cause.code === 'path_outside_scope' ||
+        cause.code === 'permission_denied' ||
+        cause.code === 'host_auth_required' ||
         cause.code === 'host_offline' ||
         cause.code === 'invalid_path' ||
         cause.code === 'platform_unknown' ||
@@ -585,23 +680,27 @@ export function localizedWorkspaceError(
     cause instanceof ApiError && cause.payload?.kind === 'disabled';
   const key: MessageKey | null = disabled
     ? 'common.workspaceError.hostDisabled'
-    : code === 'path_unverified' || rawUnverifiedMessage
-      ? 'common.workspaceError.pathUnverified'
-      : code === 'path_mapping_missing'
-        ? 'common.workspaceError.mappingMissing'
-        : code === 'path_outside_scope'
-          ? 'common.workspaceError.wrongHost'
-          : code === 'host_offline'
-            ? 'common.workspaceError.hostOffline'
-            : code === 'invalid_path' || code === 'validation_failed'
-              ? 'common.workspaceError.missingPath'
-              : code === 'platform_unknown' || code === 'platform_unsupported'
-                ? 'common.workspaceError.platform'
-                : code === 'not_found'
-                  ? 'common.workspaceError.notFound'
-                  : code === 'conflict'
-                    ? 'common.workspaceError.conflict'
-                    : null;
+    : code === 'permission_denied'
+      ? 'common.workspaceError.permissionDenied'
+      : code === 'host_auth_required'
+        ? 'common.workspaceError.hostAuthRequired'
+        : code === 'path_unverified' || rawUnverifiedMessage
+          ? 'common.workspaceError.pathUnverified'
+          : code === 'path_mapping_missing'
+            ? 'common.workspaceError.mappingMissing'
+            : code === 'path_outside_scope'
+              ? 'common.workspaceError.wrongHost'
+              : code === 'host_offline'
+                ? 'common.workspaceError.hostOffline'
+                : code === 'invalid_path' || code === 'validation_failed'
+                  ? 'common.workspaceError.missingPath'
+                  : code === 'platform_unknown' || code === 'platform_unsupported'
+                    ? 'common.workspaceError.platform'
+                    : code === 'not_found'
+                      ? 'common.workspaceError.notFound'
+                      : code === 'conflict'
+                        ? 'common.workspaceError.conflict'
+                        : null;
   if (key) {
     return t ? t(key) : WORKSPACE_ERROR_FALLBACKS[key] ?? 'Workspace operation failed.';
   }

@@ -77,6 +77,8 @@ export type SideChatErrorCode =
   | "path_unverified"
   | "path_mapping_missing"
   | "path_outside_scope"
+  | "permission_denied"
+  | "host_auth_required"
   | "upstream_failed"
   | "initial_message_required"
   | "session_busy_external"
