@@ -2,6 +2,7 @@
 .rail {
   --tree-meta: max(12px, var(--fs-xs));
   --tree-title: max(13px, var(--fs-sm));
+  --tree-host: max(14px, var(--fs-md));
 }
 
 .rail .rail-title {
@@ -63,11 +64,17 @@
 
 .rail .rail-list :is(.paseo-host__toggle, .ws-rail-host__toggle) {
   height: auto;
-  min-height: 30px;
+  min-height: 32px;
   padding-inline: 4px;
   letter-spacing: 0;
-  font-size: var(--tree-meta);
-  color: var(--muted);
+  font-size: var(--tree-host);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rail .rail-list :is(.paseo-host__name, .ws-rail-host__name) {
+  font-size: inherit;
+  font-weight: 600;
 }
 
 .rail :is(.paseo-host__add, .ws-rail-host__add, .paseo-workspace__new, .ws-rail-card__new) {

@@ -98,18 +98,16 @@ export const quickWindow = {
   'quickWindow.drawer.emptyProjects': 'No workspace sessions yet',
   'quickWindow.drawer.openInMain': 'Main',
   'quickWindow.picker.mode': 'Target & Agent',
-  'quickWindow.picker.temporaryOption': 'Temporary chat (isolated from project list)',
-  'quickWindow.picker.projectHeading': 'Project / Workspace',
-  'quickWindow.picker.providerHeading': 'Agent / Provider',
+  'quickWindow.picker.temporaryOption': 'Temporary draft (not saved to sidebar)',
+  'quickWindow.picker.projectHeading': 'Project',
+  'quickWindow.picker.providerHeading': 'Agent',
   'quickWindow.picker.providerDisabled': 'Disabled in Host settings',
-  'quickWindow.transcript.empty':
-    'Start a fast temporary chat or switch target project and model below. Temporary chats stay isolated from your project sidebar.',
+  'quickWindow.transcript.empty': 'Temporary chat, stays out of sidebar',
   'quickWindow.transcript.you': 'You',
   'quickWindow.transcript.streaming': 'Generating response...',
   'quickWindow.transcript.stop': 'Stop',
   'quickWindow.transcript.promoteHint': 'Moved from temporary scratch',
-  'quickWindow.composer.placeholderTemporary':
-    'Quick ask… (Enter to send, Ctrl+N new)',
+  'quickWindow.composer.placeholderTemporary': 'Quick ask…',
   'quickWindow.composer.placeholderProject': 'Message {target} ({provider})...',
   'quickWindow.composer.error.createSession': 'Could not create Quick Window session',
   'quickWindow.composer.slashUnsupported':

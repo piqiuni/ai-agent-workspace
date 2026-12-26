@@ -23,7 +23,7 @@ import {
   probeProvider,
 } from "../provider-probe.js";
 import { probeHostWithoutCodex } from "../hostProviderProbe.js";
-import { projectHostConnectivity } from "../hostReachability.js";
+import { resolveEffectiveHostStatus } from "./hostEffectiveStatus.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
 import {
   PROVIDER_IDS,
@@ -223,26 +223,21 @@ export function describeHost(
     };
   }
   const connection = connectionFor(userId, { id: hostId, userId, config, createdAt: 0, updatedAt: 0 });
-  const providerProbes = enabledHostProviders(config).map((provider) =>
-    latestProviderProbe(userId, hostId, provider),
+  const projected = resolveEffectiveHostStatus(
+    userId,
+    hostId,
+    config,
+    connection.state.status,
+    connection.state.errorKind,
   );
-  const connectivity = projectHostConnectivity({
-    kind: config.kind,
-    enabled: config.enabled,
-    providers: enabledHostProviders(config),
-    connectionStatus: connection.state.status,
-    errorKind: connection.state.errorKind,
-    telemetry: peekHostTelemetry(userId, hostId),
-    providerProbes,
-  });
   return {
     id: hostId,
     ...config,
     ...pathSemantics,
     configRevision,
-    status: connection.state.status,
-    hostReachable: connectivity.hostReachable,
-    cliStatus: connectivity.cliStatus,
+    status: projected.status,
+    hostReachable: projected.hostReachable,
+    cliStatus: projected.cliStatus,
     lastSeenAt: connection.state.lastSeenAt,
     lastAttemptAt: connection.state.lastAttemptAt,
     lastErrorAt: connection.state.lastErrorAt,

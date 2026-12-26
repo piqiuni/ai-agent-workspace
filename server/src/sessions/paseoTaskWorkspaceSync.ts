@@ -8,6 +8,7 @@ import {
   bindTaskWorkspaceSession,
   ensureTaskWorkspacesSchema,
   insertTaskWorkspaceIfMissing,
+  syncExternalTaskWorkspaceArchive,
 } from "../db/taskWorkspaces.js";
 import {
   listAllLocalPaseoSessions,
@@ -170,7 +171,16 @@ export function syncLocalPaseoTaskWorkspaces(
 
       const createdAt = parseEpochMs(raw.createdAt) ?? Date.now();
       const updatedAt = parseEpochMs(raw.updatedAt) ?? createdAt;
-      const archived = isArchivedField(raw.archivedAt);
+      const allBoundArchived =
+        boundAgents.length > 0 &&
+        boundAgents.every(
+          (entry) => entry.archived === true || isArchivedField(entry.archivedAt),
+        );
+      const archived =
+        isArchivedField(raw.archivedAt) ||
+        isArchivedField(raw.archived) ||
+        String(raw.status ?? "").trim().toLowerCase() === "archived" ||
+        allBoundArchived;
       const pinned = isArchivedField(raw.pinnedAt);
       const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
       knownWsIds.add(paseoWsId);
@@ -189,6 +199,7 @@ export function syncLocalPaseoTaskWorkspaces(
         updatedAt,
       });
       if (inserted) importedTaskWorkspaces += 1;
+      else if (archived) syncExternalTaskWorkspaceArchive(userId, sovrelId, true);
 
       const orderedAgents = boundAgents
         .filter((agent) => archived || (!agent.archived && !agent.archivedAt))
@@ -213,7 +224,9 @@ export function syncLocalPaseoTaskWorkspaces(
       const activeOrFirst = boundAgents.find((entry) => !entry.archived) ?? boundAgents[0];
       if (!activeOrFirst || !isValidDir(activeOrFirst.cwd)) continue;
       const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
-      const allArchived = boundAgents.every((entry) => entry.archived === true);
+      const allArchived = boundAgents.every(
+        (entry) => entry.archived === true || isArchivedField(entry.archivedAt),
+      );
       const createdAt = Math.min(...boundAgents.map((entry) => entry.createdAt ?? Date.now()));
       const updatedAt = Math.max(...boundAgents.map((entry) => entry.updatedAt ?? createdAt));
 
@@ -228,6 +241,7 @@ export function syncLocalPaseoTaskWorkspaces(
         updatedAt,
       });
       if (inserted) importedTaskWorkspaces += 1;
+      else if (allArchived) syncExternalTaskWorkspaceArchive(userId, sovrelId, true);
 
       boundAgents
         .filter((agent) => allArchived || (!agent.archived && !agent.archivedAt))

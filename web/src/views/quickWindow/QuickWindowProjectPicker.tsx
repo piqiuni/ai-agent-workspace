@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChevronUp, FolderOpen, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, Sparkles } from 'lucide-react';
 import type {
   Host,
   LogicalProject,
@@ -49,8 +49,8 @@ export function QuickWindowProjectPickerTrigger({
         <FolderOpen size={12} aria-hidden="true" />
       )}
       <span className="quick-window__project-chip-label">{targetLabel}</span>
-      <ChevronUp
-        size={11}
+      <ChevronDown
+        size={12}
         aria-hidden="true"
         className={open ? 'quick-window__chevron--open' : undefined}
       />
@@ -110,7 +110,12 @@ export function QuickWindowProjectPickerPopover({
           onClose();
         }}
       >
-        <span>{t('quickWindow.picker.temporaryOption')}</span>
+        <span className="quick-window__picker-item-copy">
+          <span>{t('quickWindow.picker.temporaryOption')}</span>
+        </span>
+        {mode === 'temporary' ? (
+          <Check size={13} className="quick-window__picker-check" aria-hidden="true" />
+        ) : null}
       </button>
 
       {logicalProjects.length > 0 ? (
@@ -143,10 +148,15 @@ export function QuickWindowProjectPickerPopover({
                   onClose();
                 }}
               >
-                <strong>{project.name}</strong>
-                <span className="quick-window__picker-sub">
-                  {ws?.cwd ?? hostLabel}
+                <span className="quick-window__picker-item-copy">
+                  <strong>{project.name}</strong>
+                  <span className="quick-window__picker-sub">
+                    {ws?.cwd ?? hostLabel}
+                  </span>
                 </span>
+                {isActive ? (
+                  <Check size={13} className="quick-window__picker-check" aria-hidden="true" />
+                ) : null}
               </button>
             );
           })}

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { TaskWorkspace } from '../../lib/api';
+import type { SessionSummary, TaskWorkspace } from '../../lib/api';
 import type { RailProps } from '../../components/Rail';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
@@ -24,6 +24,7 @@ export interface WorkspaceModeSlotsInput {
   activeSessionKey: string | null;
   secondaryTabId: string | null;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
+  onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onCreateTaskWorkspace?: (input: {
@@ -75,6 +76,7 @@ export function buildWorkspaceModeSlots(
     loadingSessions: railProps.loadingSessions,
     hostFilter: railProps.hostFilter,
     selectedWorkspaceKey: input.activeWorkspaceKey,
+    selectedSessionId: railProps.selectedSessionId,
     unread: railProps.unread,
     approvalCounts: railProps.approvalCounts,
     openTabCounts: input.openTabCounts,
@@ -83,6 +85,7 @@ export function buildWorkspaceModeSlots(
     onRetrySessions: railProps.onRetrySessions,
     onRetryHost: railProps.onRetryHost,
     onSelectWorkspace: input.onSelectWorkspace,
+    onSelectSession: input.onSelectSession,
     onSelectTaskWorkspace: input.onSelectTaskWorkspace,
     onNewSessionForTaskWorkspace: input.onNewSessionForTaskWorkspace,
     onCreateTaskWorkspace: input.onCreateTaskWorkspace,

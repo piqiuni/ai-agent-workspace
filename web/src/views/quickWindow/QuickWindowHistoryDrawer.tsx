@@ -130,14 +130,12 @@ export function QuickWindowHistoryDrawer({
               return (
                 <div
                   className={`quick-compose__result-row${
-                    isSelected ? ' quick-compose__result--selected' : ''
+                    isSelected ? ' quick-compose__result-row--selected' : ''
                   }`}
                   key={item.identityKey}
                 >
                   <button
-                    className={`quick-compose__result${
-                      isSelected ? ' quick-compose__result--selected' : ''
-                    }`}
+                    className="quick-compose__result"
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => onSelectTemporary(item)}
@@ -149,14 +147,12 @@ export function QuickWindowHistoryDrawer({
                         {PROVIDER_LABELS[item.provider]}
                       </span>
                     </span>
-                    <span className="quick-window__mode-badge">
-                      {t('quickWindow.mode.temporaryBadge')}
-                    </span>
                   </button>
                   <button
                     type="button"
                     className="icon-button quick-window__row-main-btn"
                     aria-label={t('quickWindow.header.openInMain')}
+                    title={t('quickWindow.header.openInMain')}
                     onClick={() => onOpenInMain(item.hostId, item.sessionId)}
                   >
                     <ExternalLink size={12} aria-hidden="true" />
@@ -178,11 +174,14 @@ export function QuickWindowHistoryDrawer({
             const key = session.identityKey ?? `${session.hostId}:${session.id}`;
             const isSelected = selectedIdentityKey === session.identityKey;
             return (
-              <div className="quick-compose__result-row" key={key}>
+              <div
+                className={`quick-compose__result-row${
+                  isSelected ? ' quick-compose__result-row--selected' : ''
+                }`}
+                key={key}
+              >
                 <button
-                  className={`quick-compose__result${
-                    isSelected ? ' quick-compose__result--selected' : ''
-                  }`}
+                  className="quick-compose__result"
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => onSelectProjectSession(session)}

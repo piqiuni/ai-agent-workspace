@@ -100,6 +100,15 @@ export function noteHostReachable(
   recentReachableHosts.set(key, now);
 }
 
+export function isRecentHostReachable(
+  userId: string,
+  hostId: string,
+  now = Date.now(),
+): boolean {
+  const notedAt = recentReachableHosts.get(hostKey(userId, hostId));
+  return notedAt !== undefined && now - notedAt <= RECENT_REACHABLE_TTL_MS;
+}
+
 export function clearHostReachableForTest(): void {
   recentReachableHosts.clear();
 }

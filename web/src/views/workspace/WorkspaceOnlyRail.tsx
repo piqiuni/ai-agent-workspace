@@ -24,6 +24,7 @@ import {
 } from '../../lib/hiddenUnmanagedPrefs';
 import { EmptyState, IconButton } from '../../components/ui';
 import { HostStatusDot } from '../../components/HostStatusDot';
+import { dispatchWorkspaceRailKeyDown } from '../../lib/workspaceRailShortcuts';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { WorkspaceRailByHostList } from './WorkspaceRailByHostList';
 import { WorkspaceRailCard } from './WorkspaceRailCard';
@@ -126,6 +127,7 @@ export interface WorkspaceOnlyRailProps {
   loadingSessions: boolean;
   hostFilter: string;
   selectedWorkspaceKey: string | null;
+  selectedSessionId?: string | null;
   unread: ReadonlySet<string>;
   approvalCounts?: ReadonlyMap<string, number>;
   openTabCounts?: ReadonlyMap<string, number>;
@@ -137,6 +139,7 @@ export interface WorkspaceOnlyRailProps {
   onRetrySessions: () => void;
   onRetryHost?: (hostId: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
+  onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
@@ -181,6 +184,7 @@ export function WorkspaceOnlyRail({
   loadingSessions,
   hostFilter,
   selectedWorkspaceKey,
+  selectedSessionId,
   unread,
   approvalCounts,
   openTabCounts,
@@ -192,6 +196,7 @@ export function WorkspaceOnlyRail({
   onRetrySessions,
   onRetryHost,
   onSelectWorkspace,
+  onSelectSession,
   onNewSessionForWorkspace,
   onManageWorkspace,
   onSelectTaskWorkspace,
@@ -225,6 +230,9 @@ export function WorkspaceOnlyRail({
   );
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_WS_CARDS_KEY),
+  );
+  const [expandedSessionWorkspaces, setExpandedSessionWorkspaces] = useState<Set<string>>(
+    () => new Set<string>(),
   );
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
@@ -392,7 +400,15 @@ export function WorkspaceOnlyRail({
       for (const ws of hostNode.workspaces) {
         const key = `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`;
         managedKeys.add(key);
-        if ((taskWorkspacesByProjectKey.get(key)?.length ?? 0) > 0) {
+        if (
+          (taskWorkspacesByProjectKey.get(key)?.length ?? 0) > 0 ||
+          ws.sessions.some((session) => session.archived !== true)
+        ) {
+          keys.push(ws.workspaceKey);
+        }
+      }
+      for (const ws of hostNode.unmanaged) {
+        if (ws.sessions.some((session) => session.archived !== true)) {
           keys.push(ws.workspaceKey);
         }
       }
@@ -406,6 +422,15 @@ export function WorkspaceOnlyRail({
   }, [filteredHostNodes, taskWorkspacesByProjectKey]);
 
   const toggleWorkspaceCard = (workspaceKey: string) => {
+    const node = projectNodeByKey.get(workspaceKey);
+    const projectTaskKey = node ? `${node.hostId}::${normalizeWorkspacePath(node.cwd)}` : '';
+    const hasChildTasks = Boolean(
+      projectTaskKey && (taskWorkspacesByProjectKey.get(projectTaskKey)?.length ?? 0) > 0,
+    );
+    if (node && !hasChildTasks) {
+      setExpandedSessionWorkspaces((current) => toggled(current, workspaceKey));
+      return;
+    }
     setCollapsedWorkspaces((current) => {
       const next = toggled(current, workspaceKey);
       saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, next);
@@ -419,6 +444,7 @@ export function WorkspaceOnlyRail({
       for (const key of collapsibleWorkspaceKeys) nextWs.add(key);
       setCollapsedWorkspaces(nextWs);
       saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, nextWs);
+      setExpandedSessionWorkspaces(new Set());
     }
     if (effectiveGrouping === 'by-project') {
       const nextProjects = new Set(collapsedProjects);
@@ -444,6 +470,7 @@ export function WorkspaceOnlyRail({
     const emptyHosts = new Set<string>();
     setCollapsedHosts(emptyHosts);
     saveCollapsedSet(COLLAPSED_HOSTS_KEY, emptyHosts);
+    setExpandedSessionWorkspaces(new Set(collapsibleWorkspaceKeys));
   };
 
   const handleHideUnmanaged = (node: PaseoWorkspaceNode) => {
@@ -492,7 +519,10 @@ export function WorkspaceOnlyRail({
     const projectTaskKey = `${ws.hostId}::${normalizeWorkspacePath(ws.cwd)}`;
     const childTasks = taskWorkspacesByProjectKey.get(projectTaskKey) ?? [];
     const resolvedHost = host ?? hostById.get(ws.hostId);
-    const collapsed = !filtering && collapsedWorkspaces.has(ws.workspaceKey);
+    const collapsed =
+      childTasks.length > 0
+        ? !filtering && collapsedWorkspaces.has(ws.workspaceKey)
+        : !filtering && !expandedSessionWorkspaces.has(ws.workspaceKey);
 
     return (
       <WorkspaceRailCard
@@ -504,11 +534,13 @@ export function WorkspaceOnlyRail({
         flattenedProjectId={flattenedProjectId}
         selected={ws.workspaceKey === selectedWorkspaceKey}
         selectedWorkspaceKey={selectedWorkspaceKey}
+        selectedSessionId={selectedSessionId}
         openTabCounts={openTabCounts}
         childTasks={childTasks}
         collapsed={collapsed}
         onToggleCollapse={toggleWorkspaceCard}
         onSelectWorkspace={onSelectWorkspace}
+        onSelectSession={onSelectSession}
         onNewSessionForWorkspace={onNewSessionForWorkspace}
         onManageWorkspace={onManageWorkspace}
         onHideUnmanagedWorkspace={unmanaged ? handleHideUnmanaged : undefined}
@@ -616,6 +648,22 @@ export function WorkspaceOnlyRail({
         className="rail-list ws-only-rail__list"
         role="navigation"
         aria-label={t('workspace.mode.railLabel')}
+        onKeyDown={(event) => {
+          dispatchWorkspaceRailKeyDown(event, {
+            selectedWorkspaceKey,
+            projectNodeByKey,
+            taskWorkspaceById,
+            onNewSessionForWorkspace,
+            onNewSessionForTaskWorkspace,
+            onRenameTaskWorkspace,
+            onManageTaskWorkspaceTags,
+            onToggleArchiveTaskWorkspace,
+            onOpenWorkspaceTerminal,
+            onVerifyWorkspace,
+            onTogglePin: standaloneActions?.onTogglePin,
+            onRequestArchive: standaloneActions?.onRequestArchive,
+          });
+        }}
       >
         {hosts.length === 0 ? (
           <EmptyState

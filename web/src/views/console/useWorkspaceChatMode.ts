@@ -175,6 +175,17 @@ export function useWorkspaceChatMode({
     (tw: TaskWorkspace) => {
       const key = taskWorkspaceKeyFor(tw.hostId, tw.id);
       const aliasIndex = buildSessionAliasIndex(sessionsByHost);
+      const archivedBySessionKey = new Set<string>();
+      if (!tw.archived && sessionsByHost) {
+        for (const [hostId, list] of sessionsByHost.entries()) {
+          for (const item of list) {
+            if (item.archived === true) {
+              archivedBySessionKey.add(`${hostId}:${item.id}`);
+              if (item.nativeId) archivedBySessionKey.add(`${hostId}:${item.nativeId}`);
+            }
+          }
+        }
+      }
       const resolvedEntries: Array<{ hostId: string; sessionId: string }> = [];
       const seen = new Set<string>();
       for (const bound of tw.sessions) {
@@ -183,6 +194,12 @@ export function useWorkspaceChatMode({
           ? bound.sessionId
           : aliasIndex.aliases.get(directKey) ?? bound.sessionId;
         const finalKey = `${bound.hostId}:${mappedId}`;
+        if (
+          !tw.archived &&
+          (archivedBySessionKey.has(directKey) || archivedBySessionKey.has(finalKey))
+        ) {
+          continue;
+        }
         if (seen.has(finalKey)) continue;
         seen.add(finalKey);
         resolvedEntries.push({ hostId: bound.hostId, sessionId: mappedId });

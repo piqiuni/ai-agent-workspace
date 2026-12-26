@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
-import { LoaderCircle, Send } from 'lucide-react';
+import { ArrowUp, LoaderCircle } from 'lucide-react';
 import type {
   Host,
   HostProviderCapability,
@@ -322,7 +322,7 @@ export function QuickWindowComposerBar({
         />
       ) : null}
 
-      <div className="quick-compose__toolbar" data-qw-toolbar="true">
+      <div className="quick-compose__toolbar quick-compose__toolbar--single-row" data-qw-toolbar="true">
         <div className="quick-compose__toolbar-left">
           <QuickWindowProjectPickerTrigger
             mode={mode}
@@ -387,15 +387,17 @@ export function QuickWindowComposerBar({
           <button
             className="button button--small button--accent quick-compose__send-btn"
             type="button"
+            aria-label={t('dialog.quick.send')}
+            title={t('dialog.quick.send')}
             disabled={!canSend || sending || (!message.trim() && attachments.length === 0)}
             onClick={onSend}
           >
             {sending ? (
-              <LoaderCircle className="quick-compose__spinner" size={13} aria-hidden="true" />
+              <LoaderCircle className="quick-compose__spinner" size={15} aria-hidden="true" />
             ) : (
-              <Send size={13} aria-hidden="true" />
+              <ArrowUp size={15} strokeWidth={2.2} aria-hidden="true" />
             )}
-            <span>{t('dialog.quick.send')}</span>
+            <span className="sr-only">{t('dialog.quick.send')}</span>
           </button>
         </div>
       </div>
