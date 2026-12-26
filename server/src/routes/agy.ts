@@ -28,10 +28,10 @@ import {
   cancelAcpPrompt,
   hostSupportsAcp,
   listAcpSessionsForHost,
-  setAcpConfigOption,
   startAcpPrompt,
   subscribeAcpState,
 } from "../providers/acp.js";
+import { registerAgyConfigRoute } from "./agyConfigRoute.js";
 import {
   ImageAttachmentError,
   prepareImagePayloads,
@@ -56,6 +56,7 @@ import {
   LocalAgyResumeError,
   sendLocalAgyResumeMessage,
 } from "../providers/agy/localResume.js";
+import { ensureAcpSessionForMessage } from "../providers/agy/acpHydrate.js";
 import { recordSpeedEvent } from "../usage/speedTracker.js";
 import { notifySessionUsageChanged } from "../usage/sync.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
@@ -607,7 +608,20 @@ agyRouter.post(
     }
     try {
       const cid = String(req.params.cid);
-      const acp = acpSessionFor(context.userId, context.host.id, cid);
+      let acp = acpSessionFor(context.userId, context.host.id, cid);
+      if (
+        !acp &&
+        hostSupportsAcp(context.host) &&
+        (resolvedAttachments.images.length > 0 || context.host.config.kind === "ssh")
+      ) {
+        acp = await ensureAcpSessionForMessage({
+          userId: context.userId,
+          host: context.host,
+          cid,
+          bodyCwd: typeof body.cwd === "string" ? body.cwd : null,
+          requireImageInput: resolvedAttachments.images.length > 0,
+        });
+      }
       if (acp) {
         let preparedImages: PreparedImagePayload[] = [];
         if (resolvedAttachments.images.length > 0) {
@@ -752,42 +766,4 @@ agyRouter.post(
   },
 );
 
-agyRouter.post(
-  "/:id/agy/conversations/:cid/config",
-  requireUser,
-  async (req: Request, res: Response) => {
-    const context = contextOf(req, res);
-    if (!context?.host) return;
-    const cid = String(req.params.cid);
-    if (!acpSessionFor(context.userId, context.host.id, cid)) {
-      res.status(404).json({ error: "AGY ACP conversation not found", code: "not_found" });
-      return;
-    }
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const configId = String(body.configId ?? "").trim();
-    if (!configId) {
-      res.status(400).json({ error: "configId is required", code: "validation_failed" });
-      return;
-    }
-    if (typeof body.value !== "string" && typeof body.value !== "boolean") {
-      res.status(400).json({ error: "value is invalid", code: "validation_failed" });
-      return;
-    }
-    try {
-      const configOptions = await setAcpConfigOption(
-        context.userId,
-        context.host.id,
-        cid,
-        configId,
-        body.value,
-      );
-      res.json({ configOptions });
-    } catch (error) {
-      if (error instanceof AcpProviderError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-        return;
-      }
-      res.status(502).json({ error: (error as Error).message });
-    }
-  },
-);
+registerAgyConfigRoute(agyRouter, contextOf);

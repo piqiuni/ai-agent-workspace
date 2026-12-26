@@ -1,4 +1,5 @@
 import { buildPopoutUrl } from './popoutRoute';
+import { MEMORY_TRIM_EVENT } from './transcriptWindow';
 import {
   createBrowserNotificationBridge,
   createTauriNotificationBridge,
@@ -272,6 +273,8 @@ export interface DesktopBridge {
   serveAttention?: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   /** Native Activity menu request; resolves to a no-op unsubscriber elsewhere. */
   serveActivityOpen?: (handler: () => void) => Promise<() => void>;
+  /** Native low-memory trim broadcast; resolves to a no-op unsubscriber elsewhere. */
+  serveMemoryTrim?: (handler: () => void) => Promise<() => void>;
   /** Consume a native Activity request that may predate the WebView listener. */
   consumeActivityOpen?: () => Promise<boolean>;
   /** Persisted OS notification preferences and toast click navigation. */
@@ -660,6 +663,14 @@ export function createTauriDesktopBridge(
         return () => {};
       }
     },
+    async serveMemoryTrim(handler) {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        return await listen(MEMORY_TRIM_EVENT, () => handler());
+      } catch {
+        return () => {};
+      }
+    },
     async consumeActivityOpen() {
       try {
         return await invoke<boolean>('consume_activity_open');
@@ -692,6 +703,11 @@ export async function configureDesktopRuntime(): Promise<void> {
   if (!isTauri()) return;
 
   configureDesktopBridge(createTauriDesktopBridge(invoke));
+  void desktopBridge.serveMemoryTrim(() => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(MEMORY_TRIM_EVENT));
+    }
+  });
 }
 
 type DesktopBridgeReady = DesktopBridge & {
@@ -705,6 +721,7 @@ type DesktopBridgeReady = DesktopBridge & {
   acknowledgeAttentionCompletions: () => Promise<AttentionSnapshot | null>;
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   serveActivityOpen: (handler: () => void) => Promise<() => void>;
+  serveMemoryTrim: (handler: () => void) => Promise<() => void>;
   consumeActivityOpen: () => Promise<boolean>;
   notifications: DesktopNotificationBridge;
   issueDelegationCapability: (
@@ -754,6 +771,8 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.serveAttention?.(handler) ?? Promise.resolve(() => {}),
   serveActivityOpen: (handler) =>
     activeDesktopBridge.serveActivityOpen?.(handler) ?? Promise.resolve(() => {}),
+  serveMemoryTrim: (handler) =>
+    activeDesktopBridge.serveMemoryTrim?.(handler) ?? Promise.resolve(() => {}),
   consumeActivityOpen: () =>
     activeDesktopBridge.consumeActivityOpen?.() ?? Promise.resolve(false),
   notifications: activeDesktopBridge.notifications ?? createBrowserNotificationBridge(),

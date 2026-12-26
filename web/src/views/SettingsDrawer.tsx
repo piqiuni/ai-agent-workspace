@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { ArrowLeft, Search } from 'lucide-react';
 import type { Host, LogicalProject, User } from '../lib/api';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../lib/prefs';
 import { resetAppearanceStudioPrefs } from '../lib/uiAppearancePrefs';
 import { LazyPanel } from '../components/LazyPanel';
-import { FieldError, IconButton } from '../components/ui';
+import { FieldError } from '../components/ui';
 import { WindowControls } from '../components/WindowControls';
 import { useDialogFocus } from '../lib/dialogFocus';
 import {
@@ -516,6 +516,16 @@ export function SettingsDrawer({
       >
         <header className="settings-head settings-page-head" data-tauri-drag-region="">
           <div className="settings-page-head-left" data-tauri-drag-region="">
+            <button
+              type="button"
+              className="button button--small button--ghost settings-page-back"
+              onClick={close}
+              aria-label={t('settings.page.back')}
+              title={t('common.action.closeSettings')}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>{t('settings.page.back')}</span>
+            </button>
             <h2 tabIndex={-1}>{t('settings.title')}</h2>
           </div>
 
@@ -590,7 +600,6 @@ export function SettingsDrawer({
                 </div>
               ) : null}
             </div>
-            <IconButton icon={X} label={t('common.action.closeSettings')} onClick={close} />
             <WindowControls />
           </div>
         </header>

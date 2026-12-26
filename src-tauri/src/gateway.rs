@@ -164,6 +164,7 @@ impl GatewayManager {
 
         let mut command = Command::new(&paths.node);
         command
+            .args(gateway_node_extra_args(&paths.node))
             .arg(&paths.entry)
             .args(&paths.args)
             .current_dir(&paths.working_dir)
@@ -724,6 +725,22 @@ fn probe_gateway(port: u16) -> ProbeResult {
 #[cfg(test)]
 #[path = "gateway_tests.rs"]
 mod tests;
+
+fn gateway_node_extra_args(node_path: &Path) -> &'static [&'static str] {
+    let base = node_path
+        .to_str()
+        .and_then(|raw| raw.rsplit(['/', '\\']).next())
+        .unwrap_or("");
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".EXE"))
+        .unwrap_or(base);
+    if stem.eq_ignore_ascii_case("node") {
+        &["--max-old-space-size=512"]
+    } else {
+        &[]
+    }
+}
 
 fn parse_port(value: Option<&str>) -> Result<u16, String> {
     let Some(value) = value else {

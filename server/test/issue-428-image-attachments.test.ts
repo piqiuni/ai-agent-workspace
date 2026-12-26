@@ -583,12 +583,24 @@ test("ACP rejects images unless initialize advertises image prompt support", asy
   }
 });
 
-test("AGY capability is unknown at host scope and unsupported for native/agent modes", () => {
-  assert.equal(providerCapabilityDescriptor(host, "agy").capabilities.imageInput, "unknown");
+test("AGY capability is supported for local/SSH ACP modes and unsupported for agent mode", () => {
+  assert.equal(providerCapabilityDescriptor(host, "agy").capabilities.imageInput, "supported");
   assert.equal(
     providerCapabilityDescriptor(host, "agy", { sessionId: "agy:missing-session" })
       .capabilities.imageInput,
-    "unsupported",
+    "supported",
+  );
+  const sshHost = {
+    id: "ssh-428",
+    userId: user.id,
+    config: { name: "SSH 428", kind: "ssh" as const, sshTarget: "user@example.test", providers: ["agy"], enabled: true },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  assert.equal(
+    providerCapabilityDescriptor(sshHost, "agy", { sessionId: "agy:remote-session" })
+      .capabilities.imageInput,
+    "supported",
   );
   const agentHost = {
     id: "agent-428",
@@ -602,6 +614,36 @@ test("AGY capability is unknown at host scope and unsupported for native/agent m
       .imageInput,
     "unsupported",
   );
+});
+
+test("AGY loadAcpSession hydrates an idle-released or historical session and accepts image blocks", async () => {
+  const promptLog = path.join(tempRoot, "acp-load-image-prompts.jsonl");
+  const historicalId = crypto.randomUUID();
+  try {
+    const state = await acp.loadAcpSession(user.id, host, historicalId, workspaceDir, {
+      requireImageInput: true,
+      launchOverride: {
+        command: process.execPath,
+        args: [acpFixture, "--image-input", "--load-session", "--prompt-log", promptLog],
+      },
+    });
+    assert.equal(state.acpSessionId, historicalId);
+    assert.equal(
+      providerCapabilityDescriptor(host, "agy", { sessionId: state.canonicalId })
+        .capabilities.imageInput,
+      "supported",
+    );
+    await acp.startAcpPrompt(user.id, host.id, state.canonicalId, "inspect hydrated", {
+      images: [{ mimeType: "image/png", data: pngBase64, media: imageAttachment().media }],
+    });
+    const logged = await readFirstPromptLog(promptLog, "ACP hydrated prompt log");
+    assert.deepEqual(logged.prompt, [
+      { type: "text", text: "inspect hydrated" },
+      { type: "image", mimeType: "image/png", data: pngBase64 },
+    ]);
+  } finally {
+    acp.closeAllAcpSessions();
+  }
 });
 
 test("native AGY resume fails before spawn when images are attached", async () => {

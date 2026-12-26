@@ -1,7 +1,55 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { api, type Host, type SessionSummary } from '../../lib/api';
 import { normalizeTimestamp } from '../../lib/format';
 import { latestRunningTurn, sessionKey } from './sessionEvents';
+
+export const RUNNING_START_BACKFILL_RETRY_COOLDOWN_MS = 60_000;
+
+export interface RunningBackfillRecord {
+  at: number;
+  resolved: boolean;
+}
+
+export interface RunningBackfillTarget {
+  hostId: string;
+  sessionId: string;
+  key: string;
+}
+
+export function selectRunningBackfillTargets(
+  sessionsByHost: ReadonlyMap<string, SessionSummary[]>,
+  fetched: Map<string, RunningBackfillRecord>,
+  inFlight: ReadonlySet<string>,
+  now = Date.now(),
+  retryCooldownMs = RUNNING_START_BACKFILL_RETRY_COOLDOWN_MS,
+): RunningBackfillTarget[] {
+  const running = [...sessionsByHost.entries()].flatMap(([hostId, sessions]) =>
+    sessions
+      .filter(
+        (item) =>
+          item.status === 'running' &&
+          (!item.provider || item.provider === 'codex'),
+      )
+      .slice(0, 2)
+      .map((item) => ({
+        hostId,
+        sessionId: item.id,
+        key: sessionKey(hostId, item.id),
+      })),
+  );
+
+  const activeKeys = new Set(running.map((entry) => entry.key));
+  for (const key of fetched.keys()) {
+    if (!activeKeys.has(key)) fetched.delete(key);
+  }
+
+  return running.filter((entry) => {
+    if (inFlight.has(entry.key)) return false;
+    const prev = fetched.get(entry.key);
+    if (!prev) return true;
+    return !prev.resolved && now - prev.at >= retryCooldownMs;
+  });
+}
 
 export function mergeIndexedRunningStarts(
   current: Map<string, number | null>,
@@ -31,41 +79,60 @@ export function useRunningStartBackfill(
     ) => Map<string, number | null>,
   ) => void,
 ) {
+  const fetchedRef = useRef<Map<string, RunningBackfillRecord>>(new Map());
+  const inFlightRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (hosts.length === 0) return;
-    const running = [...sessionsByHost.entries()].flatMap(([hostId, sessions]) =>
-      sessions
-        .filter(
-          (item) =>
-            item.status === 'running' &&
-            (!item.provider || item.provider === 'codex'),
-        )
-        .slice(0, 2)
-        .map((item) => ({ hostId, sessionId: item.id })),
+    const targets = selectRunningBackfillTargets(
+      sessionsByHost,
+      fetchedRef.current,
+      inFlightRef.current,
     );
-    if (running.length === 0) return;
+    if (targets.length === 0) return;
+
+    let active = true;
+    for (const target of targets) inFlightRef.current.add(target.key);
 
     void Promise.all(
-      running.map(async ({ hostId, sessionId }) => {
+      targets.map(async ({ hostId, sessionId, key }) => {
         try {
           const detail = await api.session(hostId, sessionId, { turns: 2 });
           const turn = latestRunningTurn(detail.turns);
-          return {
-            key: sessionKey(hostId, sessionId),
-            startedAt: normalizeTimestamp(turn?.startedAt),
-          };
+          return { key, startedAt: normalizeTimestamp(turn?.startedAt) };
         } catch {
-          return { key: sessionKey(hostId, sessionId), startedAt: null };
+          return { key, startedAt: null };
+        } finally {
+          inFlightRef.current.delete(key);
         }
       }),
     ).then((results) => {
+      const completedAt = Date.now();
+      for (const result of results) {
+        fetchedRef.current.set(result.key, {
+          at: completedAt,
+          resolved: result.startedAt !== null,
+        });
+      }
+      if (!active) return;
       setRunningStarts((current) => {
+        let changed = false;
         const merged = new Map(current);
         for (const result of results) {
-          if (result.startedAt !== null) merged.set(result.key, result.startedAt);
+          if (
+            result.startedAt !== null &&
+            merged.get(result.key) !== result.startedAt
+          ) {
+            merged.set(result.key, result.startedAt);
+            changed = true;
+          }
         }
-        return merged;
+        return changed ? merged : current;
       });
     });
-  }, [hosts, sessionsByHost]);
+
+    return () => {
+      active = false;
+    };
+  }, [hosts, sessionsByHost, setRunningStarts]);
 }

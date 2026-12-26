@@ -376,9 +376,9 @@ async function readWindowText(
   }
   const quoted = shellQuote(filePath);
   const script =
-    `o=$(grep -b '${TASK_STARTED_MARKER}' -- '${quoted}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
-    `if [ -n "$o" ]; then tail -c +$((o+1)) -- '${quoted}'; ` +
-    `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi | tail -c ${WINDOW_BYTES}`;
+    `o=$(tail -c ${WINDOW_BYTES} -- '${quoted}' | grep -b -F '${TASK_STARTED_MARKER}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
+    `if [ -n "$o" ]; then tail -c ${WINDOW_BYTES} -- '${quoted}' | tail -c +$((o+1)); ` +
+    `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi`;
   counters.reads += 1;
   try {
     const result = await connection.request<{ stdout?: string; exitCode?: number }>(
@@ -633,11 +633,13 @@ async function fullParse(
   const start = Math.max(0, identity.size - textBytes);
 
   let after: RolloutIdentity | "missing" | null = null;
-  try {
-    after = await statRollout(connection, filePath, signal);
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason ?? error;
-    after = null;
+  if (statKind(connection, filePath) === "local") {
+    try {
+      after = await statRollout(connection, filePath, signal);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      after = null;
+    }
   }
   const current = after && after !== "missing" ? after : identity;
   counters.parses += 1;

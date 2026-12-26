@@ -384,15 +384,7 @@ function inlineText(
       const linkLabel = link?.[1] ?? '';
       const rawHref = (link?.[2] ?? link?.[3] ?? '').trim();
       const filePath = rawHref ? localPathOf(rawHref) : null;
-      if (link && isImage && rawHref && SAFE_IMAGE.test(rawHref)) {
-        nodes.push(
-          <MarkdownImage
-            key={key}
-            src={rawHref}
-            label={linkLabel.replace(/[*_`]/g, '').trim()}
-          />,
-        );
-      } else if (link && filePath) {
+      if (link && filePath) {
         const cleanLabel = /^`([^`\n]+)`$/.exec(linkLabel)?.[1] ?? linkLabel;
         const baseFallback = filePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || filePath;
         nodes.push(
@@ -401,6 +393,14 @@ function inlineText(
             label={cleanLabel || baseFallback}
             filePath={filePath}
             onOpenFile={onOpenFile}
+          />,
+        );
+      } else if (link && isImage && rawHref && SAFE_IMAGE.test(rawHref)) {
+        nodes.push(
+          <MarkdownImage
+            key={key}
+            src={rawHref}
+            label={linkLabel.replace(/[*_`]/g, '').trim()}
           />,
         );
       } else if (!isImage && link && rawHref && !UNSAFE_SCHEME.test(rawHref) && SAFE_LINK.test(rawHref)) {

@@ -348,16 +348,48 @@ export function useTurnLinkChain(
   return { groupId, links, segments, applyLinks };
 }
 
+const MAX_PROVIDER_CAPABILITY_CACHE = 32;
+const providerCapabilitiesCache = new Map<string, Record<string, HostProviderCapability>>();
+
+function rememberProviderCapabilities(
+  key: string,
+  value: Record<string, HostProviderCapability>,
+): void {
+  providerCapabilitiesCache.delete(key);
+  providerCapabilitiesCache.set(key, value);
+  while (providerCapabilitiesCache.size > MAX_PROVIDER_CAPABILITY_CACHE) {
+    const oldest = providerCapabilitiesCache.keys().next().value;
+    if (oldest === undefined) break;
+    providerCapabilitiesCache.delete(oldest);
+  }
+}
+
 export function useHostProviderCapabilities(
   hostId: string | null,
   sessionId: string | null,
 ): Record<string, HostProviderCapability> {
-  const [byProvider, setByProvider] = useState<Record<string, HostProviderCapability>>({});
+  const sessionKey = hostId && sessionId ? `${hostId}:${sessionId}` : null;
+  const hostKey = hostId ? `${hostId}:*` : null;
+  const [byProvider, setByProvider] = useState<Record<string, HostProviderCapability>>(() => {
+    if (sessionKey && providerCapabilitiesCache.has(sessionKey)) {
+      return providerCapabilitiesCache.get(sessionKey)!;
+    }
+    if (hostKey && providerCapabilitiesCache.has(hostKey)) {
+      return providerCapabilitiesCache.get(hostKey)!;
+    }
+    return {};
+  });
 
   useEffect(() => {
-    if (!hostId || !sessionId) {
+    if (!hostId || !sessionId || !sessionKey || !hostKey) {
       setByProvider({});
       return;
+    }
+    const seed =
+      providerCapabilitiesCache.get(sessionKey) ??
+      providerCapabilitiesCache.get(hostKey);
+    if (seed) {
+      setByProvider(seed);
     }
     let active = true;
     void api
@@ -368,15 +400,17 @@ export function useHostProviderCapabilities(
         for (const entry of result.providers) {
           next[`${hostId}:${entry.provider}`] = entry;
         }
+        rememberProviderCapabilities(sessionKey, next);
+        rememberProviderCapabilities(hostKey, next);
         setByProvider(next);
       })
       .catch(() => {
-        if (active) setByProvider({});
+        if (active && !seed) setByProvider({});
       });
     return () => {
       active = false;
     };
-  }, [hostId, sessionId]);
+  }, [hostId, sessionId, sessionKey, hostKey]);
 
   return byProvider;
 }

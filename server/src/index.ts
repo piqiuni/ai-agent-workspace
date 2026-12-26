@@ -17,11 +17,11 @@ import {
 import {
   DEFAULT_MEMORY_RECLAIM_BUDGETS,
   getMemoryReclaimStats,
-  registerMemoryReclaimTarget,
   runMemoryReclaim,
   startMemoryReclaimLoop,
   stopMemoryReclaimLoop,
 } from "./memoryReclaim.js";
+import { registerBuiltinCacheReclaimTargets } from "./sessionReclaimTargets.js";
 import {
   buildBoundedWsServerOptions,
   DEFAULT_WS_AGENT_MAX_PAYLOAD_BYTES,
@@ -535,21 +535,7 @@ const gzipCache = new BoundedCache<string, { at: number; body: Buffer }>({
   maxBytes: DEFAULT_MEMORY_RECLAIM_BUDGETS.maxGzipCacheBytes,
   sizeOf: (entry) => entry.body.byteLength,
 });
-registerMemoryReclaimTarget({
-  id: "gzipAssets",
-  prune: (_ctx, budgets) => {
-    const overWatermark =
-      gzipCache.size > Math.floor(budgets.maxGzipCacheEntries * 0.75) ||
-      gzipCache.byteSize > Math.floor(budgets.maxGzipCacheBytes * 0.75);
-    if (!overWatermark) {
-      return { evicted: 0, remaining: gzipCache.size, bytes: gzipCache.byteSize };
-    }
-    const evicted = gzipCache.size;
-    gzipCache.clear();
-    return { evicted, remaining: 0, bytes: 0 };
-  },
-  stats: () => ({ entries: gzipCache.size, bytes: gzipCache.byteSize }),
-});
+registerBuiltinCacheReclaimTargets(gzipCache);
 
 app.use((req: Request, res: Response, next) => {
   if (req.method !== "GET" || req.path.startsWith("/api/")) {

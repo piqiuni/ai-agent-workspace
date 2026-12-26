@@ -117,7 +117,7 @@ function scheduleIdleRelease(state: AcpSessionState): void {
   state.idleReleaseTimer = timer;
 }
 
-function initializeParams(): Record<string, unknown> {
+export function initializeParams(): Record<string, unknown> {
   return {
     protocolVersion: ACP_PROTOCOL_VERSION,
     clientCapabilities: {
@@ -132,7 +132,7 @@ function initializeParams(): Record<string, unknown> {
   };
 }
 
-function openClient(options: {
+export function openClient(options: {
   host: AcpTransportOptions["host"];
   command: string;
   args: string[];

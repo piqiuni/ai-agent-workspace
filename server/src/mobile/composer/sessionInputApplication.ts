@@ -23,8 +23,10 @@ import { createLocalClaudeSessionInputHandler } from "../../providers/claude/ses
 import {
   acpSessionFor,
   cancelAcpPrompt,
+  hostSupportsAcp,
   startAcpPrompt,
 } from "../../providers/acp.js";
+import { ensureAcpSessionForMessage } from "../../providers/agy/acpHydrate.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
 import { runRemote } from "../../rpc/host-connection.js";
 import { RpcError } from "../../rpc/transport.js";
@@ -242,8 +244,8 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
     const text = String(body.text ?? "");
     const isLocal = host.config.kind === "local";
     const isAgent = host.config.kind === "agent" && hostSupportsAgy(host);
-    const agyAcp = acpSessionFor(userId, host.id, cid);
-    if (!isLocal && !isAgent && !agyAcp) {
+    let agyAcp = acpSessionFor(userId, host.id, cid);
+    if (!isLocal && !isAgent && !agyAcp && !hostSupportsAcp(host)) {
       return failure(
         {
           status: 409,
@@ -294,6 +296,23 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
       try {
         const payload = await sendAgyMessage(userId, host, cid, outboundText);
         return { ok: true, payload };
+      } catch (error) {
+        return inputFailure(error);
+      }
+    }
+    if (
+      !agyAcp &&
+      hostSupportsAcp(host) &&
+      (resolved.images.length > 0 || !isLocal)
+    ) {
+      try {
+        agyAcp = await ensureAcpSessionForMessage({
+          userId,
+          host,
+          cid,
+          bodyCwd: typeof body.cwd === "string" ? body.cwd : null,
+          requireImageInput: resolved.images.length > 0,
+        });
       } catch (error) {
         return inputFailure(error);
       }
