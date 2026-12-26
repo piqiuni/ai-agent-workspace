@@ -7,24 +7,15 @@ import {
 import { useClaudeResumeMode } from '../lib/claudeMode';
 import { desktopBridge } from '../lib/desktop';
 import {
-  clearNewSessionDraft,
-  newSessionDraftKey,
-  readNewSessionDraft,
-  writeNewSessionDraft,
+  clearNewSessionDraft, newSessionDraftKey, readNewSessionDraft, writeNewSessionDraft,
 } from '../lib/newSessionDraft';
 import { providerSelectable } from '../lib/providerSelection';
 import {
-  describeWorkspaceVerification,
-  isWorkspaceScopeError,
-  localizedWorkspaceError,
-  workspaceLaunchGate,
+  describeWorkspaceVerification, isWorkspaceScopeError, localizedWorkspaceError, workspaceLaunchGate,
 } from '../lib/workspaceVerification';
 import { DraftSessionWorkspaceCheck } from './DraftSessionWorkspaceCheck';
 import {
-  isWorkspaceVerifying,
-  subscribeVerifyingWorkspaces,
-  triggerBackgroundWorkspaceVerify,
-  verifyWorkspaceAndRefresh,
+  isWorkspaceVerifying, subscribeVerifyingWorkspaces, triggerBackgroundWorkspaceVerify, verifyWorkspaceAndRefresh,
 } from '../lib/workspaceState';
 import { dedupeWorkspaces } from '../lib/workspaceIdentity';
 import {
