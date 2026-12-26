@@ -187,7 +187,7 @@ function percent(used: number, total: number): number {
   return total > 0 ? Math.round((used / total) * 1000) / 10 : 0;
 }
 
-function localTelemetry(now: number): HostTelemetry {
+function localTelemetry(now: number, forceRefresh = false): HostTelemetry {
   const totalMemory = os.totalmem();
   const usedMemory = Math.max(0, totalMemory - os.freemem());
   const cpus = os.cpus();
@@ -205,6 +205,7 @@ function localTelemetry(now: number): HostTelemetry {
   }
   const gpu = readLocalGpuSnapshotWithRefresh({
     now,
+    forceRefresh,
     onRefreshed: updateCachedLocalGpu,
   });
   const gpus = peekLocalGpuListSnapshot();
@@ -361,7 +362,7 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "gpu_reported=0",
   "if command -v nvidia-smi >/dev/null 2>&1; then",
   "  if command -v timeout >/dev/null 2>&1; then",
-  "    gpu_lines=$(timeout 3 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>/dev/null || true)",
+  "    gpu_lines=$(timeout 5 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>/dev/null || true)",
   "  else",
   "    gpu_lines=$(nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>/dev/null || true)",
   "  fi",
@@ -400,8 +401,6 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "  fi",
   '  if [ -n "$net1" ]; then',
   "    up2=$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)",
-  '    need_sleep=$(awk -v a="$up1" -v b="$up2" \'BEGIN {print ((b-a) < 0.18) ? 1 : 0}\')',
-  '    if [ "$need_sleep" -eq 1 ]; then sleep 0.2 2>/dev/null || true; up2=$(awk \'{print $1}\' /proc/uptime 2>/dev/null || echo "$up2"); fi',
   '    net2=$(awk -F: -v target="$net_iface" \'NR>2 {iface=$1; gsub(/ /,"",iface); if (iface==target) {split($2,a," "); print a[1], a[9]; exit}}\' /proc/net/dev 2>/dev/null || true)',
   '    if [ -n "$net2" ]; then',
   '      awk -v rx1="${net1%% *}" -v tx1="${net1#* }" -v rx2="${net2%% *}" -v tx2="${net2#* }" -v t1="$up1" -v t2="$up2" \'BEGIN {printf "net_rx_bytes=%.0f\\nnet_tx_bytes=%.0f\\n", rx2, tx2; dt=t2-t1; if (dt>=0.05 && rx2>=rx1 && tx2>=tx1) {printf "net_rx_bps=%.0f\\nnet_tx_bps=%.0f\\n", (rx2-rx1)/dt, (tx2-tx1)/dt}}\'',
@@ -629,7 +628,7 @@ async function sampleUncached(
         sampler
           ? sampler(host.config, now, signal)
           : host.config.kind === "local"
-            ? localTelemetry(now)
+            ? localTelemetry(now, Boolean(options?.fresh))
             : host.config.kind === "ssh"
               ? remoteTelemetry(host.config, now, key, signal)
               : agentTelemetry(host.config, now, key, signal, options?.agentExec),

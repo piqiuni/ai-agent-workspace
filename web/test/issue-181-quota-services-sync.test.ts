@@ -388,7 +388,7 @@ test('Task 3 (#14): NodesSecretBundlesSection renders plain-language intro, 4 Ag
 
     assert.match(
       html,
-      /通过端到端加密，把不同 AI 工具的 API 密钥或登录配置同步到你的另一台电脑或手机；云端和中继服务器全程只见密文、无法解密。/,
+      /跨设备共享“密钥本身”：通过端到端加密，把不同 AI 工具的 API Key 或登录凭据安全同步到你的另一台电脑或手机；云端和中继全程只见密文、无法解密（需先在上方配对设备）。/,
     );
     for (const agent of ['codex', 'agy', 'claude-code', 'custom']) {
       assert.match(html, new RegExp(`data-secret-agent="${agent}"`));

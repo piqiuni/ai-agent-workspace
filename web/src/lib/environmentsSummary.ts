@@ -284,6 +284,30 @@ export function formatTelemetryGpuSummary(
   telemetry: HostTelemetry | null | undefined,
   t: Translator['t'],
 ): TelemetryGpuSummary {
+  const validList = (telemetry?.gpus ?? []).filter(
+    (entry) => entry && entry.status !== 'none' && entry.source !== 'unavailable' && entry.name,
+  );
+  if (validList.length > 1) {
+    const percents = validList
+      .map((entry) => (entry.percent != null ? percentOf(entry.percent) : null))
+      .filter((value): value is number => value !== null);
+    const peakPct = percents.length > 0 ? Math.max(...percents) : null;
+    const totalUsed = validList.reduce((acc, entry) => acc + (entry.memoryUsedBytes ?? 0), 0);
+    const totalCap = validList.reduce((acc, entry) => acc + (entry.memoryTotalBytes ?? 0), 0);
+    const memLabel = totalCap > 0 ? `${formatBytes(totalUsed)} / ${formatBytes(totalCap)}` : null;
+    const primaryName = validList[0]!.name!;
+    const modelSummary = `${validList.length}× ${primaryName}`;
+    return {
+      state: 'available',
+      valueLabel:
+        peakPct !== null
+          ? `${peakPct}%`
+          : t('shell.nodes.hosts.gpuMultiCount', { count: validList.length }),
+      detailLabel: memLabel ? `${modelSummary} · ${memLabel}` : modelSummary,
+      barPercent: peakPct ?? (totalCap > 0 ? percentOf((totalUsed / totalCap) * 100) : null),
+      fullName: modelSummary,
+    };
+  }
   const raw = telemetry?.gpu ?? null;
   if (raw?.status === 'none') {
     return {

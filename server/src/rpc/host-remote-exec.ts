@@ -24,6 +24,10 @@ export interface RemoteAsyncLimits {
   stdoutLimitBytes?: number;
   /** Fail and terminate instead of returning a truncated stdout prefix. */
   failOnStdoutOverflow?: boolean;
+  /** Skip POSIX PATH/nvm.sh bootstrap for fast self-contained commands (e.g. telemetry). */
+  skipPathBootstrap?: boolean;
+  /** Opt in to POSIX OpenSSH ControlMaster connection reuse. */
+  controlMaster?: boolean;
 }
 
 export function logManagedDiagnostic(message: string): void {
@@ -254,8 +258,12 @@ export async function runRemoteAsync(
       ? {
           command: "ssh",
           args: [
-            ...sshArgs(config, connectTimeoutSeconds),
-            wrapRemoteShellCommand(remoteCommand(config, command)),
+            ...sshArgs(config, connectTimeoutSeconds, {
+              controlMaster: Boolean(limits.controlMaster),
+            }),
+            limits.skipPathBootstrap
+              ? remoteCommand(config, command)
+              : wrapRemoteShellCommand(remoteCommand(config, command)),
           ],
           shell: false,
           windowsHide: true,

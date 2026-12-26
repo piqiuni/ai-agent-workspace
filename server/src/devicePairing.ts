@@ -308,6 +308,25 @@ export function describeDevicePairing(userId: string, now = Date.now()): DeviceP
   return descriptor(intent ? pendingFromIntent(intent, "") : null);
 }
 
+/** Explicitly expire any currently pending pairing intent so users can pair another device immediately. */
+export function cancelActivePairingIntent(userId: string, now = Date.now()): boolean {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    expireElapsed(userId, now);
+    const info = db
+      .prepare(
+        `UPDATE pairing_intents
+         SET status = 'expired', burned_at = ?
+         WHERE user_id = ? AND status = 'pending'`,
+      )
+      .run(now, userId);
+    db.exec("COMMIT");
+    return Number(info.changes ?? 0) > 0;
+  } catch (error) {
+    rollbackAndRethrow(error);
+  }
+}
+
 /** POST response. This is the single response that carries the plaintext code. */
 export function describeCreatedPairingIntent(
   intent: CreatedPairingIntent,

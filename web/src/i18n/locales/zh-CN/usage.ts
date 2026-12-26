@@ -107,6 +107,8 @@ export const usage = {
   'usage.kpi.costApiEst': 'API 估算 {amount}',
   'usage.kpi.costSubEst': 'API 等效估算（订阅）{amount}',
   'usage.kpi.unpricedWarn': '{sessions} 个会话（{tokens} tokens）未定价，未计入费用',
+  'usage.kpi.unpricedAction': '配置单价',
+  'usage.kpi.unpricedNoModelHint': '部分会话缺少模型名 metadata',
   'usage.kpi.hosts': '活跃主机',
   'usage.kpi.hostsSub': '共 {total} 台已配置主机',
 
@@ -292,7 +294,7 @@ export const usage = {
   'usage.speed.sessionActive': '运行中',
   'usage.speed.sessionRecent': '近期活跃',
   'usage.speed.noActiveHosts': '当前各主机均处于待命状态',
-  'usage.speed.standbyDetail': '已接入全主机 Codex / Claude Code / AGY 实时流监测，空闲零开销，有对话运行时自动高亮并发与 tok/s 波形。',
+  'usage.speed.standbyDetail': '已通过 SSE 实时订阅 Sovrel 托管的 Codex / Claude Code / AGY 运行流；空闲零轮询开销，外部终端历史会话点击上方“同步用量”汇入。',
   'usage.speed.idleHint': '当前无活跃运行流（空闲零开销，有流活动时自动更新）。',
   'usage.speed.quotaBurnUnsupported': '额度消耗速率暂不可用',
   'usage.settings.sectionSpeedPanel': '实时速率面板显示配置',

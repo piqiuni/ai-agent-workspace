@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 
 export type HostGpuTelemetrySource = "nvidia-smi" | "windows-wmi" | "linux-pci" | "unavailable";
@@ -36,12 +37,21 @@ export type BoundedCommandRunner = (
 ) => Promise<BoundedCommandResult>;
 
 const MAX_GPU_STDOUT = 256 * 1024;
-const GPU_PROBE_TIMEOUT_MS = 2_500;
-const WIN_GPU_UTIL_TIMEOUT_MS = 2_400;
+const GPU_PROBE_TIMEOUT_MS = 6_000;
+const WIN_GPU_UTIL_TIMEOUT_MS = 4_500;
 const WIN_CPU_BASELINE_DELAY_MS = 120;
 const MIB_BYTES = 1024 * 1024;
 export const WINDOWS_GPU_HARDWARE_TTL_MS = 10 * 60_000;
+export const WINDOWS_GPU_TIMEOUT_RETRY_TTL_MS = 15_000;
 export const LOCAL_GPU_SNAPSHOT_TTL_MS = 15_000;
+
+const WINDOWS_NVIDIA_SMI_CANDIDATES = [
+  "C:\\Windows\\System32\\nvidia-smi.exe",
+  "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe",
+];
+
+const WINDOWS_WMI_GPU_UTIL_COMMAND =
+  "try { $sum = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | Where-Object { $_.Name -like '*engtype_3D*' } | Measure-Object -Property UtilizationPercentage -Sum).Sum; if ($null -ne $sum) { Write-Output ([string]$sum) } } catch {}";
 
 const VIRTUAL_DISPLAY_PATTERN =
   /virtual display|idd|oray|parsec|spacedesk|gameviewer|mumuplayer|microsoft basic display|remote display|citrix|vmware|rdpdd|usb mobile monitor|todesk|sunshine|cirrus logic|bochs|qxl|virtio|hyper-v video|aspeed/i;
@@ -84,6 +94,20 @@ let windowsHardwareCache: WindowsHardwareCacheEntry | null = null;
 let nvidiaAvailabilityCache: NvidiaAvailabilityCacheEntry | null = null;
 let localGpuSnapshotCache: LocalGpuSnapshotCacheEntry | null = null;
 let localGpuRefreshInFlight: Promise<HostGpuTelemetry | null> | null = null;
+let windowsTypeperfUnsupported = false;
+
+export function resolveNvidiaSmiCommand(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    for (const candidate of WINDOWS_NVIDIA_SMI_CANDIDATES) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        /* fall through to PATH lookup */
+      }
+    }
+  }
+  return "nvidia-smi";
+}
 
 function clampPercent(value: number): number {
   const clamped = Math.max(0, Math.min(100, value));
@@ -135,6 +159,7 @@ export function resetLocalGpuCacheForTests(): void {
   nvidiaAvailabilityCache = null;
   localGpuSnapshotCache = null;
   localGpuRefreshInFlight = null;
+  windowsTypeperfUnsupported = false;
 }
 
 export function peekLocalGpuSnapshot(): HostGpuTelemetry | null {
@@ -461,6 +486,32 @@ export function parseWindowsGpuUtilization(stdout: string): number | null {
   return clampPercent(sum);
 }
 
+async function probeWindowsGpuUtilization(
+  runner: BoundedCommandRunner,
+  useCache: boolean,
+): Promise<number | null> {
+  if (!useCache || !windowsTypeperfUnsupported) {
+    const utilResult = await runner(
+      "typeperf",
+      [WINDOWS_TYPEPERF_GPU_COUNTER, "-sc", "1"],
+      WIN_GPU_UTIL_TIMEOUT_MS,
+    );
+    const parsed = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
+    if (parsed !== null) return parsed;
+    if (useCache && !utilResult.timedOut) {
+      windowsTypeperfUnsupported = true;
+    }
+  }
+  const wmiUtil = await runner(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WMI_GPU_UTIL_COMMAND],
+    WIN_GPU_UTIL_TIMEOUT_MS,
+  );
+  if (!wmiUtil.ok) return null;
+  const raw = Number(wmiUtil.stdout.trim());
+  return Number.isFinite(raw) && raw >= 0 ? clampPercent(raw) : null;
+}
+
 export async function sampleLocalGpuList(
   options: {
     platform?: NodeJS.Platform;
@@ -473,6 +524,7 @@ export async function sampleLocalGpuList(
   const runner = options.runner ?? runBoundedCommand;
   const now = options.now ?? Date.now();
   const useCache = options.useCache ?? !options.runner;
+  const nvidiaCommand = options.runner ? "nvidia-smi" : resolveNvidiaSmiCommand(platform);
 
   const skipNvidia =
     useCache
@@ -481,7 +533,7 @@ export async function sampleLocalGpuList(
     && !nvidiaAvailabilityCache.available;
 
   if (!skipNvidia) {
-    const nvidia = await runner("nvidia-smi", NVIDIA_SMI_ARGS, GPU_PROBE_TIMEOUT_MS);
+    const nvidia = await runner(nvidiaCommand, NVIDIA_SMI_ARGS, GPU_PROBE_TIMEOUT_MS);
     if (nvidia.ok) {
       const parsed = parseNvidiaSmiAllOutput(nvidia.stdout);
       if (parsed.length > 0) {
@@ -497,7 +549,8 @@ export async function sampleLocalGpuList(
     if (useCache) {
       nvidiaAvailabilityCache = {
         available: false,
-        expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
+        expiresAt:
+          now + (nvidia.timedOut ? WINDOWS_GPU_TIMEOUT_RETRY_TTL_MS : WINDOWS_GPU_HARDWARE_TTL_MS),
       };
     }
   }
@@ -512,12 +565,7 @@ export async function sampleLocalGpuList(
   if (hasFreshHardware) {
     const controller = windowsHardwareCache!.controller;
     if (!controller) return [];
-    const utilResult = await runner(
-      "typeperf",
-      [WINDOWS_TYPEPERF_GPU_COUNTER, "-sc", "1"],
-      WIN_GPU_UTIL_TIMEOUT_MS,
-    );
-    const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
+    const percent = await probeWindowsGpuUtilization(runner, useCache);
     return [{
       name: controller.name,
       percent,
@@ -527,28 +575,27 @@ export async function sampleLocalGpuList(
     }];
   }
 
-  const [wmiResult, utilResult] = await Promise.all([
+  const [wmiResult, percent] = await Promise.all([
     runner(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WMI_GPU_COMMAND],
       GPU_PROBE_TIMEOUT_MS,
     ),
-    runner(
-      "typeperf",
-      [WINDOWS_TYPEPERF_GPU_COUNTER, "-sc", "1"],
-      WIN_GPU_UTIL_TIMEOUT_MS,
-    ),
+    probeWindowsGpuUtilization(runner, useCache),
   ]);
 
   const controller = wmiResult.ok ? parseWindowsVideoControllers(wmiResult.stdout) : null;
   if (useCache) {
     windowsHardwareCache = {
       controller,
-      expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
+      expiresAt:
+        now +
+        (!controller && wmiResult.timedOut
+          ? WINDOWS_GPU_TIMEOUT_RETRY_TTL_MS
+          : WINDOWS_GPU_HARDWARE_TTL_MS),
     };
   }
   if (!controller) return [];
-  const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
   return [{
     name: controller.name,
     percent,
@@ -589,12 +636,25 @@ export function readLocalGpuSnapshotWithRefresh(
   const isStale = !cached || cached.expiresAt <= now;
 
   if ((options.forceRefresh || isStale) && !localGpuRefreshInFlight) {
-    const task = sampleLocalGpuList({
-      platform: options.platform,
-      runner: options.runner,
-      now,
-      useCache: true,
-    })
+    if (options.forceRefresh) {
+      if (nvidiaAvailabilityCache && !nvidiaAvailabilityCache.available) {
+        nvidiaAvailabilityCache = null;
+      }
+      if (windowsHardwareCache && !windowsHardwareCache.controller) {
+        windowsHardwareCache = null;
+      }
+      windowsTypeperfUnsupported = false;
+    }
+    const launchProbe = () =>
+      sampleLocalGpuList({
+        platform: options.platform,
+        runner: options.runner,
+        now,
+        useCache: true,
+      });
+    // Defer the default subprocess probe by one microtask so cold localTelemetry()
+    // never pays synchronous spawn / existsSync latency on the caller's turn.
+    const task = (options.runner ? launchProbe() : Promise.resolve().then(launchProbe))
       .then((list) => {
         const value = list[0] ?? null;
         const finishedAt = Math.max(now, Date.now());

@@ -337,11 +337,7 @@ export async function runHostProbeTask<T>(
   const timeoutMs = Math.max(1, Math.round(options.timeoutMs));
   const controller = new AbortController();
   let timeoutError: HostProbeTimeoutError | null = null;
-  const timer = setTimeout(() => {
-    timeoutError = new HostProbeTimeoutError(lane, timeoutMs);
-    controller.abort(timeoutError);
-  }, timeoutMs);
-  timer.unref?.();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const onCallerAbort = () => controller.abort(options.signal?.reason ?? cancellationError(lane));
   if (options.signal?.aborted) onCallerAbort();
@@ -350,16 +346,21 @@ export async function runHostProbeTask<T>(
   try {
     await acquireLane(lane, controller.signal);
   } catch (error) {
-    clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);
     throw timeoutError ?? error;
   }
   if (controller.signal.aborted) {
     releaseLane(lane);
-    clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);
     throw timeoutError ?? controller.signal.reason;
   }
+  // Start the execution deadline after acquiring a lane slot so queued hosts
+  // do not burn their timeout waiting behind another host probe.
+  timer = setTimeout(() => {
+    timeoutError = new HostProbeTimeoutError(lane, timeoutMs);
+    controller.abort(timeoutError);
+  }, timeoutMs);
+  timer.unref?.();
 
   let taskPromise: Promise<T>;
   try {

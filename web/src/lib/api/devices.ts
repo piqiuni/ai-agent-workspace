@@ -21,6 +21,13 @@ export const devicesApi = {
     );
   },
 
+  async cancelDevicePairingIntent(): Promise<DevicePairingDescriptor & { ok: boolean; cancelled: boolean }> {
+    return request<DevicePairingDescriptor & { ok: boolean; cancelled: boolean }>(
+      '/auth/device-pairing',
+      { method: 'DELETE' },
+    );
+  },
+
   async devicePairingRequests(): Promise<DevicePairingRequestsResponse> {
     return request<DevicePairingRequestsResponse>('/auth/device-pairing/requests');
   },

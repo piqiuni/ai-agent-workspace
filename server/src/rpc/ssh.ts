@@ -1,3 +1,6 @@
+import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
 import type { HostConfig } from "../db.js";
 
 // Same 15s/3 convention as the agent's Hub relay: a dead link is detected
@@ -16,6 +19,20 @@ export interface SshArgumentOptions {
    * receives a real PTY instead of a pipe.
    */
   allocateTty?: boolean;
+  /**
+   * Enable OpenSSH ControlMaster multiplexing on POSIX hosts to reuse TCP/TLS
+   * handshakes across periodic telemetry probes. Ignored on Windows OpenSSH.
+   */
+  controlMaster?: boolean;
+}
+
+function controlSocketPath(config: HostConfig): string {
+  const key = crypto
+    .createHash("sha256")
+    .update(`${config.sshTarget ?? ""}:${config.sshPort ?? ""}:${config.sshKeyPath ?? ""}`)
+    .digest("hex")
+    .slice(0, 16);
+  return path.join(os.tmpdir(), `sovrel-ssh-${key}.sock`);
 }
 
 export function sshOptions(
@@ -30,6 +47,13 @@ export function sshOptions(
     "-o", `ServerAliveInterval=${SSH_SERVER_ALIVE_INTERVAL_SECONDS}`,
     "-o", `ServerAliveCountMax=${SSH_SERVER_ALIVE_COUNT_MAX}`,
   ];
+  if (options.controlMaster && process.platform !== "win32") {
+    args.push(
+      "-o", "ControlMaster=auto",
+      "-o", "ControlPersist=60",
+      "-o", `ControlPath=${controlSocketPath(config)}`,
+    );
+  }
   if (config.sshKeyPath) args.push("-i", config.sshKeyPath, "-o", "IdentitiesOnly=yes");
   if (config.sshKnownHostsPath) {
     args.push(

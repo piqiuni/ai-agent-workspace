@@ -117,13 +117,17 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
       ? `${peakPercent}%`
       : t('shell.nodes.hosts.gpuMultiCount', { count: cards.length });
 
+  const isWideMultiGpu = cards.length >= 3;
   return (
     <div
-      className="nodes-metric nodes-clean-metric nodes-clean-metric--gpu-multi"
+      className={`nodes-metric nodes-clean-metric nodes-clean-metric--gpu-multi${
+        isWideMultiGpu ? ' nodes-clean-metric--gpu-multi-wide' : ''
+      }`}
       data-metric-tile="gpu"
       data-metric-slot="gpu"
       data-gpu-multi="true"
       data-gpu-count={cards.length}
+      data-gpu-layout={isWideMultiGpu ? 'grid' : 'stack'}
     >
       <div className="nodes-metric__head">
         <span className="nodes-metric__label">
@@ -134,7 +138,11 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
         </span>
         <span className="nodes-metric__value">{headerValue}</span>
       </div>
-      <div className="nodes-clean-gpu-stack">
+      <div
+        className={`nodes-clean-gpu-stack${
+          isWideMultiGpu ? ' nodes-clean-gpu-stack--grid' : ''
+        }`}
+      >
         {cards.map((card) => {
           const rowTitle = [
             `${card.title} ${card.modelName}`,
