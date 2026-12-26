@@ -166,7 +166,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     stream: "supported",
     send: "supported",
     interrupt: "supported",
-    imageInput: "unknown",
+    imageInput: "supported",
     approval: "supported",
     fork: "unsupported",
     slash: "supported",

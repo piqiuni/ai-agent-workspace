@@ -1,5 +1,6 @@
 import type { MessageKey } from '../i18n/types';
 import { parseApiError } from './api/core';
+import { MEMORY_TRIM_EVENT } from './transcriptWindow';
 
 export interface MediaErrorDiagnosis {
   key: MessageKey;
@@ -7,8 +8,35 @@ export interface MediaErrorDiagnosis {
   code: string | null;
 }
 
+export const MAX_MEDIA_ERROR_CACHE_ENTRIES = 256;
+
 const resolvedCache = new Map<string, MediaErrorDiagnosis>();
 const inFlightCache = new Map<string, Promise<MediaErrorDiagnosis>>();
+let trimListenerAttached = false;
+
+function ensureTrimListener(): void {
+  if (trimListenerAttached || typeof window === 'undefined') return;
+  trimListenerAttached = true;
+  window.addEventListener(MEMORY_TRIM_EVENT, () => {
+    clearMediaErrorCache();
+  });
+}
+
+ensureTrimListener();
+
+function rememberMediaError(url: string, diagnosis: MediaErrorDiagnosis): void {
+  resolvedCache.delete(url);
+  resolvedCache.set(url, diagnosis);
+  while (resolvedCache.size > MAX_MEDIA_ERROR_CACHE_ENTRIES) {
+    const oldest = resolvedCache.keys().next().value;
+    if (oldest === undefined) break;
+    resolvedCache.delete(oldest);
+  }
+}
+
+export function mediaErrorCacheSize(): number {
+  return resolvedCache.size;
+}
 
 export function clearMediaErrorCache(): void {
   resolvedCache.clear();
@@ -80,11 +108,13 @@ export function diagnoseImageFailure(url: string): Promise<MediaErrorDiagnosis> 
 
   if (!isSameOriginApiUrl(url)) {
     const diagnosis: MediaErrorDiagnosis = {
-      key: 'console.item.imageError.external',
+      key: url.trim().startsWith('/')
+        ? 'console.item.imageError.notFound'
+        : 'console.item.imageError.external',
       status: null,
       code: null,
     };
-    resolvedCache.set(url, diagnosis);
+    rememberMediaError(url, diagnosis);
     return Promise.resolve(diagnosis);
   }
 
@@ -126,7 +156,7 @@ export function diagnoseImageFailure(url: string): Promise<MediaErrorDiagnosis> 
   inFlightCache.set(url, task);
   return task.then((result) => {
     inFlightCache.delete(url);
-    resolvedCache.set(url, result);
+    rememberMediaError(url, result);
     return result;
   });
 }

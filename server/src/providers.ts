@@ -111,7 +111,7 @@ function adapterDescriptor(
         stream: "supported",
         send: acp || agentNative ? "supported" : "unsupported",
         interrupt: acp || agentNative ? "supported" : "unsupported",
-        imageInput: acp ? "unknown" : "unsupported",
+        imageInput: acp ? "supported" : "unsupported",
         approval: acp ? "supported" : "unknown",
         fork: "unsupported",
         slash: acp ? "supported" : "unknown",
@@ -222,10 +222,10 @@ export function providerCapabilityDescriptor(
       descriptor.capabilities.imageInput =
         image === true ? "supported" : image === false ? "unsupported" : "unknown";
     } else {
-      // Local native resume and unloaded SSH sessions do not expose an ACP image path.
-      descriptor.capabilities.imageInput = "unsupported";
+      // Unloaded local/SSH AGY sessions hydrate via ACP session/load on demand.
+      descriptor.capabilities.imageInput = "supported";
       if (host.config.kind === "ssh") {
-        descriptor.capabilities.send = "unsupported";
+        // Interrupt still requires an active in-memory SSH ACP session.
         descriptor.capabilities.interrupt = "unsupported";
       }
     }

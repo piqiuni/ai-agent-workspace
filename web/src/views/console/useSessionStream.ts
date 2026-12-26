@@ -378,7 +378,6 @@ export function useSessionStream({
           const record = asRecord(data);
           const sessionRecord = record ? asRecord(record.session) : null;
           if (!sessionRecord) return;
-          delivered = true;
           const metaSession = {
             ...(sessionRecord as unknown as SessionSummary),
             provider: agyId ? 'agy' : 'codex',

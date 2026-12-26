@@ -31,6 +31,9 @@ export {
 } from "./acp/projection.js";
 export { acpSessionFor, listAcpSessionsForHost } from "./acp/sessionStore.js";
 export {
+  loadAcpSession,
+} from "./acp/loadSession.js";
+export {
   cancelAcpPrompt,
   closeAcpSession,
   closeAllAcpSessions,

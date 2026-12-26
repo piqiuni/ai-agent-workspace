@@ -336,8 +336,8 @@ test("composer snapshot reports only real Provider and Host attachment capabilit
     new AbortController().signal,
   );
   assert.equal(agySnapshot.capabilities.send, "supported");
-  assert.equal(agySnapshot.capabilities.attachments, "unsupported");
-  assert.deepEqual(agySnapshot.limits.allowedAttachmentKinds, []);
+  assert.equal(agySnapshot.capabilities.attachments, "supported");
+  assert.deepEqual(agySnapshot.limits.allowedAttachmentKinds, ["image"]);
   nativeAgy.dispose();
 
   const agentHost = harness({ session: resolvedSession("codex", "idle", "agent") });
@@ -847,21 +847,15 @@ test("composer only advertises Provider actions backed by production handlers", 
     sshAgy.auth,
     new AbortController().signal,
   );
-  assert.equal(agySnapshot.capabilities.send, "unsupported");
+  assert.equal(agySnapshot.capabilities.send, "supported");
   assert.equal(agySnapshot.capabilities.interrupt, "unsupported");
-  assert.equal(agySnapshot.capabilities.attachments, "unsupported");
-  const rejectedAgy = await sshAgy.model.send(
-    {
-      sessionId: SESSION_ID,
-      text: "must not reach provider",
-      attachmentIds: [],
-      modelId: null,
-      permissionId: null,
-    },
+  assert.equal(agySnapshot.capabilities.attachments, "supported");
+  const rejectedAgyInterrupt = await sshAgy.model.interrupt(
+    { sessionId: SESSION_ID },
     {
       auth: sshAgy.auth,
       requestId: uuid(710),
-      method: "sessions.send",
+      method: "sessions.interrupt",
       signal: new AbortController().signal,
       now: NOW,
       connectionId: uuid(800),
@@ -870,7 +864,7 @@ test("composer only advertises Provider actions backed by production handlers", 
       fingerprint: "fingerprint",
     },
   );
-  assert.equal(rejectedAgy.state, "rejected");
+  assert.equal(rejectedAgyInterrupt.state, "rejected");
   assert.equal(sshAgy.sendCalls(), 0);
   sshAgy.dispose();
 
@@ -885,6 +879,28 @@ test("composer only advertises Provider actions backed by production handlers", 
   assert.equal(claudeSnapshot.capabilities.send, "unsupported");
   assert.equal(claudeSnapshot.capabilities.interrupt, "unsupported");
   assert.equal(claudeSnapshot.capabilities.attachments, "unsupported");
+  const rejectedClaude = await sshClaude.model.send(
+    {
+      sessionId: SESSION_ID,
+      text: "must not reach provider",
+      attachmentIds: [],
+      modelId: null,
+      permissionId: null,
+    },
+    {
+      auth: sshClaude.auth,
+      requestId: uuid(712),
+      method: "sessions.send",
+      signal: new AbortController().signal,
+      now: NOW,
+      connectionId: uuid(801),
+      connectionEpoch: "epoch-1",
+      operationId: uuid(713),
+      fingerprint: "fingerprint",
+    },
+  );
+  assert.equal(rejectedClaude.state, "rejected");
+  assert.equal(sshClaude.sendCalls(), 0);
   sshClaude.dispose();
 
   const agentSession = resolvedSession("agy", "idle", "agent");

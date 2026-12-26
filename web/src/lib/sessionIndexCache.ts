@@ -1,5 +1,6 @@
 import type { SessionSummary } from './api';
 import type { SessionIndexWarning } from './sessionIndexWarnings';
+import { MEMORY_TRIM_EVENT } from './transcriptWindow';
 
 /**
  * Navigation-level session snapshots. A remount may paint cached rows
@@ -20,8 +21,21 @@ interface SessionIndexCacheEntry extends SessionIndexSnapshot {
 
 export const SESSION_INDEX_FRESH_MS = 30_000;
 export const SESSION_INDEX_RETENTION_MS = 5 * 60_000;
+export const MAX_SESSION_INDEX_CACHE_ENTRIES = 16;
+const TRIM_KEEP_RECENT_ENTRIES = 2;
 
 const cache = new Map<string, SessionIndexCacheEntry>();
+let trimListenerAttached = false;
+
+function ensureTrimListener(): void {
+  if (trimListenerAttached || typeof window === 'undefined') return;
+  trimListenerAttached = true;
+  window.addEventListener(MEMORY_TRIM_EVENT, () => {
+    trimSessionIndexCache();
+  });
+}
+
+ensureTrimListener();
 
 function copyHostMap(
   source: ReadonlyMap<string, SessionSummary[]>,
@@ -71,6 +85,7 @@ export function writeSessionIndexCache(
   now = Date.now(),
 ): SessionIndexSnapshot {
   const key = sessionIndexCacheKey(userId, filterKey);
+  cache.delete(key);
   cache.set(key, {
     userId,
     filterKey,
@@ -80,6 +95,11 @@ export function writeSessionIndexCache(
     fetchedAt: now,
     stale: false,
   });
+  while (cache.size > MAX_SESSION_INDEX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
   return {
     sessionsByHost: copyHostMap(snapshot.sessionsByHost),
     knownSessionsByHost: copyHostMap(snapshot.knownSessionsByHost),
@@ -87,6 +107,25 @@ export function writeSessionIndexCache(
     fetchedAt: now,
     stale: false,
   };
+}
+
+export function trimSessionIndexCache(now = Date.now()): number {
+  let evicted = 0;
+  for (const [key, entry] of [...cache.entries()]) {
+    if (now - entry.fetchedAt > SESSION_INDEX_FRESH_MS) {
+      cache.delete(key);
+      evicted += 1;
+    }
+  }
+  if (cache.size > TRIM_KEEP_RECENT_ENTRIES) {
+    const sorted = [...cache.entries()].sort((left, right) => left[1].fetchedAt - right[1].fetchedAt);
+    while (sorted.length > TRIM_KEEP_RECENT_ENTRIES) {
+      const oldest = sorted.shift();
+      if (!oldest) break;
+      if (cache.delete(oldest[0])) evicted += 1;
+    }
+  }
+  return evicted;
 }
 
 export function invalidateSessionIndexCache(

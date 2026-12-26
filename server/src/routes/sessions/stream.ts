@@ -461,12 +461,19 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
 
   // Install cleanup before the initial async reads: the browser can leave
   // while the Provider is still producing its first snapshot.
-  res.on("close", () => {
+  const streamAbort = new AbortController();
+  let cleanedUp = false;
+  const cleanup = (): void => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     closed = true;
     if (timer) clearTimeout(timer);
+    streamAbort.abort();
     unsubscribeConnection();
     unsubscribeEphemeral();
-  });
+  };
+  res.on("close", cleanup);
+  req.on("close", cleanup);
 
   let lastSignature = "";
   let lastVersion = "";
@@ -478,21 +485,26 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   let lastTurns = new Map<string, string>();
   let lastUsageSignature = "";
   let lastSnapshotElapsedMs = 0;
+  let initialSnapshotSent = false;
   let failures = 0;
 
   const fullSnapshot = async (
     turns = 80,
     timelineLimit?: number,
     live = true,
+    fresh = true,
   ): Promise<void> => {
+    if (closed || streamAbort.signal.aborted) return;
     const startedAt = Date.now();
     const result = await readSession(connection, hostId, threadId, {
       turns,
       live,
-      fresh: true,
+      fresh,
       timelineLimit,
       session: metaSession,
+      signal: streamAbort.signal,
     });
+    if (closed || streamAbort.signal.aborted) return;
     lastSnapshotElapsedMs = Date.now() - startedAt;
     const enrichedSession = enrichCodexStreamSummary(user.id, context.host!, result.session);
     result.session = enrichedSession;
@@ -548,7 +560,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     // One stat is enough to know nothing changed: skip the snapshot signature
     // and the event entirely instead of rebuilding it every timer tick.
     if (result.version) {
-      if (result.version === lastVersion) return;
+      if (initialSnapshotSent && result.version === lastVersion) return;
       lastVersion = result.version;
     } else {
       lastVersion = "";
@@ -557,7 +569,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     const signature = JSON.stringify(
       result.turns.map((turn) => [turn.id, turn.status, turn.items.length]),
     );
-    if (signature === lastSignature) return;
+    if (initialSnapshotSent && signature === lastSignature) return;
     lastSignature = signature;
 
     const ids = result.turns.map((turn) => turn.id).join("|");
@@ -566,11 +578,11 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     for (const turn of result.turns) {
       const json = JSON.stringify(turn);
       serializedTurns.set(turn.id, json);
-      if (ids === lastTurnIds && json !== lastTurns.get(turn.id)) {
+      if (initialSnapshotSent && ids === lastTurnIds && json !== lastTurns.get(turn.id)) {
         changed.push(turn);
       }
     }
-    if (ids === lastTurnIds) {
+    if (initialSnapshotSent && ids === lastTurnIds) {
       // Same turns, new items: ship only the turns that changed. Full
       // snapshots every tick were the main payload cost on long sessions.
       if (changed.length > 0) send("patch", { session: result.session, turns: changed });
@@ -579,6 +591,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     }
     lastTurnIds = ids;
     lastTurns = serializedTurns;
+    initialSnapshotSent = true;
     send("snapshot", result);
   };
 
@@ -611,7 +624,13 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     send("meta", { session: metaSession });
   } else {
     try {
-      const meta = await connection.request<{ thread?: unknown }>("thread/read", { threadId }, 20_000);
+      const meta = await connection.request<{ thread?: unknown }>(
+        "thread/read",
+        { threadId },
+        20_000,
+        streamAbort.signal,
+      );
+      if (closed || streamAbort.signal.aborted) return;
       metaSession = enrichCodexStreamSummary(user.id, context.host, mapThread(meta?.thread));
       lastMetaKey = [
         metaSession.status,
@@ -625,13 +644,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       ].join(":");
       send("meta", { session: metaSession });
     } catch {
+      if (closed || streamAbort.signal.aborted) return;
       /* the full snapshot below will surface the error */
     }
   }
   try {
-    await fullSnapshot(80);
+    await fullSnapshot(80, undefined, true, true);
   } catch (error) {
-    send("warning", { message: (error as Error).message });
+    if (closed || streamAbort.signal.aborted) return;
+    send(initialSnapshotSent ? "warning" : "error", {
+      message: (error as Error).message,
+    });
   }
   const schedule = (): void => {
     const baseDelay = lastStatus === "running" ? 2500 : 8_000;

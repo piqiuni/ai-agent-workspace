@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -60,18 +61,41 @@ export function MediaLightbox({
     };
   }, [failed, entryUrl]);
 
+  const hasMultiple = media.length > 1;
+
+  const move = useCallback(
+    (delta: number) => {
+      setIndex((current) => (current + delta + media.length) % media.length);
+    },
+    [media.length],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      } else if (event.key === 'ArrowLeft' && hasMultiple) {
+        event.preventDefault();
+        move(-1);
+      } else if (event.key === 'ArrowRight' && hasMultiple) {
+        event.preventDefault();
+        move(1);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hasMultiple, move, onClose]);
+
   if (!entry) return null;
   const failureReason = failed ? formatMediaError(diagnosis ?? undefined, t) : null;
   const label = entry.name ?? entry.path ? basename(entry.name ?? entry.path ?? '') : '';
   const fallback = entry.kind === 'video' ? t('console.item.video') : t('console.item.attachedImage');
   const title = label || fallback;
-  const hasMultiple = media.length > 1;
 
-  const move = (delta: number) => {
-    setIndex((current) => (current + delta + media.length) % media.length);
-  };
-
-  return (
+  const dialog = (
     <div
       className="media-lightbox"
       role="dialog"
@@ -79,18 +103,6 @@ export function MediaLightbox({
       aria-label={t('console.item.fullView')}
       tabIndex={-1}
       ref={dialogRef}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onClose();
-        } else if (event.key === 'ArrowLeft' && hasMultiple) {
-          event.preventDefault();
-          move(-1);
-        } else if (event.key === 'ArrowRight' && hasMultiple) {
-          event.preventDefault();
-          move(1);
-        }
-      }}
     >
       <button
         type="button"
@@ -198,4 +210,8 @@ export function MediaLightbox({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' && document.body
+    ? createPortal(dialog, document.body)
+    : dialog;
 }

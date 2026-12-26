@@ -45,8 +45,25 @@ const sessionIndexSnapshots = new BoundedCache<
     at: number;
     result: { sessions: IndexedSession[]; warnings: SessionDiscoveryWarning[] };
   }
->({ maxEntries: 128 });
+>({ maxEntries: 48 });
 const sessionIndexVersions = new Map<string, number>();
+
+export function sessionIndexSnapshotStats(): { entries: number } {
+  return { entries: sessionIndexSnapshots.size };
+}
+
+export function pruneSessionIndexSnapshots(
+  now = Date.now(),
+): { evicted: number; remaining: number } {
+  let evicted = 0;
+  for (const key of sessionIndexSnapshots.keys()) {
+    const entry = sessionIndexSnapshots.get(key);
+    if (!entry || now - entry.at > SESSION_INDEX_STALE_TTL_MS) {
+      if (sessionIndexSnapshots.delete(key)) evicted += 1;
+    }
+  }
+  return { evicted, remaining: sessionIndexSnapshots.size };
+}
 
 /** Bump the user's snapshot generation after conversation metadata changes. */
 export function invalidateSessionIndexSnapshots(userId: string): void {

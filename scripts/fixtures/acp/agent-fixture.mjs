@@ -9,6 +9,7 @@ let nextPermissionId = 9000;
 let nextSessionId = 1;
 const fixtureArgs = process.argv.slice(2);
 const imageInput = fixtureArgs.includes("--image-input");
+const loadSession = fixtureArgs.includes("--load-session");
 const promptLogIndex = fixtureArgs.indexOf("--prompt-log");
 const promptLogPath = promptLogIndex >= 0 ? fixtureArgs[promptLogIndex + 1] ?? "" : "";
 
@@ -222,10 +223,42 @@ function handle(message) {
   if (message.method === "initialize") {
     respond(message.id, {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: false, promptCapabilities: { image: imageInput } },
-      sessionCapabilities: { fork: {}, close: {} },
+      agentCapabilities: { loadSession, promptCapabilities: { image: imageInput } },
+      sessionCapabilities: loadSession ? { fork: {}, close: {}, load: {}, resume: {} } : { fork: {}, close: {} },
       agentInfo: { name: "acp-fixture", title: "ACP fixture", version: "1.0.0" },
       authMethods: [],
+    });
+    return;
+  }
+  if (message.method === "session/load" || message.method === "session/resume") {
+    if (!loadSession) {
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32601, message: "session load not supported" },
+      });
+      return;
+    }
+    const id = String(message.params?.sessionId ?? "").trim();
+    if (!id) {
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32602, message: "missing sessionId" },
+      });
+      return;
+    }
+    const session = {
+      id,
+      cwd: message.params?.cwd ?? "",
+      thoughtLevel: "medium",
+      model: "fixture-a",
+      prompt: null,
+    };
+    sessions.set(id, session);
+    respond(message.id, {
+      sessionId: id,
+      configOptions: configOptions(session),
     });
     return;
   }

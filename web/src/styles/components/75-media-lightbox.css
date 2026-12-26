@@ -2,7 +2,7 @@
 .media-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: 1200;
   display: grid;
   place-items: center;
   outline: none;
@@ -24,7 +24,9 @@
   display: flex;
   flex-direction: column;
   width: min(94vw, 1440px);
+  max-width: calc(100vw - 24px);
   height: min(88dvh, 1000px);
+  max-height: calc(100dvh - 24px);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
