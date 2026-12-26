@@ -59,6 +59,7 @@ import { useAssistSessionBridge, useDraftSession } from './console/useDraftSessi
 import { useServicesCatalog } from './console/useServicesCatalog';
 import { useConsoleWorkspaceActions } from './console/useConsoleWorkspaceActions';
 import { useHostsData } from './console/useHostsData';
+import { useStartupAutoVerify } from './console/useStartupAutoVerify';
 import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
 import { usePaseoWorkspace } from './console/usePaseoWorkspace';
@@ -102,7 +103,7 @@ export function ConsoleView({
   const isWorkspaceMode = effectiveChatMode === 'workspace';
   const ensureChatActivity = () =>
     setActiveActivity((current) => (isChatActivityId(current) ? current : 'sessions'));
-  const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts } = useHostsData();
+  const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts, refreshHosts } = useHostsData();
   const { services } = useServicesCatalog(hosts);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [archivedView, setArchivedView] = useState(false);
@@ -152,6 +153,7 @@ export function ConsoleView({
     () => mergeManagedWorkspaces(logicalProjects, workspaces),
     [logicalProjects, workspaces],
   );
+  useStartupAutoVerify({ hosts, workspaces, sessionsLoading, refreshHosts });
   const [confirmedMissingRef, setConfirmedMissingRef] = useState<ReadonlySet<string>>(() => new Set());
   const workspaceTabs = useWorkspaceTabs({
     userId: user.id, hosts, sessions: tabSessionsByHost, workspaces: allManagedWorkspaces,
@@ -623,6 +625,7 @@ export function ConsoleView({
         activeSessionKey: selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
         secondaryTabId: splitPane.secondaryTabId,
         onSelectWorkspace: (node) => { draft.clearDraftSession(); workspaceMode.selectWorkspace(node); missingProbe.clearMissingNotice(); },
+        onSelectSession: (node, item) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectWorkspace(node); workspaceMode.openSession(node.hostId, item.id); },
         onSelectTaskWorkspace: (tw) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectTaskWorkspace(tw); },
         onNewSessionForTaskWorkspace: (tw) => { workspaceMode.selectTaskWorkspace(tw); draft.openDraftSession(null, { hostId: tw.hostId, cwd: tw.worktreePath || tw.projectCwd }); },
         onCreateTaskWorkspace: taskWs.openCreateDialog, onRenameTaskWorkspace: taskWs.openRenameDialog,

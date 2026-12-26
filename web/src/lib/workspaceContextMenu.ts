@@ -122,6 +122,7 @@ export function buildWorkspaceContextMenuItems({
     items.push({
       id: 'workspace-new-terminal',
       label: t('workspace.contextMenu.newTerminal'),
+      shortcut: 'Ctrl+Shift+T',
       icon: 'terminal',
       disabled: !canOpenTerminal,
       onSelect: () => handlers.onNewTerminal?.(),
@@ -146,6 +147,7 @@ export function buildWorkspaceContextMenuItems({
     items.push({
       id: 'workspace-copy-path',
       label: t('workspace.contextMenu.copyPath'),
+      shortcut: 'Ctrl+Shift+C',
       icon: 'copy',
       disabled: !canCopyPath,
       onSelect: () => handlers.onCopyPath?.(),
@@ -156,6 +158,7 @@ export function buildWorkspaceContextMenuItems({
     items.push({
       id: 'workspace-verify-path',
       label: t('workspace.contextMenu.verifyPath'),
+      shortcut: 'V',
       icon: 'shield-check',
       disabled: !canVerifyPath,
       onSelect: () => handlers.onVerifyPath?.(),
@@ -188,6 +191,7 @@ export function buildWorkspaceContextMenuItems({
       label: pinned
         ? t('workspace.contextMenu.unpin')
         : t('workspace.contextMenu.pin'),
+      shortcut: 'P',
       icon: pinned ? 'pin-off' : 'pin',
       onSelect: () => handlers.onTogglePin?.(),
     });

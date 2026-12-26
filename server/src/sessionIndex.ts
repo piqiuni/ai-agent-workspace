@@ -20,6 +20,7 @@ import {
 import { listSessions } from "./sessions.js";
 import { connectionFor } from "./hub.js";
 import { BoundedCache } from "./boundedCache.js";
+import { noteHostReachable } from "./workspaceAutoVerify.js";
 import { delegationActivityByBinding } from "./sessionRelations.js";
 import {
   formatDiscoveryWarning,
@@ -247,6 +248,13 @@ async function discoverForHost(
       }),
   );
   signal?.throwIfAborted();
+  if (
+    host.config.kind === "ssh" &&
+    sessions.length > 0 &&
+    !warnings.some((entry) => entry.hostId === host.id)
+  ) {
+    noteHostReachable(userId, host.id);
+  }
   if (host.config.kind === "local") {
     try {
       const providerSet = new Set<ProviderId>(providers);

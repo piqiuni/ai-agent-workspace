@@ -92,6 +92,45 @@ export function shouldBypassDesktopContextMenu(event: {
 }
 
 /**
+ * Matches a keyboard event against a context-menu shortcut label such as
+ * `Ctrl+N`, `Ctrl+Shift+C`, `F2`, `Delete`, or single-letter `T`/`P`/`V`.
+ */
+export function matchContextMenuShortcut(
+  event: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+  },
+  shortcut: string | undefined,
+): boolean {
+  if (!shortcut) return false;
+  const parts = shortcut
+    .split('+')
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+
+  const keyToken = parts[parts.length - 1]!;
+  const mods = new Set(parts.slice(0, -1));
+  const wantCtrl = mods.has('ctrl') || mods.has('control') || mods.has('cmd') || mods.has('meta');
+  const wantShift = mods.has('shift');
+  const wantAlt = mods.has('alt');
+
+  const hasCtrl = Boolean(event.ctrlKey || event.metaKey);
+  if (hasCtrl !== wantCtrl) return false;
+  if (Boolean(event.shiftKey) !== wantShift) return false;
+  if (Boolean(event.altKey) !== wantAlt) return false;
+
+  const eventKey = event.key.toLowerCase();
+  if (keyToken === 'del' || keyToken === 'delete') {
+    return eventKey === 'delete';
+  }
+  return eventKey === keyToken;
+}
+
+/**
  * Clamps the popup coordinates so the menu stays completely inside the visible
  * viewport, flipping left/up when invoked near the right or bottom edges.
  */

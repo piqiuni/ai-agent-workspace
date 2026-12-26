@@ -15,6 +15,8 @@ import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
+import { desktopBridge } from '../lib/desktop';
+import { findWorkspaceKeyForElement, resolveWorkspaceKeyboardAction } from '../lib/workspaceRailShortcuts';
 import { EmptyState, IconButton } from './ui';
 import { HostStatusDot } from './HostStatusDot';
 import { useT } from '../i18n/store';
@@ -514,25 +516,54 @@ export function Rail({
         onKeyDown={(event) => {
           const targetEl = event.target instanceof Element ? event.target : null;
           const match = findRailSessionForElement(targetEl, sessionsByHost);
-          if (!match) return;
-          const action = resolveSessionKeyboardAction(event, { allowSingleKey: true });
-          if (!action) return;
-          const key = `${match.hostId}:${match.session.id}`;
-          const isSelected =
-            match.hostId === selectedHostId && match.session.id === selectedSessionId;
-          const isUnread =
-            match.session.markedUnread === true || (unread.has(key) && !isSelected);
-          if (
-            dispatchSessionKeyboardAction(
-              action,
-              match.hostId,
-              match.session,
-              isUnread,
-              resolvedContextHandlers,
-            )
-          ) {
+          if (match) {
+            const action = resolveSessionKeyboardAction(event, { allowSingleKey: true });
+            if (!action) return;
+            const key = `${match.hostId}:${match.session.id}`;
+            const isSelected =
+              match.hostId === selectedHostId && match.session.id === selectedSessionId;
+            const isUnread =
+              match.session.markedUnread === true || (unread.has(key) && !isSelected);
+            if (
+              dispatchSessionKeyboardAction(
+                action,
+                match.hostId,
+                match.session,
+                isUnread,
+                resolvedContextHandlers,
+              )
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+            return;
+          }
+          const wsKey = findWorkspaceKeyForElement(targetEl);
+          if (!wsKey) return;
+          const wsAction = resolveWorkspaceKeyboardAction(event, { allowSingleKey: true });
+          if (!wsAction) return;
+          const wsNode = hostNodes
+            .flatMap((hostNode) => [...hostNode.workspaces, ...hostNode.unmanaged])
+            .find((entry) => entry.workspaceKey === wsKey);
+          if (!wsNode) return;
+          if (wsAction === 'new-chat') {
             event.preventDefault();
-            event.stopPropagation();
+            handleNewSessionForWorkspace(wsNode);
+          } else if (wsAction === 'copy-path' && wsNode.cwd) {
+            event.preventDefault();
+            void desktopBridge.copyText(wsNode.cwd);
+          } else if (wsAction === 'new-terminal' && onOpenWorkspaceTerminal) {
+            event.preventDefault();
+            onOpenWorkspaceTerminal(wsNode);
+          } else if (wsAction === 'verify-path' && wsNode.workspaceId && onVerifyWorkspace) {
+            event.preventDefault();
+            onVerifyWorkspace(wsNode.workspaceId);
+          } else if (wsAction === 'toggle-pin' && wsNode.workspaceId && onToggleWorkspacePin) {
+            event.preventDefault();
+            onToggleWorkspacePin(wsNode, wsNode.pinned !== true);
+          } else if (wsAction === 'toggle-archive' && wsNode.workspaceId && onRequestArchiveWorkspace) {
+            event.preventDefault();
+            onRequestArchiveWorkspace(wsNode);
           }
         }}
       >

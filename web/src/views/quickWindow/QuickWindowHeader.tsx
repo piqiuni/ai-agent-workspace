@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
+  Clock,
   ExternalLink,
-  History,
   Maximize2,
   Minimize2,
   Pin,
@@ -57,48 +57,48 @@ export function QuickWindowHeader({
   const providerLabel = effectiveProvider
     ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]
     : '';
-  const contextParts = [hostName?.trim(), modeLabel, providerLabel].filter(Boolean);
+  const contextParts = [hostName?.trim(), modeLabel].filter(Boolean);
+  const badgeTitle = [hostName?.trim(), modeLabel, providerLabel].filter(Boolean).join(' · ');
 
   return (
     <header className="quick-compose__header" data-tauri-drag-region="">
       <div className="quick-window__header-left" data-tauri-drag-region="false">
         <button
           type="button"
-          className={`quick-window__pill${historyOpen ? ' quick-window__pill--active' : ''}`}
+          className={`icon-button quick-window__header-icon${historyOpen ? ' quick-window__pill--active' : ''}`}
           aria-pressed={historyOpen}
           title={t('quickWindow.header.history')}
           aria-label={t('quickWindow.header.history')}
           data-qw-history-btn="true"
           onClick={onToggleHistory}
         >
-          <History size={14} strokeWidth={1.6} aria-hidden="true" />
-          <span>{t('quickWindow.header.history')}</span>
+          <Clock size={14} strokeWidth={1.6} aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          className="quick-window__pill"
+          className="icon-button quick-window__header-icon"
           data-qw-new-btn="true"
           title={t('quickWindow.header.newChat')}
           aria-label={t('quickWindow.header.newChat')}
           onClick={onNewChat}
         >
           <Plus size={14} strokeWidth={1.6} aria-hidden="true" />
-          <span>{t('quickWindow.header.newChat')}</span>
         </button>
 
         <span
           className="quick-window__header-badge"
           data-qw-header-badge="true"
           data-tauri-drag-region=""
-          title={contextParts.join(' · ')}
+          title={badgeTitle}
         >
           {hostStatus ? (
             <HostStatusDot status={hostStatus} hostName={hostName ?? undefined} size="sm" />
           ) : null}
-          <span className="quick-window__header-badge-text">
-            {contextParts.join(' · ')}
-          </span>
+          {hostName?.trim() ? (
+            <span className="quick-window__header-badge-text">{hostName.trim()}</span>
+          ) : null}
+          <span className="sr-only">{modeLabel}</span>
         </span>
       </div>
 

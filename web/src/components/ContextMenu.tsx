@@ -53,6 +53,7 @@ import {
   isItemEnabled,
   isPasswordInput,
   isTextEditableElement,
+  matchContextMenuShortcut,
   normalizeContextMenuItems,
   readEditableSelection,
   replaceEditableTextSelection,
@@ -222,6 +223,18 @@ export function ContextMenu({
     } else if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
+    } else {
+      const matched = normalized.find(
+        (item) =>
+          item.kind !== 'separator' &&
+          isItemEnabled(item) &&
+          matchContextMenuShortcut(event, item.shortcut),
+      );
+      if (matched && matched.kind !== 'separator') {
+        event.preventDefault();
+        event.stopPropagation();
+        triggerItem(matched);
+      }
     }
   };
 

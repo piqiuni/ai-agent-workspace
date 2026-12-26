@@ -579,3 +579,121 @@ textarea::placeholder {
   color: var(--placeholder);
   opacity: 1;
 }
+
+/* 9. Wave 2: unblocked workspace warning badge, tail-preserving path, and A3 card session list */
+.paseo-workspace__warning {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--warn-text);
+  cursor: help;
+}
+
+.rail .ws-rail-card__meta {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.rail .ws-rail-card__path {
+  direction: ltr;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-card-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.ws-card-session-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-card-session-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ws-card-session-row.is-selected {
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.ws-card-session-row__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--faint);
+}
+
+.ws-card-session-row__dot.is-running {
+  background: var(--accent);
+}
+
+.ws-card-session-row__dot.is-waiting {
+  background: var(--warn);
+}
+
+.ws-card-session-row__dot.is-error {
+  background: var(--danger);
+}
+
+.ws-card-session-row__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-card-session-row__provider {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ws-card-session-row__time {
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-card-sessions__more {
+  align-self: flex-start;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ws-card-sessions__more:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}

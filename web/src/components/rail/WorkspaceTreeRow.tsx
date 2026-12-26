@@ -249,6 +249,17 @@ export function WorkspaceTreeRow({
           ) : null}
           <span className="paseo-workspace__copy">
             <span className="paseo-workspace__name">{ws.name}</span>
+            {unverified && !warningIgnored ? (
+              <span
+                role="img"
+                className="paseo-workspace__warning"
+                data-workspace-warning={ws.workspaceKey}
+                title={unverifiedTooltip}
+                aria-label={unverifiedTooltip}
+              >
+                <AlertTriangle size={11} aria-hidden="true" />
+              </span>
+            ) : null}
             {showHostBadge ? <HostBadge host={host} /> : null}
             {!unmanaged && ws.branch ? (
               <span className="paseo-workspace__branch" title={ws.branch}>
@@ -256,15 +267,6 @@ export function WorkspaceTreeRow({
               </span>
             ) : null}
           </span>
-          {unverified && !warningIgnored ? (
-            <span
-              className="paseo-workspace__warning"
-              title={unverifiedTooltip}
-              aria-label={unverifiedTooltip}
-            >
-              <AlertTriangle size={11} aria-hidden="true" />
-            </span>
-          ) : null}
           <WorkspaceBadges node={ws} selected={selected} />
         </button>
         {unmanaged ? (

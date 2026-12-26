@@ -220,7 +220,9 @@ export function createTaskWorkspace(input: CreateTaskWorkspaceInput): TaskWorksp
         }
       });
     }
-    verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
+    if (!input.archived) {
+      verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
+    }
     return getTaskWorkspace(input.userId, id)!;
   };
   return db.isTransaction ? run() : inImmediateTransaction(run);
@@ -241,7 +243,29 @@ export function insertTaskWorkspaceIfMissing(input: CreateTaskWorkspaceInput): b
       JSON.stringify(normalizeTaskWorkspaceTags(input.tags ?? [])),
       input.archived ? 1 : 0, input.pinned ? 1 : 0, createdAt, input.updatedAt ?? createdAt,
     );
-  verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
+  if (!input.archived) {
+    verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
+  }
+  return Number(result.changes ?? 0) > 0;
+}
+
+/**
+ * Propagate external archival (for example from Paseo) onto an existing
+ * task workspace row without overwriting user renames, tags, or pins.
+ */
+export function syncExternalTaskWorkspaceArchive(
+  userId: string,
+  id: string,
+  archived: boolean,
+): boolean {
+  if (!archived) return false;
+  const result = db
+    .prepare(
+      `UPDATE task_workspaces
+       SET archived = 1, updated_at = ?
+       WHERE user_id = ? AND id = ? AND archived = 0`,
+    )
+    .run(Date.now(), userId, id);
   return Number(result.changes ?? 0) > 0;
 }
 

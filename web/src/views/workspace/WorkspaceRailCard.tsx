@@ -9,19 +9,39 @@ import {
   Pin,
   Plus,
 } from 'lucide-react';
-import type { Host, TaskWorkspace } from '../../lib/api';
+import type { Host, SessionSummary, TaskWorkspace } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { IconButton } from '../../components/ui';
 import { HostBadge } from '../../components/rail/HostBadge';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
+import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
 import { useT } from '../../i18n/store';
 
-function compactPathHint(cwd: string | null): string {
+export function formatWorkspacePathHint(cwd: string | null, maxChars = 34): string {
   if (!cwd) return '';
-  const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  let cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  cleaned = cleaned.replace(/^\/(?:home|Users)\/[^/]+\//, '~/');
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const hasTilde = cleaned.startsWith('~/');
   const parts = cleaned.split('/').filter(Boolean);
-  if (parts.length <= 2) return cleaned;
-  return `…/${parts.slice(-2).join('/')}`;
+  if (parts.length >= 2) {
+    const tailSegments: string[] = [];
+    for (let i = parts.length - 1; i >= (hasTilde ? 1 : 0); i -= 1) {
+      const candidate = [parts[i]!, ...tailSegments].join('/');
+      const prefix = hasTilde ? '~/…/' : '…/';
+      if ((prefix + candidate).length <= maxChars || tailSegments.length === 0) {
+        tailSegments.unshift(parts[i]!);
+        if ((prefix + candidate).length > maxChars) break;
+      } else {
+        break;
+      }
+    }
+    const prefix = hasTilde ? '~/…/' : '…/';
+    const assembled = `${prefix}${tailSegments.join('/')}`;
+    if (assembled.length <= maxChars) return assembled;
+  }
+  return `…${cleaned.slice(-(maxChars - 1))}`;
 }
 
 export interface WorkspaceRailCardProps {
@@ -32,11 +52,13 @@ export interface WorkspaceRailCardProps {
   flattenedProjectId?: string | null;
   selected: boolean;
   selectedWorkspaceKey: string | null;
+  selectedSessionId?: string | null;
   openTabCounts?: ReadonlyMap<string, number>;
   childTasks: readonly TaskWorkspace[];
   collapsed: boolean;
   onToggleCollapse: (workspaceKey: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
+  onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onHideUnmanagedWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -58,11 +80,13 @@ export function WorkspaceRailCard({
   flattenedProjectId = null,
   selected,
   selectedWorkspaceKey,
+  selectedSessionId,
   openTabCounts,
   childTasks,
   collapsed,
   onToggleCollapse,
   onSelectWorkspace,
+  onSelectSession,
   onNewSessionForWorkspace,
   onManageWorkspace,
   onHideUnmanagedWorkspace,
@@ -75,8 +99,12 @@ export function WorkspaceRailCard({
   const { sessionCount, runningCount, approvalCount, unreadCount } = ws.status;
   const openTabs = openTabCounts?.get(ws.workspaceKey) ?? 0;
   const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
-  const pathHint = compactPathHint(ws.cwd);
-  const hasSubItems = childTasks.length > 0;
+  const pathHint = formatWorkspacePathHint(ws.cwd);
+  const subordinateSessions =
+    childTasks.length === 0
+      ? ws.sessions.filter((session) => session.archived !== true)
+      : [];
+  const hasSubItems = childTasks.length > 0 || subordinateSessions.length > 0;
 
   return (
     <div
@@ -252,7 +280,7 @@ export function WorkspaceRailCard({
         )}
       </div>
 
-      {hasSubItems && !collapsed ? (
+      {childTasks.length > 0 && !collapsed ? (
         <TaskWorkspaceList
           listKey={ws.workspaceKey}
           items={childTasks}
@@ -260,6 +288,14 @@ export function WorkspaceRailCard({
           openTabCounts={openTabCounts}
           onSelectTaskWorkspace={onSelectTaskWorkspace}
           onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+        />
+      ) : null}
+      {childTasks.length === 0 && subordinateSessions.length > 0 && !collapsed ? (
+        <WorkspaceCardSessionList
+          ws={ws}
+          sessions={subordinateSessions}
+          selectedSessionId={selectedSessionId}
+          onSelectSession={onSelectSession}
         />
       ) : null}
     </div>
