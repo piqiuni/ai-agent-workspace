@@ -162,6 +162,9 @@ export interface HostTelemetry {
   network?: HostNetworkTelemetry | null;
   swap?: HostSwapTelemetry | null;
   uptimeSec?: number | null;
+  lastAttemptAt?: number | null;
+  durationMs?: number | null;
+  refreshState?: 'fresh' | 'refreshing' | 'timeout' | 'error' | 'skipped';
   error: string | null;
 }
 

@@ -124,6 +124,9 @@ export function NodesRemoteView({
   const cliControllersRef = useRef(new Map<string, AbortController>());
   const cliTimersRef = useRef(new Map<string, number>());
   const skippedTelemetryRef = useRef(new Set<string>());
+  const followUpTimersRef = useRef(new Map<string, number>());
+  const sshFollowUpCountRef = useRef(new Map<string, number>());
+  const localGpuFollowUpDoneRef = useRef(new Set<string>());
   const requestTtlMs = telemetryRequestTtlMs(telemetryPrefs);
   const pollMs = telemetryPollingIntervalMs(telemetryPrefs);
   const graceMs = telemetryGraceMs(telemetryPrefs);
@@ -151,6 +154,8 @@ export function NodesRemoteView({
       for (const timer of telemetryTimersRef.current.values()) window.clearTimeout(timer);
       for (const timer of probeTimersRef.current.values()) window.clearTimeout(timer);
       for (const timer of cliTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of followUpTimersRef.current.values()) window.clearTimeout(timer);
+      followUpTimersRef.current.clear();
     };
   }, []);
 
@@ -355,7 +360,37 @@ export function NodesRemoteView({
         });
         if (telemetryControllersRef.current.get(host.id) !== controller) return;
         const nextTelemetry = response.telemetry;
+        const isColdRefreshing =
+          nextTelemetry.refreshState === 'refreshing' && nextTelemetry.sampledAt === null;
+        if (isColdRefreshing) {
+          const attempts = sshFollowUpCountRef.current.get(host.id) ?? 0;
+          if (attempts < 2 && !followUpTimersRef.current.has(host.id)) {
+            sshFollowUpCountRef.current.set(host.id, attempts + 1);
+            const followUp = window.setTimeout(() => {
+              followUpTimersRef.current.delete(host.id);
+              void sampleHost(host, false);
+            }, 2_000);
+            followUpTimersRef.current.set(host.id, followUp);
+          }
+          // Keep loading state instead of flashing a premature error card while SSH warms.
+          return;
+        }
+        sshFollowUpCountRef.current.delete(host.id);
         setTelemetry((current) => ({ ...current, [host.id]: nextTelemetry }));
+        if (
+          host.kind === 'local' &&
+          nextTelemetry.status === 'fresh' &&
+          nextTelemetry.gpu === null &&
+          !localGpuFollowUpDoneRef.current.has(host.id) &&
+          !followUpTimersRef.current.has(host.id)
+        ) {
+          localGpuFollowUpDoneRef.current.add(host.id);
+          const followUp = window.setTimeout(() => {
+            followUpTimersRef.current.delete(host.id);
+            void sampleHost(host, false);
+          }, 2_000);
+          followUpTimersRef.current.set(host.id, followUp);
+        }
         const now = Date.now();
         const statusPhase = telemetryStatusJobPhase(nextTelemetry.status);
         if (statusPhase === 'success') {

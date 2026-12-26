@@ -601,7 +601,7 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
       telemetry: await sampleHostTelemetry(user.id, host, Date.now(), undefined, {
         fresh, ttlMs,
         staleWhileRevalidate: !fresh && (req.query.swr === "1" || req.query.swr === "true"),
-        waitMs: fresh ? undefined : 250,
+        waitMs: fresh ? undefined : 1500,
         signal,
       }),
     });

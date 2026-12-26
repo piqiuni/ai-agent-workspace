@@ -493,7 +493,7 @@ export async function buildUsageOverviewAsync(
       hostConfig: localHost.config,
       now,
       staleWhileRevalidate: true,
-      waitMs: 300,
+      waitMs: 1200,
     });
   }
   const enriched = await enrichQuotasWithLocalSubscriptionsAsync({
@@ -501,7 +501,7 @@ export async function buildUsageOverviewAsync(
     agyCliGroups,
     options: {
       allowStale: true,
-      waitMs: 250,
+      waitMs: 800,
     },
   });
   return assembleUsageOverview(prepared.base, enriched);

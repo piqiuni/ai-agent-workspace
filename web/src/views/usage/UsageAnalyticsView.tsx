@@ -444,10 +444,8 @@ export function UsageAnalyticsView({
             overview={overview}
             activeHostsCount={activeHostsCount}
             totalHostsCount={totalHostsCount}
-            onQuickPriceModel={(targetModel, mode) => {
-              setQuickAction({ mode, model: targetModel, nonce: Date.now() });
-              setSettingsOpen(true);
-            }}
+            onQuickPriceModel={(targetModel, mode) => { setQuickAction({ mode, model: targetModel, nonce: Date.now() }); setSettingsOpen(true); }}
+            onOpenPricingSettings={() => { setQuickAction(null); setSettingsOpen(true); }}
           />
 
           <UsageDrilldownSection

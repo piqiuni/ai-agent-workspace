@@ -74,7 +74,6 @@ export async function runRemoteTelemetryProbe(
   } = {},
 ): Promise<RemoteAsyncResult> {
   const cached = getCachedSshShellPlatform(config);
-  const runPosix = options.runPosix ?? runRemoteAsync;
   const runWindows = () =>
     runWindowsPowerShellRemote(config, WINDOWS_REMOTE_TELEMETRY_SCRIPT, {
       timeoutMs: 18_000,
@@ -86,13 +85,16 @@ export async function runRemoteTelemetryProbe(
   if (cached === "win32") {
     return runWindows();
   }
-  const posixResult = await runPosix(
-    config,
-    ["sh", "-c", posixScript],
-    18_000,
-    5,
-    signal,
-  );
+  const posixResult = options.runPosix
+    ? await options.runPosix(config, ["sh", "-c", posixScript], 18_000, 5, signal)
+    : await runRemoteAsync(
+        config,
+        ["sh", "-c", posixScript],
+        18_000,
+        5,
+        signal,
+        { skipPathBootstrap: true, controlMaster: true },
+      );
   if (posixResult.ok) {
     setCachedSshShellPlatform(config, "posix");
     return posixResult;

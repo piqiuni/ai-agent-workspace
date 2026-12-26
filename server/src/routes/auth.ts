@@ -25,6 +25,7 @@ import {
 import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
 import {
+  cancelActivePairingIntent,
   createPairingIntent,
   describeCreatedPairingIntent,
   describeDevicePairing,
@@ -97,6 +98,13 @@ authRouter.post("/device-pairing/redeem", (req: Request, res: Response) => {
     status: result.status,
     pending: true,
   });
+});
+
+authRouter.delete("/device-pairing", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  res.setHeader("Cache-Control", "no-store");
+  const cancelled = cancelActivePairingIntent(user.id);
+  res.json({ ok: true, cancelled, ...describeDevicePairing(user.id) });
 });
 
 authRouter.get("/device-pairing/request/:id", (req: Request, res: Response) => {

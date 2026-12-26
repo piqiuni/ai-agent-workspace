@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, RefreshCw, Server, Zap } from 'lucide-react';
-import { api, type UsageSpeedBucket, type UsageSpeedSnapshot } from '../../lib/api';
+import type { UsageSpeedBucket, UsageSpeedSnapshot } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import { loadUsageSpeedPrefs, subscribeUsageSpeedPrefs } from '../../lib/usageSpeedPrefs';
+import { useAgentSpeedStream } from './useAgentSpeedStream';
 import { formatTokensCompact, providerBadgeClass, providerDisplayName } from './usageFormat';
 
-const IDLE_POLL_MS = 15_000;
 const SPARK_W = 360;
 const SPARK_H = 64;
 const SPARK_BARS = 12;
@@ -37,72 +37,15 @@ function emptySparkline(): UsageSpeedBucket[] {
  */
 export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentSpeedPanelProps) {
   const { t } = useT();
-  const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
-  const [refreshing, setRefreshing] = useState(false);
   const [prefs, setPrefs] = useState(() => loadUsageSpeedPrefs());
-  const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
-  activeRef.current = (speed?.activeConcurrency ?? 0) > 0;
-
   useEffect(() => subscribeUsageSpeedPrefs(setPrefs), []);
+  const { speed, refreshing, manualRefresh } = useAgentSpeedStream({
+    initialSpeed,
+    autoLoad,
+    refreshSec: prefs.refreshSec,
+  });
 
-  const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
-    try {
-      setSpeed(await api.usageSpeed(signal ? { signal } : undefined));
-    } catch {
-      /* keep last known snapshot silently */
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!autoLoad) return;
-    let cancelled = false;
-    let timer: number | null = null;
-    let controller: AbortController | null = null;
-
-    const schedule = () => {
-      if (cancelled || document.hidden) return;
-      timer = window.setTimeout(
-        () => void run(),
-        activeRef.current ? prefs.refreshSec * 1_000 : IDLE_POLL_MS,
-      );
-    };
-    const run = async () => {
-      if (cancelled || document.hidden) return;
-      controller?.abort();
-      controller = new AbortController();
-      await fetchSpeed(controller.signal);
-      schedule();
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (timer !== null) { window.clearTimeout(timer); timer = null; }
-        return;
-      }
-      void run();
-    };
-
-    const onFocus = () => { if (!document.hidden) void run(); };
-
-    void run();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-      controller?.abort();
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [autoLoad, fetchSpeed, prefs.refreshSec]);
-
-  const handleManualRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await fetchSpeed();
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleManualRefresh = () => manualRefresh();
 
   const concurrency = speed?.activeConcurrency ?? 0;
   const currentTps = speed?.currentTps ?? 0;

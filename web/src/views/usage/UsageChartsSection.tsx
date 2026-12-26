@@ -30,6 +30,7 @@ export interface UsageChartsSectionProps {
   activeHostsCount: number;
   totalHostsCount: number;
   onQuickPriceModel?: (model: string, mode: 'override' | 'alias') => void;
+  onOpenPricingSettings?: () => void;
 }
 
 export function UsageChartsSection({
@@ -37,9 +38,13 @@ export function UsageChartsSection({
   activeHostsCount,
   totalHostsCount,
   onQuickPriceModel,
+  onOpenPricingSettings,
 }: UsageChartsSectionProps) {
   const { t } = useT();
   const { totals, byCost, daily, byModel, byProvider } = overview;
+  const firstUnpricedModel =
+    byModel.find((item) => item.costSource === 'unpriced' && item.model && item.model !== 'unknown')
+      ?.model ?? null;
 
   const totalModelTokens = Math.max(
     1,
@@ -116,7 +121,24 @@ export function UsageChartsSection({
                   sessions: byCost.unpricedSessions,
                   tokens: formatTokensCompact(byCost.unpricedTokens),
                 })}
+                {!firstUnpricedModel ? ` · ${t('usage.kpi.unpricedNoModelHint')}` : ''}
               </span>
+              {(firstUnpricedModel && onQuickPriceModel) || onOpenPricingSettings ? (
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  data-testid="usage-unpriced-action"
+                  onClick={() => {
+                    if (firstUnpricedModel && onQuickPriceModel) {
+                      onQuickPriceModel(firstUnpricedModel, 'override');
+                    } else {
+                      onOpenPricingSettings?.();
+                    }
+                  }}
+                >
+                  <span>{t('usage.kpi.unpricedAction')}</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </article>

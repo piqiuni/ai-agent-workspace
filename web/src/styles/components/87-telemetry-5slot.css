@@ -40,6 +40,12 @@
   flex-direction: column;
   gap: 4px;
   padding: 7px 9px;
+  max-height: 132px;
+}
+
+.nodes-clean-metrics .nodes-clean-metric--gpu-multi-wide {
+  grid-column: 1 / -1;
+  max-height: 196px;
 }
 
 .nodes-clean-gpu-count {
@@ -58,6 +64,32 @@
   flex: 1 1 auto;
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+.nodes-clean-gpu-stack--grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  align-content: start;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+@media (max-width: 640px) {
+  .nodes-clean-metrics .nodes-clean-metric--gpu-multi {
+    height: auto;
+    min-height: 104px;
+    max-height: 144px;
+  }
+
+  .nodes-clean-metrics .nodes-clean-metric--gpu-multi-wide {
+    max-height: 220px;
+  }
+
+  .nodes-clean-gpu-stack--grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .nodes-clean-gpu-row {
@@ -118,4 +150,80 @@
   font-size: var(--fs-xs);
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
+}
+
+.nodes-pairing-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nodes-pairing-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nodes-pairing-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodes-pairing-url-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nodes-pairing-qr-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.qr-code-svg {
+  flex: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+}
+
+.nodes-pairing-steps {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.nodes-pairing-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nodes-pairing-code-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-pairing-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nodes-pairing-slots-filter {
+  display: inline-flex;
+  gap: 4px;
 }

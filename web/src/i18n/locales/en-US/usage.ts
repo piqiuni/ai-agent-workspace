@@ -107,6 +107,8 @@ export const usage = {
   'usage.kpi.costApiEst': 'API est. {amount}',
   'usage.kpi.costSubEst': 'Estimated API-equivalent (sub) {amount}',
   'usage.kpi.unpricedWarn': '{sessions} unpriced session(s) ({tokens} tokens) excluded from cost',
+  'usage.kpi.unpricedAction': 'Set pricing',
+  'usage.kpi.unpricedNoModelHint': 'some sessions lack model metadata',
   'usage.kpi.hosts': 'Active Hosts',
   'usage.kpi.hostsSub': '{total} configured hosts',
 
@@ -292,7 +294,7 @@ export const usage = {
   'usage.speed.sessionActive': 'Running',
   'usage.speed.sessionRecent': 'Recent',
   'usage.speed.noActiveHosts': 'All hosts are currently on standby',
-  'usage.speed.standbyDetail': 'Connected to live Codex, Claude Code, and AGY streams across all hosts with zero idle overhead. Active runs automatically light up concurrency and TPS waveform.',
+  'usage.speed.standbyDetail': 'Subscribed over SSE to Sovrel-managed Codex, Claude Code, and AGY live turns with zero idle polling overhead. Use Sync Usage above to import external CLI history.',
   'usage.speed.idleHint': 'No active agent streams right now (idle zero overhead).',
   'usage.speed.quotaBurnUnsupported': 'Quota burn unavailable',
   'usage.settings.sectionSpeedPanel': 'Live Speed Panel Display',
