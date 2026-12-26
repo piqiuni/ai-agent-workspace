@@ -12,6 +12,7 @@ import { useT } from '../../i18n/store';
 import { Spinner } from '../../components/ui';
 import { useDialogFocus } from '../../lib/dialogFocus';
 import { isImeComposing } from '../../lib/shortcuts';
+import { SCHEDULE_STARTER_TEMPLATES } from './scheduleTemplates';
 
 const PRESETS: ReadonlyArray<{
   id: string;
@@ -38,6 +39,7 @@ export interface ScheduleEditorDialogProps {
   open: boolean;
   hosts: Host[];
   initial: ScheduledTaskRecord | null;
+  prefill?: Partial<CreateScheduledTaskRequest> | null;
   saving: boolean;
   error: string;
   onClose: () => void;
@@ -46,12 +48,14 @@ export interface ScheduleEditorDialogProps {
 
 export function ScheduleEditorDialog(props: ScheduleEditorDialogProps) {
   if (!props.open) return null;
-  return <ScheduleEditor key={props.initial?.id ?? 'create'} {...props} />;
+  const key = props.initial?.id ?? `create:${props.prefill?.name ?? ''}`;
+  return <ScheduleEditor key={key} {...props} />;
 }
 
 function ScheduleEditor({
   hosts,
   initial,
+  prefill = null,
   saving,
   error,
   onClose,
@@ -59,17 +63,17 @@ function ScheduleEditor({
 }: ScheduleEditorDialogProps) {
   const { t } = useT();
   const [original] = useState(() => ({
-    name: initial?.name ?? '',
-    hostId: initial?.hostId ?? hosts.find(host => host.enabled !== false)?.id ?? '',
-    provider: initial?.provider ?? 'codex',
-    cwd: initial?.cwd ?? '',
-    prompt: initial?.prompt ?? '',
-    scheduleKind: initial?.scheduleKind ?? 'cron',
-    scheduleExpr: initial?.scheduleExpr ?? '0 9 * * *',
-    timezone: initial?.timezone || 'local',
-    model: initial?.model ?? '',
-    effort: initial?.effort ?? '',
-    enabled: initial?.enabled ?? true,
+    name: initial?.name ?? prefill?.name ?? '',
+    hostId: initial?.hostId ?? prefill?.hostId ?? hosts.find(host => host.enabled !== false)?.id ?? '',
+    provider: initial?.provider ?? prefill?.provider ?? 'codex',
+    cwd: initial?.cwd ?? prefill?.cwd ?? '',
+    prompt: initial?.prompt ?? prefill?.prompt ?? '',
+    scheduleKind: initial?.scheduleKind ?? prefill?.scheduleKind ?? 'cron',
+    scheduleExpr: initial?.scheduleExpr ?? prefill?.scheduleExpr ?? '0 9 * * *',
+    timezone: initial?.timezone || prefill?.timezone || 'local',
+    model: initial?.model ?? prefill?.model ?? '',
+    effort: initial?.effort ?? prefill?.effort ?? '',
+    enabled: initial?.enabled ?? prefill?.enabled ?? true,
   }));
   const [draft, setDraft] = useState(original);
   const { name, hostId, provider, cwd, prompt, scheduleKind, scheduleExpr, timezone, model, effort, enabled } = draft;
@@ -230,6 +234,31 @@ function ScheduleEditor({
               onChange={(e) => setDraft({ ...draft, cwd: e.target.value })}
             />
           </label>
+
+          {!initial ? (
+            <div className="schedules-editor__presets" data-testid="schedule-editor-templates">
+              <span className="schedules-editor__presets-label">{t('schedules.tpl.heading')}</span>
+              {SCHEDULE_STARTER_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="button button--ghost button--small"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      name: t(tpl.nameKey),
+                      provider: tpl.provider,
+                      scheduleKind: tpl.kind,
+                      scheduleExpr: tpl.expr,
+                      prompt: t(tpl.promptKey),
+                    })
+                  }
+                >
+                  {t(tpl.nameKey)}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <div className="schedules-editor__presets">
             <span className="schedules-editor__presets-label">{t('schedules.field.presets')}</span>

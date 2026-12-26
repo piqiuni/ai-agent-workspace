@@ -24,6 +24,7 @@ import { useT } from '../../i18n/store';
 import { Spinner } from '../../components/ui';
 import { ScheduleEditorDialog } from './ScheduleEditorDialog';
 import { ScheduleConfirmation, type ScheduleReview } from './ScheduleConfirmation';
+import { SCHEDULE_STARTER_TEMPLATES } from './scheduleTemplates';
 
 export interface SchedulesViewProps {
   hosts: Host[];
@@ -56,6 +57,7 @@ export function SchedulesView({
   const [providerFilter, setProviderFilter] = useState<'all' | ProviderId>('all');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<ScheduledTaskRecord | null>(null);
+  const [prefill, setPrefill] = useState<Partial<CreateScheduledTaskRequest> | null>(null);
   const [saving, setSaving] = useState(false);
   const [editorError, setEditorError] = useState('');
   const [pending, setPending] = useState<Record<string, 'run' | 'toggle' | 'delete'>>({});
@@ -311,6 +313,7 @@ export function SchedulesView({
             disabled={loading || importing || !hosts.some(h => h.enabled !== false)}
             onClick={() => {
               setEditing(null);
+              setPrefill(null);
               setEditorError('');
               setEditorOpen(true);
             }}
@@ -453,6 +456,41 @@ export function SchedulesView({
           <CalendarClock size={26} aria-hidden="true" />
           <h3>{t('schedules.emptyTitle')}</h3>
           <p>{t('schedules.emptyDesc')}</p>
+          {hosts.some(h => h.enabled !== false) ? (
+            <div className="schedules-starter-grid" data-testid="schedules-starter-templates">
+              <span className="schedules-editor__presets-label">{t('schedules.tpl.heading')}</span>
+              <div className="canvas-list">
+                {SCHEDULE_STARTER_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="canvas-row"
+                    data-schedule-template={tpl.id}
+                    onClick={() => {
+                      setEditing(null);
+                      setPrefill({
+                        name: t(tpl.nameKey),
+                        provider: tpl.provider,
+                        scheduleKind: tpl.kind,
+                        scheduleExpr: tpl.expr,
+                        prompt: t(tpl.promptKey),
+                      });
+                      setEditorError('');
+                      setEditorOpen(true);
+                    }}
+                  >
+                    <div className="canvas-row__main">
+                      <div className="canvas-row__head">
+                        <span className="canvas-row__title">{t(tpl.nameKey)}</span>
+                        <span className="canvas-chip">{tpl.provider}</span>
+                      </div>
+                      <p className="canvas-row__meta">{t(tpl.descKey)}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="schedules-list">
@@ -635,11 +673,13 @@ export function SchedulesView({
         open={editorOpen}
         hosts={hosts}
         initial={editing}
+        prefill={prefill}
         saving={saving}
         error={editorError}
         onClose={() => {
           setEditorOpen(false);
           setEditing(null);
+          setPrefill(null);
         }}
         onSave={handleSave}
       />

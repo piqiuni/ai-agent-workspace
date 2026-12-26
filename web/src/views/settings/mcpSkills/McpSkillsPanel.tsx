@@ -19,12 +19,14 @@ export function McpSkillsPanel({
   initialSkills,
   initialWorkspaces,
   initialSelectedSkill,
+  inExtensions = false,
 }: {
   initialTab?: McpSkillsSubTab;
   initialServers?: McpServerView[];
   initialSkills?: SkillSummary[];
   initialWorkspaces?: VerifiedLocalWorkspaceSummary[];
   initialSelectedSkill?: SkillDetail | null;
+  inExtensions?: boolean;
 }) {
   const { t } = useT();
   const [activeTab, setActiveTab] = useState<McpSkillsSubTab>(initialTab);
@@ -40,6 +42,11 @@ export function McpSkillsPanel({
       </div>
 
       <p className="settings-note">{t('mcpSkills.subtitle')}</p>
+      {!inExtensions ? (
+        <p className="settings-note" data-testid="mcp-skills-extensions-note">
+          {t('mcpSkills.extensionsShortcutNote')}
+        </p>
+      ) : null}
 
       <div className="mcp-subtabs" role="tablist" aria-label={t('mcpSkills.heading')}>
         <button

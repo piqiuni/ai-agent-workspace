@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   ImageIcon,
+  Info,
   Layers,
   Maximize2,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatRelative } from '../../lib/format';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import './registerCatalogs';
@@ -78,6 +80,7 @@ export interface ImageStudioGalleryProps {
   onRefresh: () => void;
   onLoadMore: () => void;
   onPreview: (index: number) => void;
+  onOpenDetail?: (item: ImageStudioItemPublic) => void;
   onCopyPrompt: (item: ImageStudioItemPublic) => void;
   onReuseParams: (item: ImageStudioItemPublic) => void;
   onDelete: (item: ImageStudioItemPublic) => void;
@@ -211,6 +214,7 @@ export function ImageStudioGallery({
   onRefresh,
   onLoadMore,
   onPreview,
+  onOpenDetail,
   onCopyPrompt,
   onReuseParams,
   onDelete,
@@ -287,20 +291,29 @@ export function ImageStudioGallery({
         </div>
       </div>
 
-      <ImageStudioTemplates
-        categories={categories}
-        items={items}
-        searchTotal={searchTotal}
-        activeCategory={categoryFilter}
-        selectedTemplateId={selectedTemplateId}
-        customTemplates={customTemplates}
-        onSelectTemplate={onSelectTemplate}
-        onSelectCustomTemplate={onSelectCustomTemplate}
-        onCreateTemplate={onCreateTemplate}
-        onEditCustomTemplate={onEditCustomTemplate}
-        onDeleteCustomTemplate={onDeleteCustomTemplate}
-        onCategoryChange={onCategoryChange}
-      />
+      <details
+        className="image-studio-templates-details"
+        open={items.length === 0}
+        data-image-studio-templates-details="true"
+      >
+        <summary className="image-studio-templates-summary">
+          {t('imageStudio.templates.collapseSummary')}
+        </summary>
+        <ImageStudioTemplates
+          categories={categories}
+          items={items}
+          searchTotal={searchTotal}
+          activeCategory={categoryFilter}
+          selectedTemplateId={selectedTemplateId}
+          customTemplates={customTemplates}
+          onSelectTemplate={onSelectTemplate}
+          onSelectCustomTemplate={onSelectCustomTemplate}
+          onCreateTemplate={onCreateTemplate}
+          onEditCustomTemplate={onEditCustomTemplate}
+          onDeleteCustomTemplate={onDeleteCustomTemplate}
+          onCategoryChange={onCategoryChange}
+        />
+      </details>
 
       {loadError ? (
         <div className="image-studio-error image-studio-error--action" role="alert">
@@ -491,9 +504,23 @@ export function ImageStudioGallery({
                     </div>
                     <div className="image-studio-card-submeta">
                       <span>{item.model}</span>
-                      <span>{formatBytes(item.bytes)}</span>
+                      <span>
+                        {formatBytes(item.bytes)} · {formatRelative(item.createdAt)}
+                      </span>
                     </div>
                     <div className="image-studio-card-actions">
+                      {onOpenDetail ? (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={t('imageStudio.detail.open')}
+                          title={t('imageStudio.detail.open')}
+                          data-image-studio-open-detail={item.id}
+                          onClick={() => onOpenDetail(item)}
+                        >
+                          <Info size={13} aria-hidden="true" />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="icon-button"

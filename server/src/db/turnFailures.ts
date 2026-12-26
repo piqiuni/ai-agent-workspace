@@ -101,3 +101,12 @@ export function listTurnFailures(
         .all(userId, limit);
   return (rows as Record<string, unknown>[]).map(rowToTurnFailure);
 }
+
+export function clearTurnFailures(userId: string, hostId?: string): number {
+  const info = hostId
+    ? db
+        .prepare("DELETE FROM turn_failures WHERE user_id = ? AND host_id = ?")
+        .run(userId, hostId)
+    : db.prepare("DELETE FROM turn_failures WHERE user_id = ?").run(userId);
+  return Number(info.changes ?? 0);
+}

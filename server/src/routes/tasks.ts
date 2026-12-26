@@ -1,6 +1,8 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  clearFailedTurnActivity,
+  clearTurnFailures,
   listDelegationRuntimeRuns,
   listDelegations,
   listHostEvents,
@@ -192,6 +194,22 @@ tasksRouter.get("/", requireUser, (req: Request, res: Response) => {
   });
   const page = pageTaskItems(filtered, limit, after);
   res.json({ tasks: page.items, nextCursor: page.nextCursor, generatedAt: now });
+});
+
+tasksRouter.post("/clear-failed", requireUser, (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const userId = userIdOf(req);
+  const rawHostId =
+    req.body && typeof req.body === "object" && typeof (req.body as { hostId?: unknown }).hostId === "string"
+      ? (req.body as { hostId: string }).hostId.trim()
+      : "";
+  if (rawHostId && !listHosts(userId).some((host) => host.id === rawHostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const clearedFailures = clearTurnFailures(userId, rawHostId || undefined);
+  const clearedActivity = clearFailedTurnActivity(userId, rawHostId || undefined);
+  res.json({ ok: true, clearedFailures, clearedActivity });
 });
 
 tasksRouter.get("/:taskId/operations", requireUser, (req: Request, res: Response) => {

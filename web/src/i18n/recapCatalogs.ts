@@ -140,6 +140,10 @@ export const recapZh = {
   'recap.settings.saving': '保存中…',
   'recap.settings.saved': 'Recap 配置已保存。',
   'recap.settings.saveError': '保存 Recap 配置失败。',
+  'recap.settings.advancedExec': '高级执行参数与提示词（Host、推理强度、超时、模板）',
+  'recap.settings.advancedScope': '高级采集范围、时区与排除规则',
+  'recap.settings.advancedSchedule': '高级计划：时区覆盖、漏跑补齐与周/月/年汇总',
+  'recap.settings.scheduleTzInherit': '留空时默认沿用全局复盘时区。',
 } as const;
 
 export const recapEn: Record<keyof typeof recapZh, string> = {
@@ -282,6 +286,10 @@ export const recapEn: Record<keyof typeof recapZh, string> = {
   'recap.settings.saving': 'Saving…',
   'recap.settings.saved': 'Recap settings saved.',
   'recap.settings.saveError': 'Could not save Recap settings.',
+  'recap.settings.advancedExec': 'Advanced execution & prompt (Host, effort, timeout, template)',
+  'recap.settings.advancedScope': 'Advanced scope, timezone & exclusions',
+  'recap.settings.advancedSchedule': 'Advanced schedule: timezone override, catch-up & rollups',
+  'recap.settings.scheduleTzInherit': 'Leave blank to inherit the global recap timezone.',
 };
 
 registerCatalogMessages('zh-CN', recapZh);

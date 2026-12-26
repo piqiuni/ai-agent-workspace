@@ -96,6 +96,7 @@ export interface TaskItem {
    */
   sourceFreshness: TaskSourceFreshness;
   errorCode?: string;
+  errorMessage?: string;
   title?: string;
   allowedActions: TaskAllowedAction[];
 }
@@ -280,6 +281,17 @@ function boundedText(value: unknown, limit: number): string | undefined {
   return truncated || undefined;
 }
 
+export function inferProviderFromThreadId(threadId: string): ProviderId {
+  const lower = String(threadId ?? "").toLowerCase();
+  if (lower.startsWith("agy:")) return "agy";
+  if (lower.startsWith("claude:")) return "claude-code";
+  return "codex";
+}
+
+function stripProviderThreadPrefix(threadId: string): string {
+  return String(threadId ?? "").replace(/^(?:agy|claude):/i, "");
+}
+
 function boundedErrorCode(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value)
     ? value
@@ -446,18 +458,20 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
       !approval && (failureIsLatest || activity.status === "failed")
         ? boundedErrorCode(failure?.errorCode)
         : undefined;
+    const provider = inferProviderFromThreadId(activity.threadId);
+    const nativeId = stripProviderThreadPrefix(activity.threadId);
     const item: TaskItem = {
       id: taskIdFor("turn", [activity.hostId, activity.threadId, activity.turnId]),
       kind: "turn",
       state,
       availability: availability.availability,
-      provider: "codex",
+      provider,
       hostId: activity.hostId,
       hostName: hostNameOf(hosts, activity.hostId),
       conversationId: conversationIdentityKey({
-        providerId: "codex",
+        providerId: provider,
         hostId: activity.hostId,
-        nativeId: activity.threadId,
+        nativeId,
       }),
       nativeId: activity.turnId,
       updatedAt,
@@ -472,6 +486,11 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     if (activity.startedAt !== null) item.startedAt = activity.startedAt;
     if (endedAt !== null) item.endedAt = endedAt;
     if (errorCode) item.errorCode = errorCode;
+    const errorMessage =
+      !approval && (failureIsLatest || activity.status === "failed")
+        ? boundedText(failure?.error, 160)
+        : undefined;
+    if (errorMessage) item.errorMessage = errorMessage;
     const title = input.titleForThread?.(
       activity.hostId,
       activity.threadId,
@@ -489,18 +508,20 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     const approval = approvals.get(key);
     const availability = availabilityOf(input, failure.hostId);
     const updatedAt = approval ? Math.max(failure.at, approval.at) : failure.at;
+    const provider = inferProviderFromThreadId(failure.threadId);
+    const nativeId = stripProviderThreadPrefix(failure.threadId);
     const item: TaskItem = {
       id: taskIdFor("turn", [failure.hostId, failure.threadId, failure.turnId]),
       kind: "turn",
       state: approval ? "waiting_approval" : "failed",
       availability: availability.availability,
-      provider: "codex",
+      provider,
       hostId: failure.hostId,
       hostName: hostNameOf(hosts, failure.hostId),
       conversationId: conversationIdentityKey({
-        providerId: "codex",
+        providerId: provider,
         hostId: failure.hostId,
-        nativeId: failure.threadId,
+        nativeId,
       }),
       nativeId: failure.turnId,
       updatedAt,
@@ -511,6 +532,8 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     if (!approval) item.endedAt = failure.at;
     const errorCode = approval ? undefined : boundedErrorCode(failure.errorCode);
     if (errorCode) item.errorCode = errorCode;
+    const errorMessage = approval ? undefined : boundedText(failure.error, 160);
+    if (errorMessage) item.errorMessage = errorMessage;
     const title = input.titleForThread?.(failure.hostId, failure.threadId);
     const boundedTitle = boundedText(title, TASK_TITLE_LIMIT);
     if (boundedTitle) item.title = boundedTitle;

@@ -60,6 +60,7 @@ export interface PlanOverviewProps {
   onDocs: () => void;
   onCreateFirst?: () => void;
   onOpenSettings?: () => void;
+  onOpenTemplates?: () => void;
   onOpenIntake?: () => void;
   onRefresh?: () => void;
   onClearFilters?: () => void;
@@ -78,6 +79,7 @@ export function PlanOverview({
   onDocs,
   onCreateFirst,
   onOpenSettings,
+  onOpenTemplates,
   onOpenIntake,
   onRefresh,
   onClearFilters,
@@ -136,6 +138,17 @@ export function PlanOverview({
               >
                 <Plus size={13} aria-hidden="true" />
                 <span>{t('pm.empty.createFirst')}</span>
+              </button>
+            ) : null}
+            {onOpenTemplates ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                data-testid="plan-open-templates-btn"
+                onClick={onOpenTemplates}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>{t('pm.templates.open')}</span>
               </button>
             ) : null}
             {onOpenSettings ? (

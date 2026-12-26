@@ -43,6 +43,7 @@ export interface ImageStudioProviderSettingsPublic {
   model: string;
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
+  modelEndpointId?: string | null;
 }
 
 export interface ImageStudioSettingsPublic {
@@ -57,6 +58,7 @@ export interface ImageStudioProviderSettingsStored {
   model: string;
   apiKeyEnc: string | null;
   apiKeyHint: string | null;
+  modelEndpointId?: string | null;
 }
 
 export interface ImageStudioSettingsStored {
@@ -73,6 +75,7 @@ export interface ImageStudioSettingsUpdateInput {
   model?: string;
   apiKey?: string;
   clearApiKey?: boolean;
+  modelEndpointId?: string | null;
   providers?: Partial<
     Record<
       ImageStudioProviderId,
@@ -81,10 +84,23 @@ export interface ImageStudioSettingsUpdateInput {
         model?: string;
         apiKey?: string;
         clearApiKey?: boolean;
+        modelEndpointId?: string | null;
       }
     >
   >;
   defaults?: Partial<ImageStudioDefaults>;
+}
+
+export interface ImageStudioReferenceImageInput {
+  dataUrl: string;
+  name?: string;
+}
+
+export interface ImageStudioNormalizedReferenceImage {
+  mime: string;
+  bytes: Buffer;
+  ext: string;
+  name?: string;
 }
 
 export interface ImageStudioGenerateInput {
@@ -104,6 +120,7 @@ export interface ImageStudioGenerateInput {
   steps?: number | null;
   guidanceScale?: number | null;
   extraParams?: Record<string, unknown>;
+  referenceImages?: ImageStudioReferenceImageInput[];
 }
 
 export interface ImageStudioNormalizedParams {
@@ -123,6 +140,7 @@ export interface ImageStudioNormalizedParams {
   steps: number | null;
   guidanceScale: number | null;
   extraParams: ImageStudioExtraParams;
+  referenceImages: ImageStudioNormalizedReferenceImage[];
 }
 
 export interface ImageStudioItemPublic {
@@ -145,6 +163,7 @@ export interface ImageStudioItemPublic {
     steps: number | null;
     guidanceScale: number | null;
     extraParams: ImageStudioExtraParams;
+    referenceImageCount?: number;
   };
   filename: string;
   mime: string;
@@ -200,6 +219,8 @@ export const IMAGE_STUDIO_MAX_PROMPT_CHARS = 4000;
 export const IMAGE_STUDIO_MAX_NEGATIVE_PROMPT_CHARS = 2000;
 export const IMAGE_STUDIO_MAX_CATEGORY_CHARS = 64;
 export const IMAGE_STUDIO_MAX_COUNT = 4;
+export const IMAGE_STUDIO_MAX_REF_IMAGES = 4;
+export const IMAGE_STUDIO_MAX_REF_TOTAL_BYTES = 4 * 1024 * 1024;
 export const IMAGE_STUDIO_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export const IMAGE_STUDIO_REQUEST_TIMEOUT_MS = 60_000;
 export const IMAGE_STUDIO_MAX_REDIRECTS = 3;

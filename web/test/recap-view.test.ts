@@ -219,8 +219,9 @@ test('RecapView renders timeline, coverage capsules, deep links, notes, revision
   assert.match(html, /data-recap-revision="2"/);
   assert.match(html, /data-recap-copy-btn="true"/);
   assert.match(html, /data-recap-download-btn="true"/);
-  assert.match(html, /<option value="cli-agent" selected="">CLI Agent/);
-  assert.match(html, /<option value="direct-model">Direct Model Gateway<\/option>/);
+  assert.doesNotMatch(html, /data-recap-executor-select/);
+  assert.match(html, /data-recap-executor-toggle="cli-agent"[^>]*aria-pressed="true"/);
+  assert.match(html, /data-recap-executor-toggle="direct-model"/);
   assert.match(html, /data-recap-scope-picker="true"/);
   assert.doesNotMatch(html, /⟦recap\./);
 });

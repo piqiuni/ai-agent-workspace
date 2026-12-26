@@ -685,3 +685,26 @@
     max-height: 180px;
   }
 }
+
+/* Wave 4: collapsed advanced settings disclosures */
+.recap-advanced-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  padding: 8px 10px;
+}
+
+.recap-advanced-summary {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recap-advanced-details[open] > .recap-advanced-summary {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-subtle);
+}

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../../i18n/store';
+import '../../i18n/recapCatalogs';
 import {
   useRecapScheduleT,
   type RecapScheduleMessageKey,
@@ -78,6 +80,7 @@ export function RecapScheduleSection({
   onSave,
 }: RecapScheduleSectionProps) {
   const { locale, t } = useRecapScheduleT();
+  const { t: tRecap } = useT();
   const [draft, setDraft] = useState<UpdateRecapScheduleInput>(() => draftFromSchedule(schedule));
 
   useEffect(() => {
@@ -167,29 +170,7 @@ export function RecapScheduleSection({
           />
         </label>
 
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.schedule.timeZoneLabel')}</span>
-          <input
-            type="text"
-            className="recap-scope-input"
-            data-recap-schedule-timezone="true"
-            placeholder={t('recap.schedule.timeZonePlaceholder')}
-            value={draft.timeZone}
-            onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
-          />
-        </label>
       </div>
-
-      <label className="recap-scope-check">
-        <input
-          type="checkbox"
-          data-recap-schedule-catchup="true"
-          checked={draft.catchUpMissed}
-          onChange={(e) => setDraft({ ...draft, catchUpMissed: e.target.checked })}
-        />
-        <span>{t('recap.schedule.catchUpToggle')}</span>
-      </label>
-      <span className="recap-scope-muted">{t('recap.schedule.catchUpHint')}</span>
 
       <div className="recap-schedule-meta">
         <span className="recap-scope-label">{t('recap.schedule.nextRunLabel')}</span>
@@ -206,12 +187,39 @@ export function RecapScheduleSection({
         ) : null}
       </div>
 
-      <RecapRollupScheduleControls
-        schedule={schedule}
-        draft={draft}
-        onDraftChange={setDraft}
-        formatStatus={(status) => t(statusKeyOf(status))}
-      />
+      <details className="recap-advanced-details" data-recap-advanced-schedule="true">
+        <summary className="recap-advanced-summary">{tRecap('recap.settings.advancedSchedule')}</summary>
+        <label className="recap-scope-field">
+          <span className="recap-scope-label">{t('recap.schedule.timeZoneLabel')}</span>
+          <input
+            type="text"
+            className="recap-scope-input"
+            data-recap-schedule-timezone="true"
+            placeholder={t('recap.schedule.timeZonePlaceholder')}
+            value={draft.timeZone}
+            onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
+          />
+          <span className="recap-scope-muted">{tRecap('recap.settings.scheduleTzInherit')}</span>
+        </label>
+
+        <label className="recap-scope-check">
+          <input
+            type="checkbox"
+            data-recap-schedule-catchup="true"
+            checked={draft.catchUpMissed}
+            onChange={(e) => setDraft({ ...draft, catchUpMissed: e.target.checked })}
+          />
+          <span>{t('recap.schedule.catchUpToggle')}</span>
+        </label>
+        <span className="recap-scope-muted">{t('recap.schedule.catchUpHint')}</span>
+
+        <RecapRollupScheduleControls
+          schedule={schedule}
+          draft={draft}
+          onDraftChange={setDraft}
+          formatStatus={(status) => t(statusKeyOf(status))}
+        />
+      </details>
 
       <div className="recap-meta-row">
         <button

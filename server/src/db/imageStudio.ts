@@ -156,6 +156,10 @@ export function getImageStudioSettingsRow(userId: string): ImageStudioSettingsSt
         apiKeyEnc: typeof entry.apiKeyEnc === "string" && entry.apiKeyEnc ? entry.apiKeyEnc : null,
         apiKeyHint:
           typeof entry.apiKeyHint === "string" && entry.apiKeyHint ? entry.apiKeyHint : null,
+        modelEndpointId:
+          typeof entry.modelEndpointId === "string" && entry.modelEndpointId.trim()
+            ? entry.modelEndpointId.trim()
+            : null,
       };
     }
   } catch {

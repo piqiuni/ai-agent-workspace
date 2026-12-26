@@ -210,3 +210,16 @@ export function countTurnActivity(
     .get(...values);
   return row?.count == null ? 0 : Number(row.count);
 }
+
+export function clearFailedTurnActivity(userId: string, hostId?: string): number {
+  const info = hostId
+    ? db
+        .prepare(
+          "DELETE FROM turn_activity WHERE user_id = ? AND host_id = ? AND status = 'failed'",
+        )
+        .run(userId, hostId)
+    : db
+        .prepare("DELETE FROM turn_activity WHERE user_id = ? AND status = 'failed'")
+        .run(userId);
+  return Number(info.changes ?? 0);
+}

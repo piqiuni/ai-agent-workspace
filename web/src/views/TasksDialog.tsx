@@ -255,6 +255,11 @@ export function TaskRow({
         ) : null}
         <span className="tasks-row-source">{taskSourceLine(task, t)}</span>
       </div>
+      {task.state === "failed" && (task.errorCode || task.errorMessage) ? (
+        <div className="field-error" data-testid="tasks-row-error">
+          {[task.errorCode, task.errorMessage].filter(Boolean).join(": ")}
+        </div>
+      ) : null}
       <div className="tasks-row-actions">
         {task.state === "waiting_approval" && onOpenApprovalInbox ? (
           <button

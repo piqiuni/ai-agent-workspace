@@ -13,6 +13,7 @@ import {
   updateImageStudioSettings,
   type ImageStudioGenerateDeps,
 } from "../imageStudio/service.js";
+import { listSafeDirectModelEndpoints } from "../recap/directModelConfig.js";
 import { ImageStudioError } from "../imageStudio/types.js";
 
 function userIdOf(req: Request): string {
@@ -46,7 +47,11 @@ export function createImageStudioRouter(deps: ImageStudioGenerateDeps = {}): exp
   router.get("/settings", (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     try {
-      res.json({ settings: getImageStudioSettingsPublic(userIdOf(req)) });
+      const uid = userIdOf(req);
+      res.json({
+        settings: getImageStudioSettingsPublic(uid),
+        modelEndpoints: listSafeDirectModelEndpoints(uid),
+      });
     } catch (error) {
       sendError(res, error);
     }

@@ -21,6 +21,7 @@ export interface PlanSettingsBarProps {
   capabilities: PmCapabilities | null;
   onConfigSaved: (next: ProjectPmConfig) => void;
   onReload: () => void;
+  onOpenTemplates?: () => void;
   headerActions?: React.ReactNode;
 }
 
@@ -38,6 +39,7 @@ export function PlanSettingsBar({
   capabilities,
   onConfigSaved,
   onReload,
+  onOpenTemplates,
   headerActions,
 }: PlanSettingsBarProps) {
   const { t } = useT();
@@ -204,6 +206,18 @@ export function PlanSettingsBar({
             <FolderGit2 size={12} aria-hidden="true" />
             <span>{t('pm.settings.bootstrap')}</span>
           </button>
+
+          {onOpenTemplates ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={!projectId || busyAction !== null}
+              onClick={onOpenTemplates}
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              <span>{t('pm.templates.open')}</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

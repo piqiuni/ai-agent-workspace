@@ -376,8 +376,15 @@ export function buildGeminiGenerateContentPayload(
   for (const [k, v] of Object.entries(params.extraParams)) {
     if (v !== undefined) generationConfig[k] = v;
   }
+  const parts: Array<Record<string, unknown>> = (params.referenceImages ?? []).map((img) => ({
+    inlineData: {
+      mimeType: img.mime,
+      data: img.bytes.toString("base64"),
+    },
+  }));
+  parts.push({ text: textParts.join("\n\n") });
   return {
-    contents: [{ parts: [{ text: textParts.join("\n\n") }] }],
+    contents: [{ parts }],
     generationConfig,
   };
 }
@@ -390,14 +397,33 @@ export async function invokeImageProvider(
   const baseUrl = params.apiBaseUrl.replace(/\/+$/, "");
 
   if (params.provider === "openai-compatible") {
-    const endpoint = `${baseUrl}/images/generations`;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const hasRefs = (params.referenceImages?.length ?? 0) > 0;
+    const endpoint = `${baseUrl}${hasRefs ? "/images/edits" : "/images/generations"}`;
+    const headers: Record<string, string> = hasRefs ? {} : { "Content-Type": "application/json" };
     if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
+
+    let body: FormData | string;
+    if (hasRefs) {
+      const form = new FormData();
+      form.append("model", params.model);
+      form.append("prompt", params.prompt);
+      form.append("n", String(params.n));
+      if (params.size) form.append("size", params.size);
+      if (params.quality && params.quality !== "auto") form.append("quality", params.quality);
+      const fieldName = params.referenceImages.length > 1 ? "image[]" : "image";
+      params.referenceImages.forEach((img, idx) => {
+        const filename = img.name || `ref-${idx + 1}.${img.ext}`;
+        form.append(fieldName, new Blob([new Uint8Array(img.bytes)], { type: img.mime }), filename);
+      });
+      body = form;
+    } else {
+      body = JSON.stringify(buildOpenAiImagePayload(params));
+    }
 
     const response = await fetchImpl(endpoint, {
       method: "POST",
       headers,
-      body: JSON.stringify(buildOpenAiImagePayload(params)),
+      body,
       signal: AbortSignal.timeout(IMAGE_STUDIO_REQUEST_TIMEOUT_MS),
     });
 

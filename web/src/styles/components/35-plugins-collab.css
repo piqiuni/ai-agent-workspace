@@ -475,13 +475,12 @@
 .plugin-details-row { color: var(--text-soft); font-size: 11.5px; }
 
 .plugin-status-banner {
-  padding: 8px 10px;
-  border: 1px solid var(--ok-border);
-  border-radius: var(--radius-sm);
-  background: var(--ok-surface);
-  color: var(--ok-text);
-  font-size: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 8px 10px; border: 1px solid var(--ok-border); border-radius: var(--radius-sm);
+  background: var(--ok-surface); color: var(--ok-text); font-size: 12px;
 }
+
+.plugins-mcp-skills-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 .plugin-details-panel,
 .plugin-studio-result {
