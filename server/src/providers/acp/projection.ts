@@ -83,7 +83,15 @@ export function updateStatus(state: AcpSessionState, status: SessionStatus): voi
   if (state.status === status) return;
   state.status = status;
   state.updatedAt = Date.now();
-  recordSpeedEvent({ userId: state.userId, hostId: state.hostId, hostName: state.hostName, provider: "agy", sessionId: state.canonicalId, active: status === "running" });
+  recordSpeedEvent({
+    userId: state.userId,
+    hostId: state.hostId,
+    hostName: state.hostName,
+    provider: "agy",
+    sessionId: state.canonicalId,
+    active: status === "running",
+    ...(status === "running" ? { lifecycle: true, activeReason: "thinking" as const } : {}),
+  });
   notify(state, "status", { threadId: state.canonicalId, status });
 }
 

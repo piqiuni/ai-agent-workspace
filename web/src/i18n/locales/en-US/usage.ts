@@ -274,6 +274,8 @@ export const usage = {
   'usage.speed.pillIdle': '0 active · Idle',
   'usage.speed.pillActive': '{count} active · {tps} tok/s',
   'usage.speed.pillGenerating': '{count} active · Generating',
+  'usage.speed.pillThinking': '{count} active · Thinking',
+  'usage.speed.sessionThinking': 'Thinking / Executing',
   'usage.speed.standbyChip': '0 active · Standby',
   'usage.speed.concurrencyLabel': 'Live Concurrency',
   'usage.speed.concurrencyChip': '{count} active',

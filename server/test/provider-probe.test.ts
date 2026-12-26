@@ -45,7 +45,7 @@ function fakeCli(outcome: FakeCliOutcome, login: FakeLoginOutcome = "authenticat
     _timeoutMs: number,
   ) => {
     if (
-      (command[1] === "login" && command[2] === "status")
+      (command[1] === "login" && (command[2] === "status" || command[2] === "--status"))
       || (command[1] === "auth" && command[2] === "status")
     ) {
       if (login === "authenticated") {
@@ -1232,4 +1232,115 @@ test("a slow Host CLI fixture times out without blocking another Host's probe", 
 
   probe.clearProviderProbes("probe-user", slowHost.id);
   probe.clearProviderProbes("probe-user", fastHost.id);
+});
+
+test("AGY 1.6.4 login --status accurately reports authenticated/unauthenticated on local and SSH without leaking identity", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+
+  const agy164Runner = (mode: "signed-in" | "signed-out" | "signed-out-bare" | "legacy-flag") => {
+    const commands: string[][] = [];
+    const runner = async (_config: unknown, command: string[]) => {
+      commands.push(command);
+      if (command[1] === "--version") {
+        return { ok: true, stdout: "1.6.4\n", stderr: "", code: 0, timedOut: false };
+      }
+      if (command[1] === "login" && command[2] === "--status") {
+        if (mode === "signed-in") {
+          return {
+            ok: true,
+            stdout: "Signed in as fixture-agy@example.test (Google OAuth).\n",
+            stderr: "",
+            code: 0,
+            timedOut: false,
+          };
+        }
+        if (mode === "signed-out") {
+          return {
+            ok: false,
+            stdout: "Not signed in.\n",
+            stderr: "",
+            code: 1,
+            timedOut: false,
+          };
+        }
+        if (mode === "signed-out-bare") {
+          return { ok: false, stdout: "", stderr: "", code: 1, timedOut: false };
+        }
+        return {
+          ok: false,
+          stdout: "",
+          stderr: "flag provided but not defined: -status\n",
+          code: 2,
+          timedOut: false,
+        };
+      }
+      if (command[1] === "auth" && command[2] === "status") {
+        return {
+          ok: false,
+          stdout: "",
+          stderr: 'Error: unexpected argument "auth".\n',
+          code: 2,
+          timedOut: false,
+        };
+      }
+      if (command[1] === "whoami") {
+        return {
+          ok: mode === "legacy-flag",
+          stdout: mode === "legacy-flag" ? "legacy-fixture@example.test\n" : "",
+          stderr: mode === "legacy-flag" ? "" : 'Error: unexpected argument "whoami".\n',
+          code: mode === "legacy-flag" ? 0 : 2,
+          timedOut: false,
+        };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected", code: 2, timedOut: false };
+    };
+    return { commands, runner };
+  };
+
+  for (const host of [
+    localHost("probe-agy-164-local", "probe-user"),
+    sshHost("probe-agy-164-ssh", "probe-user"),
+  ]) {
+    const signedIn = agy164Runner("signed-in");
+    const okRes = await probe.probeProvider("probe-user", host, "agy", {
+      now: 10_000,
+      force: true,
+      runner: signedIn.runner,
+    });
+    assert.equal(okRes.availability, "available");
+    assert.equal(okRes.version, "1.6.4");
+    assert.equal(okRes.loginStatus, "authenticated");
+    assert.equal(signedIn.commands.length, 2, "AGY 1.6.4 should succeed via --version + login --status only");
+    assert.deepEqual(signedIn.commands[1]?.slice(1), ["login", "--status"]);
+    assert.doesNotMatch(JSON.stringify(okRes), /fixture-agy@example\.test|Google OAuth/i);
+
+    const signedOut = agy164Runner("signed-out");
+    const outRes = await probe.probeProvider("probe-user", host, "agy", {
+      now: 11_000,
+      force: true,
+      runner: signedOut.runner,
+    });
+    assert.equal(outRes.availability, "available");
+    assert.equal(outRes.loginStatus, "unauthenticated");
+    assert.equal(signedOut.commands.length, 2, "explicit unauthenticated exit must not fall back to stale markers");
+
+    const bareOut = agy164Runner("signed-out-bare");
+    const bareRes = await probe.probeProvider("probe-user", host, "agy", {
+      now: 12_000,
+      force: true,
+      runner: bareOut.runner,
+    });
+    assert.equal(bareRes.loginStatus, "unauthenticated");
+
+    const legacy = agy164Runner("legacy-flag");
+    const legacyRes = await probe.probeProvider("probe-user", host, "agy", {
+      now: 13_000,
+      force: true,
+      runner: legacy.runner,
+    });
+    assert.equal(legacyRes.loginStatus, "authenticated", "older AGY without --status falls back to whoami");
+    assert.doesNotMatch(JSON.stringify(legacyRes), /legacy-fixture@example\.test/);
+
+    probe.clearProviderProbes("probe-user", host.id);
+  }
 });

@@ -13,6 +13,7 @@ import {
   parseUsageTimeZone,
 } from "../usage/aggregation.js";
 import { getSpeedSnapshot, subscribeSpeedEvents } from "../usage/speedTracker.js";
+import { registerDefaultLiveSpeedProviders } from "../usage/liveTurnSpeedSource.js";
 import {
   cloneDefaultPricingCatalog,
   validateUsageUserSettings,
@@ -142,6 +143,7 @@ function sendError(res: Response, error: unknown, fallbackMessage: string): void
 }
 
 export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
+  registerDefaultLiveSpeedProviders();
   const router = express.Router();
   const clock = deps.now ?? Date.now;
   const inFlightPricingByUser = new Map<string, Promise<Record<string, unknown>>>();
@@ -162,10 +164,26 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     const user = (req as AuthenticatedRequest).user!;
     let closed = false;
     let pushTimer: ReturnType<typeof setTimeout> | null = null;
+    let decayTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearDecay = () => {
+      if (decayTimer) {
+        clearTimeout(decayTimer);
+        decayTimer = null;
+      }
+    };
     const writeSnapshot = () => {
       if (closed || res.writableEnded) return;
-      const payload = JSON.stringify(getSpeedSnapshot(user.id, clock()));
-      res.write(`event: speed\ndata: ${payload}\n\n`);
+      clearDecay();
+      const snapshot = getSpeedSnapshot(user.id, clock());
+      res.write(`event: speed\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      // While tokens were recently streaming, schedule a lightweight decay tick
+      // so TPS smoothly transitions back to thinking/idle without waiting on idle polls.
+      if (snapshot.currentTps > 0 && !closed && !res.writableEnded) {
+        decayTimer = setTimeout(() => {
+          decayTimer = null;
+          writeSnapshot();
+        }, 2_000);
+      }
     };
 
     writeSnapshot();
@@ -183,6 +201,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     req.on("close", () => {
       closed = true;
       if (pushTimer) clearTimeout(pushTimer);
+      clearDecay();
       clearInterval(keepalive);
       unsubscribe();
       if (!res.writableEnded) res.end();

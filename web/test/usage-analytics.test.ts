@@ -46,6 +46,12 @@ const { SessionUsageInspectorCard } = await import(
 );
 const { ArtifactPanel } = await import('../src/components/ArtifactPanel');
 const { AgentSpeedPill } = await import('../src/components/AgentSpeedPill');
+const {
+  publishSharedSpeedSnapshot,
+  resetSharedSpeedStreamForTest,
+  setSpeedStreamConnectorForTest,
+  subscribeSharedSpeedStream,
+} = await import('../src/lib/usageSpeedStream');
 const { GlobalTopBar } = await import('../src/views/shell/GlobalTopBar');
 const { StatusWidgetsGrid } = await import(
   '../src/views/shell/extensions/StatusWidgetsGrid'
@@ -1058,5 +1064,133 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
   for (const rel of ownedFiles) {
     const lines = fs.readFileSync(path.join(webSrc, rel), 'utf8').split(/\r?\n/).length;
     assert.ok(lines <= 650, `${rel} must stay <= 650 lines (got ${lines})`);
+  }
+});
+
+test('#612 AgentSpeedPill distinguishes thinking/executing from idle and usageSpeedStream refreshes cleanly on focus/reconnect', () => {
+  // 1. Active thinking/executing without token deltas renders Thinking mode (not Idle) in zh-CN and en-US
+  const thinkingSnapshot = {
+    generatedAt: NOW,
+    activeConcurrency: 1,
+    streamingConcurrency: 0,
+    thinkingConcurrency: 1,
+    currentTps: 0,
+    peakTps60s: 0,
+    avgTps60s: 0,
+    outputTokens60s: 0,
+    totalTokens60s: 0,
+    slowdownDetected: false,
+    slowdownReason: null,
+    sparkline: [],
+    byHost: [
+      {
+        hostId: 'host-local',
+        hostName: 'Local Workstation',
+        activeConcurrency: 1,
+        currentTps: 0,
+        outputTokens60s: 0,
+        totalTokens60s: 0,
+        providers: ['codex' as const],
+      },
+    ],
+    activeSessions: [
+      {
+        hostId: 'host-local',
+        hostName: 'Local Workstation',
+        provider: 'codex' as const,
+        sessionId: 'sess-thinking-612',
+        model: 'gpt-5.4',
+        active: true,
+        activityState: 'thinking' as const,
+        currentTps: 0,
+        outputTokens60s: 0,
+        totalTokens60s: 0,
+        lastEventAt: NOW - 20_000,
+      },
+    ],
+  };
+
+  setLocale('zh-CN');
+  const zhThinking = renderToStaticMarkup(
+    createElement(AgentSpeedPill, { autoLoad: false, initialOpen: true, initialSpeed: thinkingSnapshot }),
+  );
+  assert.match(zhThinking, /data-speed-active="true"/);
+  assert.match(zhThinking, /data-speed-mode="thinking"/);
+  assert.match(zhThinking, /1 并发 · 思考\/执行中/);
+  assert.match(zhThinking, /思考 \/ 执行中/);
+
+  setLocale('en-US');
+  const enThinking = renderToStaticMarkup(
+    createElement(AgentSpeedPill, { autoLoad: false, initialOpen: true, initialSpeed: thinkingSnapshot }),
+  );
+  assert.match(enThinking, /data-speed-active="true"/);
+  assert.match(enThinking, /data-speed-mode="thinking"/);
+  assert.match(enThinking, /1 active · Thinking/);
+  assert.match(enThinking, /Thinking \/ Executing/);
+
+  const idleHtml = renderToStaticMarkup(
+    createElement(AgentSpeedPill, {
+      autoLoad: false,
+      initialSpeed: { ...thinkingSnapshot, activeConcurrency: 0, thinkingConcurrency: 0, activeSessions: [], byHost: [] },
+    }),
+  );
+  assert.match(idleHtml, /data-speed-active="false"/);
+  assert.match(idleHtml, /data-speed-mode="idle"/);
+  assert.match(idleHtml, /0 active · Idle/);
+
+  // 2. usageSpeedStream clears stale snapshot on detach (blur/hidden) and fires onReconnect after SSE recovery
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).window = {};
+  try {
+    resetSharedSpeedStreamForTest();
+    let emitEvent: ((event: string, data: unknown) => void) | null = null;
+    let emitPhase: ((phase: 'connecting' | 'live' | 'retrying' | 'failed' | 'stopped') => void) | null = null;
+    let closes = 0;
+    setSpeedStreamConnectorForTest((_path, handlers) => {
+      emitEvent = (event, data) => handlers.onEvent(event, data, null);
+      emitPhase = (phase) => handlers.onPhase(phase, 0);
+      return {
+        close: () => {
+          closes += 1;
+        },
+        retry: () => {},
+      };
+    });
+
+    const received: number[] = [];
+    let reconnects = 0;
+    const unsub1 = subscribeSharedSpeedStream({
+      onSnapshot: (snap) => received.push(snap.activeConcurrency),
+      onReconnect: () => {
+        reconnects += 1;
+      },
+    });
+    emitPhase!('live');
+    assert.equal(reconnects, 0, 'initial connect is not a reconnect');
+    emitEvent!('speed', { ...thinkingSnapshot, activeConcurrency: 0 });
+    assert.deepEqual(received, [0]);
+
+    // SSE drops and recovers -> triggers onReconnect
+    emitPhase!('retrying');
+    emitPhase!('live');
+    assert.equal(reconnects, 1, 'recovering from retrying -> live fires onReconnect');
+
+    // Publishing REST snapshot broadcasts immediately
+    publishSharedSpeedSnapshot(thinkingSnapshot);
+    assert.deepEqual(received, [0, 1]);
+
+    // Detach clears stale snapshot so re-subscribing on focus never replays stale pre-blur state
+    unsub1();
+    assert.equal(closes, 1);
+    const receivedAfterRefocus: number[] = [];
+    const unsub2 = subscribeSharedSpeedStream({
+      onSnapshot: (snap) => receivedAfterRefocus.push(snap.activeConcurrency),
+    });
+    assert.deepEqual(receivedAfterRefocus, [], 're-subscribing after detach must not replay stale snapshot');
+    unsub2();
+  } finally {
+    resetSharedSpeedStreamForTest();
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
   }
 });

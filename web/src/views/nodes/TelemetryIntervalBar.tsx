@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, Pause, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import {
+  isTelemetryIntervalHighFrequency,
   TELEMETRY_INTERVAL_OPTIONS,
   TELEMETRY_METRIC_KEYS,
   type TelemetryIntervalSec,
@@ -46,6 +47,7 @@ export function TelemetryIntervalBar({
   const { t } = useT();
   const [metricsOpen, setMetricsOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const highFreqWarning = !prefs.paused && isTelemetryIntervalHighFrequency(prefs.intervalSec);
 
   useEffect(() => {
     if (!metricsOpen) return undefined;
@@ -180,6 +182,26 @@ export function TelemetryIntervalBar({
           )}
           <span>{t('shell.nodes.telemetry.sampleNow')}</span>
         </button>
+      ) : null}
+
+      {highFreqWarning ? (
+        <span
+          className="nodes-telemetry-bar__warn"
+          role="alert"
+          data-testid="telemetry-interval-warning"
+          title={t('shell.nodes.telemetry.highFreqWarning')}
+        >
+          <AlertTriangle size={11} aria-hidden="true" />
+          <span>{t('shell.nodes.telemetry.highFreqWarning')}</span>
+        </span>
+      ) : !compact ? (
+        <span
+          className="nodes-telemetry-bar__hint"
+          data-testid="telemetry-interval-hint"
+          title={t('shell.nodes.telemetry.recommendedHint')}
+        >
+          {t('shell.nodes.telemetry.recommendedHint')}
+        </span>
       ) : null}
     </div>
   );

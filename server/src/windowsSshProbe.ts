@@ -8,6 +8,12 @@ import {
   type WindowsSshRunner,
 } from "./rpc/windowsSsh.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
+import {
+  classifyAgyLoginStatusResult,
+  classifyJsonAuthStatus,
+  classifyLoginStatus,
+  classifyWhoamiStatus,
+} from "./providerProbeAuth.js";
 
 export interface WindowsProviderProbeOutcome {
   availability: ProviderProbeAvailability;
@@ -63,14 +69,14 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
     "  }",
     "}",
     "if (-not $resolved) {",
-    "  @{ found = $false; exitCode = 127; versionText = ''; authExit = $null; authText = ''; whoamiExit = $null; whoamiText = '' } | ConvertTo-Json -Compress",
+    "  @{ found = $false; exitCode = 127; versionText = ''; loginStatusExit = $null; loginStatusText = ''; authExit = $null; authText = ''; whoamiExit = $null; whoamiText = '' } | ConvertTo-Json -Compress",
     "  exit 0",
     "}",
     "$prevEap = $ErrorActionPreference",
     "$ErrorActionPreference = 'Continue'",
     "$verOut = (& $resolved --version 2>&1 | Out-String)",
     "$verExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
-    "$authExit = $null; $authText = ''; $whoamiExit = $null; $whoamiText = ''",
+    "$loginStatusExit = $null; $loginStatusText = ''; $authExit = $null; $authText = ''; $whoamiExit = $null; $whoamiText = ''",
     "if ($verExit -eq 0) {",
     "  if ($provider -eq 'codex') {",
     "    $authText = (& $resolved login status 2>&1 | Out-String)",
@@ -79,15 +85,20 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
     "    $authText = (& $resolved auth status --json 2>&1 | Out-String)",
     "    $authExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
     "  } elseif ($provider -eq 'agy') {",
-    "    $authText = (& $resolved auth status 2>&1 | Out-String)",
-    "    $authExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
-    "    $global:LASTEXITCODE = 0",
-    "    $whoamiText = (& $resolved whoami 2>&1 | Out-String)",
-    "    $whoamiExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
+    "    $loginStatusText = (& $resolved login --status 2>&1 | Out-String)",
+    "    $loginStatusExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
+    "    if ($loginStatusExit -ne 0 -and $loginStatusExit -ne 1) {",
+    "      $global:LASTEXITCODE = 0",
+    "      $authText = (& $resolved auth status 2>&1 | Out-String)",
+    "      $authExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
+    "      $global:LASTEXITCODE = 0",
+    "      $whoamiText = (& $resolved whoami 2>&1 | Out-String)",
+    "      $whoamiExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
+    "    }",
     "  }",
     "}",
     "$ErrorActionPreference = $prevEap",
-    "@{ found = $true; exitCode = $verExit; versionText = $verOut.Trim(); authExit = $authExit; authText = $authText.Trim(); whoamiExit = $whoamiExit; whoamiText = $whoamiText.Trim() } | ConvertTo-Json -Compress",
+    "@{ found = $true; exitCode = $verExit; versionText = $verOut.Trim(); loginStatusExit = $loginStatusExit; loginStatusText = $loginStatusText.Trim(); authExit = $authExit; authText = $authText.Trim(); whoamiExit = $whoamiExit; whoamiText = $whoamiText.Trim() } | ConvertTo-Json -Compress",
   ].join("\n");
 }
 
@@ -96,57 +107,38 @@ function semverOf(text: string): string | null {
   return match?.[1] ?? null;
 }
 
-function classifyJsonAuth(text: string): ProviderLoginStatus | null {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object") return null;
-    if (typeof parsed.loggedIn === "boolean") return parsed.loggedIn ? "authenticated" : "unauthenticated";
-    if (typeof parsed.authenticated === "boolean") return parsed.authenticated ? "authenticated" : "unauthenticated";
-    if (typeof parsed.signedIn === "boolean") return parsed.signedIn ? "authenticated" : "unauthenticated";
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function classifyTextAuth(exitCode: number | null, text: string): ProviderLoginStatus {
-  if (exitCode === null) return "unknown";
-  if (/not logged in|not authenticated|no credentials|not signed in|login required/i.test(text)) {
-    return "unauthenticated";
-  }
-  if (exitCode !== 0) return "unknown";
-  if (/logged in|authenticated|signed in|using (chatgpt|api key)|api[ _-]?key\s+(?:is\s+)?configured/i.test(text)) {
-    return "authenticated";
-  }
-  return "unknown";
+function toSyntheticResult(exitCode: number | null, text: string): RemoteAsyncResult {
+  return {
+    ok: exitCode === 0,
+    stdout: text,
+    stderr: "",
+    code: exitCode,
+    timedOut: false,
+  };
 }
 
 function classifyLogin(
   provider: ProviderId,
+  loginStatusExit: number | null,
+  loginStatusText: string,
   authExit: number | null,
   authText: string,
   whoamiExit: number | null,
   whoamiText: string,
 ): ProviderLoginStatus {
-  const fromJson = classifyJsonAuth(authText);
+  if (provider === "agy" && loginStatusExit !== null) {
+    const fromLoginStatus = classifyAgyLoginStatusResult(
+      toSyntheticResult(loginStatusExit, loginStatusText),
+    );
+    if (fromLoginStatus !== "unknown") return fromLoginStatus;
+  }
+  const fromJson = classifyJsonAuthStatus(authText);
   if (fromJson) return fromJson;
-  const fromAuth = classifyTextAuth(authExit, authText);
+  const fromAuth = classifyLoginStatus(toSyntheticResult(authExit, authText));
   if (fromAuth !== "unknown") return fromAuth;
   if (provider === "agy") {
-    const whoJson = classifyJsonAuth(whoamiText);
-    if (whoJson) return whoJson;
-    const whoText = classifyTextAuth(whoamiExit, whoamiText);
-    if (whoText !== "unknown") return whoText;
-    const trimmed = whoamiText.trim();
-    if (
-      whoamiExit === 0 &&
-      trimmed &&
-      !/^usage:|unknown command|unexpected argument|error:/i.test(trimmed)
-    ) {
-      return "authenticated";
-    }
+    const fromWhoami = classifyWhoamiStatus(toSyntheticResult(whoamiExit, whoamiText));
+    if (fromWhoami !== "unknown") return fromWhoami;
   }
   return "unknown";
 }
@@ -172,6 +164,8 @@ export function parseWindowsProviderProbeResult(
     found?: boolean;
     exitCode?: number;
     versionText?: string;
+    loginStatusExit?: number | null;
+    loginStatusText?: string;
     authExit?: number | null;
     authText?: string;
     whoamiExit?: number | null;
@@ -194,6 +188,8 @@ export function parseWindowsProviderProbeResult(
     version: semverOf(String(payload.versionText ?? "")),
     loginStatus: classifyLogin(
       provider,
+      typeof payload.loginStatusExit === "number" ? payload.loginStatusExit : null,
+      String(payload.loginStatusText ?? ""),
       typeof payload.authExit === "number" ? payload.authExit : null,
       String(payload.authText ?? ""),
       typeof payload.whoamiExit === "number" ? payload.whoamiExit : null,

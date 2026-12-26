@@ -49,6 +49,7 @@ import {
   telemetryRequestTtlMs,
   useTelemetryPrefs,
 } from '../../lib/telemetryPrefs';
+import { createTelemetryPoller } from '../../lib/telemetryPolling';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import '../../i18n/wp11SyncCatalogs';
@@ -427,23 +428,23 @@ export function NodesRemoteView({
   );
 
   const sampleResources = useCallback(
-    (fresh = false) => {
+    async (fresh = false) => {
       const targetIds = new Set(telemetryTargets(hosts));
-      for (const host of hosts) {
-        if (targetIds.has(host.id)) void sampleHost(host, fresh);
-      }
+      await Promise.allSettled(
+        hosts
+          .filter((host) => targetIds.has(host.id))
+          .map((host) => sampleHost(host, fresh)),
+      );
     },
     [hosts, sampleHost],
   );
 
   useEffect(() => {
-    sampleResources(false);
-    if (pollMs === null) return undefined;
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      sampleResources(false);
-    }, pollMs);
-    return () => window.clearInterval(timer);
+    const poller = createTelemetryPoller({
+      intervalMs: pollMs,
+      poll: () => sampleResources(false),
+    });
+    return () => poller.dispose();
   }, [pollMs, sampleResources]);
 
   const handleProbe = useCallback(

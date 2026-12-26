@@ -384,6 +384,8 @@ export async function sendLocalClaudeResumeMessage(
     sessionId,
     model: turn.model,
     active: true,
+    lifecycle: true,
+    activeReason: "thinking",
   });
 
   const reportFailure = (message: string, errorCode: string): void => {

@@ -428,7 +428,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       }
     }
     if (method.startsWith("turn/")) {
-      recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: "codex", sessionId: threadId, model: metaSession?.model, active: method === "turn/started" });
+      const started = method === "turn/started";
+      recordSpeedEvent({
+        userId: user.id,
+        hostId,
+        hostName: context.host?.config.name ?? hostId,
+        provider: "codex",
+        sessionId: threadId,
+        model: metaSession?.model,
+        active: started,
+        ...(started ? { lifecycle: true, activeReason: "thinking" as const } : {}),
+      });
       send("turn", { turnId: String(params.turnId ?? ""), status: method.slice(5) });
       return;
     }

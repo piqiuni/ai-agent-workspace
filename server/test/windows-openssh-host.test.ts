@@ -408,6 +408,50 @@ test("Windows SSH provider probe discovers codex/agy, reports missing claude-cod
   });
   assert.equal(authFail.availability, "unknown");
   assert.equal(authFail.errorKind, "auth-required");
+
+  // AGY 1.6.4 on Windows SSH uses `login --status` without leaking email identity.
+  const agyScript = buildWindowsProviderProbeScript("agy", "agy");
+  assert.match(agyScript, /login --status/);
+  const agy164Authed = parseWindowsProviderProbeResult("agy", {
+    ok: true,
+    stdout: JSON.stringify({
+      found: true,
+      exitCode: 0,
+      versionText: "1.6.4",
+      loginStatusExit: 0,
+      loginStatusText: "Signed in as fixture-win-agy@example.test (Google OAuth).",
+      authExit: null,
+      authText: "",
+      whoamiExit: null,
+      whoamiText: "",
+    }),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  });
+  assert.equal(agy164Authed.availability, "available");
+  assert.equal(agy164Authed.version, "1.6.4");
+  assert.equal(agy164Authed.loginStatus, "authenticated");
+  assert.doesNotMatch(JSON.stringify(agy164Authed), /fixture-win-agy@example\.test|Google OAuth/i);
+
+  const agy164LoggedOut = parseWindowsProviderProbeResult("agy", {
+    ok: true,
+    stdout: JSON.stringify({
+      found: true,
+      exitCode: 0,
+      versionText: "1.6.4",
+      loginStatusExit: 1,
+      loginStatusText: "Not signed in.",
+      authExit: null,
+      authText: "",
+      whoamiExit: null,
+      whoamiText: "",
+    }),
+    stderr: "",
+    code: 0,
+    timedOut: false,
+  });
+  assert.equal(agy164LoggedOut.loginStatus, "unauthenticated");
 });
 
 test("Windows SSH path report, directory preview, and fuzzy search pass metacharacter paths safely via base64 JSON", async () => {
