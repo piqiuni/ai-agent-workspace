@@ -727,11 +727,15 @@ fn probe_gateway(port: u16) -> ProbeResult {
 mod tests;
 
 fn gateway_node_extra_args(node_path: &Path) -> &'static [&'static str] {
-    let is_node = node_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .is_some_and(|stem| stem.eq_ignore_ascii_case("node"));
-    if is_node {
+    let base = node_path
+        .to_str()
+        .and_then(|raw| raw.rsplit(['/', '\\']).next())
+        .unwrap_or("");
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".EXE"))
+        .unwrap_or(base);
+    if stem.eq_ignore_ascii_case("node") {
         &["--max-old-space-size=512"]
     } else {
         &[]
