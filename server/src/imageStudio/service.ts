@@ -18,7 +18,11 @@ import {
   encryptImageStudioApiKey,
   redactSecret,
 } from "./crypto.js";
-import { invokeImageProvider, isLoopbackHostname } from "./providers.js";
+import { db as coreDb } from "../db/core.js";
+import { SqliteModelEndpointRepository } from "../db/modelGatewayRepository.js";
+import { ensureModelGatewaySchema } from "../db/modelGatewaySchema.js";
+import { VaultEndpointResolver } from "../modelGateway/chat/endpointResolver.js";
+import { invokeImageProvider, detectImageFormat, isLoopbackHostname } from "./providers.js";
 import { readImageDimensions, readImageDimensionsFromFile } from "./imageMetadata.js";
 import { prepareImageStudioArchive as prepareArchivePlan } from "./archive.js";
 import {
@@ -30,9 +34,12 @@ import {
   IMAGE_STUDIO_MAX_COUNT,
   IMAGE_STUDIO_MAX_NEGATIVE_PROMPT_CHARS,
   IMAGE_STUDIO_MAX_PROMPT_CHARS,
+  IMAGE_STUDIO_MAX_REF_IMAGES,
+  IMAGE_STUDIO_MAX_REF_TOTAL_BYTES,
   IMAGE_STUDIO_PROVIDERS,
   ImageStudioError,
   isImageStudioProviderId,
+  type ImageStudioNormalizedReferenceImage,
   type ImageStudioDefaults,
   type ImageStudioExtraParams,
   type ImageStudioGenerateInput,
@@ -263,6 +270,7 @@ function toPublicSettings(stored: ImageStudioSettingsStored): ImageStudioSetting
       model: entry.model,
       apiKeyConfigured: Boolean(entry.apiKeyEnc),
       apiKeyHint: entry.apiKeyEnc ? entry.apiKeyHint : null,
+      modelEndpointId: entry.modelEndpointId ?? null,
     };
   }
   return {
@@ -359,7 +367,13 @@ export function updateImageStudioSettings(
 
   const applyProviderPatch = (
     id: ImageStudioProviderId,
-    patch: { apiBaseUrl?: unknown; model?: unknown; apiKey?: unknown; clearApiKey?: unknown },
+    patch: {
+      apiBaseUrl?: unknown;
+      model?: unknown;
+      apiKey?: unknown;
+      clearApiKey?: unknown;
+      modelEndpointId?: unknown;
+    },
   ) => {
     const target = providers[id];
     if (patch.apiBaseUrl !== undefined) {
@@ -368,6 +382,12 @@ export function updateImageStudioSettings(
     if (patch.model !== undefined) {
       target.model =
         cleanSingleLine(patch.model, 160, "model", target.model) || IMAGE_STUDIO_DEFAULT_MODELS[id];
+    }
+    if (patch.modelEndpointId !== undefined) {
+      target.modelEndpointId =
+        typeof patch.modelEndpointId === "string" && patch.modelEndpointId.trim()
+          ? cleanSingleLine(patch.modelEndpointId, 160, "modelEndpointId", "") || null
+          : null;
     }
     if (patch.clearApiKey === true) {
       target.apiKeyEnc = null;
@@ -395,13 +415,15 @@ export function updateImageStudioSettings(
     obj.apiBaseUrl !== undefined ||
     obj.model !== undefined ||
     obj.apiKey !== undefined ||
-    obj.clearApiKey !== undefined
+    obj.clearApiKey !== undefined ||
+    obj.modelEndpointId !== undefined
   ) {
     applyProviderPatch(singleTarget, {
       apiBaseUrl: obj.apiBaseUrl,
       model: obj.model,
       apiKey: obj.apiKey,
       clearApiKey: obj.clearApiKey,
+      modelEndpointId: obj.modelEndpointId,
     });
   }
 
@@ -443,6 +465,59 @@ export interface ImageStudioGenerateDeps {
   fetchImpl?: typeof fetch;
   dataDir?: string;
   masterSecret?: Buffer;
+}
+
+export function parseReferenceImages(
+  raw: unknown,
+): ImageStudioNormalizedReferenceImage[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new ImageStudioError(400, "invalid_reference_images", "referenceImages must be an array");
+  }
+  if (raw.length > IMAGE_STUDIO_MAX_REF_IMAGES) {
+    throw new ImageStudioError(
+      400,
+      "too_many_reference_images",
+      `At most ${IMAGE_STUDIO_MAX_REF_IMAGES} reference images are allowed`,
+    );
+  }
+  let totalBytes = 0;
+  const normalized: ImageStudioNormalizedReferenceImage[] = [];
+  for (const item of raw) {
+    const entry = item && typeof item === "object" ? (item as { dataUrl?: unknown; name?: unknown }) : null;
+    const dataUrl = typeof entry?.dataUrl === "string" ? entry.dataUrl.trim() : "";
+    const match = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) {
+      throw new ImageStudioError(
+        400,
+        "invalid_reference_image",
+        "Each reference image must be a base64 image data URL (PNG, JPEG, WEBP, GIF)",
+      );
+    }
+    const bytes = Buffer.from(match[1]!.replace(/\s+/g, ""), "base64");
+    totalBytes += bytes.byteLength;
+    if (bytes.byteLength === 0 || totalBytes > IMAGE_STUDIO_MAX_REF_TOTAL_BYTES) {
+      throw new ImageStudioError(
+        400,
+        "reference_images_too_large",
+        `Total reference image payload must not exceed ${IMAGE_STUDIO_MAX_REF_TOTAL_BYTES} bytes`,
+      );
+    }
+    const format = detectImageFormat(bytes);
+    if (!format) {
+      throw new ImageStudioError(
+        400,
+        "invalid_reference_image_format",
+        "Reference image failed magic-byte format validation (PNG, JPEG, WEBP, GIF only)",
+      );
+    }
+    const name =
+      typeof entry?.name === "string" && entry.name.trim()
+        ? entry.name.trim().replace(/[^\w.-]+/g, "_").slice(0, 64)
+        : undefined;
+    normalized.push({ mime: format.mime, bytes, ext: format.ext, name });
+  }
+  return normalized;
 }
 
 export function normalizeGenerateParams(
@@ -514,6 +589,7 @@ export function normalizeGenerateParams(
       "guidanceScale",
     ),
     extraParams: sanitizeExtraParams(obj.extraParams),
+    referenceImages: parseReferenceImages(obj.referenceImages),
   };
 }
 
@@ -524,25 +600,62 @@ export async function generateStudioImages(
 ): Promise<{ batchId: string; items: ImageStudioItemPublic[] }> {
   const stored = getImageStudioSettingsRow(userId);
   const params = normalizeGenerateParams(stored, input);
-  const providerCfg = stored.providers[params.provider];
-  const apiKey = decryptImageStudioApiKey(providerCfg.apiKeyEnc, deps.masterSecret);
-
-  const parsedBase = new URL(params.apiBaseUrl);
-  if (!apiKey.trim() && !isLoopbackHostname(parsedBase.hostname)) {
+  if (params.provider === "gemini-imagen" && params.referenceImages.length > 0) {
     throw new ImageStudioError(
       400,
-      "missing_api_key",
-      "API key is required for non-local image generation endpoints",
+      "reference_images_unsupported",
+      "Gemini Imagen (:predict) supports text-to-image only; switch to Gemini Generate or OpenAI-compatible to use reference images",
     );
+  }
+  const providerCfg = stored.providers[params.provider];
+  let effectiveParams = params;
+  let apiKey = decryptImageStudioApiKey(providerCfg.apiKeyEnc, deps.masterSecret);
+  let releaseLease: (() => void) | null = null;
+
+  if (providerCfg.modelEndpointId) {
+    try {
+      ensureModelGatewaySchema(coreDb);
+      const repo = new SqliteModelEndpointRepository(coreDb);
+      const resolver = new VaultEndpointResolver({
+        repository: repo,
+        ...(deps.masterSecret ? { getMasterSecret: () => deps.masterSecret! } : {}),
+      });
+      const lease = await resolver.acquire({
+        userId,
+        endpointId: providerCfg.modelEndpointId,
+      });
+      releaseLease = lease.release;
+      effectiveParams = {
+        ...params,
+        apiBaseUrl: lease.baseUrl.replace(/\/+$/, ""),
+      };
+      apiKey = lease.credential ? lease.credential.toString("utf8") : "";
+    } catch {
+      throw new ImageStudioError(
+        400,
+        "linked_endpoint_unavailable",
+        "Linked Direct Model endpoint is missing, disabled, or lacks a valid credential",
+      );
+    }
   }
 
   let produced;
   try {
-    produced = await invokeImageProvider(params, apiKey, deps.fetchImpl ?? fetch);
+    const parsedBase = new URL(effectiveParams.apiBaseUrl);
+    if (!apiKey.trim() && !isLoopbackHostname(parsedBase.hostname)) {
+      throw new ImageStudioError(
+        400,
+        "missing_api_key",
+        "API key is required for non-local image generation endpoints",
+      );
+    }
+    produced = await invokeImageProvider(effectiveParams, apiKey, deps.fetchImpl ?? fetch);
   } catch (error) {
     if (error instanceof ImageStudioError) throw error;
     const msg = error instanceof Error ? error.message : "Image generation request failed";
     throw new ImageStudioError(502, "provider_request_failed", redactSecret(msg, apiKey));
+  } finally {
+    releaseLease?.();
   }
 
   const batchId = crypto.randomUUID();
@@ -559,6 +672,7 @@ export async function generateStudioImages(
     steps: params.steps,
     guidanceScale: params.guidanceScale,
     extraParams: params.extraParams,
+    referenceImageCount: params.referenceImages.length,
   });
 
   const created: ImageStudioItemPublic[] = [];

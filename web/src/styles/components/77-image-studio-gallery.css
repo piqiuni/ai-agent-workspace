@@ -665,3 +665,30 @@
   justify-content: center;
   padding: 6px 0 2px;
 }
+
+/* Wave 4: collapsible templates disclosure */
+.image-studio-templates-details {
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.image-studio-templates-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.image-studio-templates-details[open] .image-studio-templates-summary {
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.image-studio-templates-details .image-studio-templates {
+  border: 0;
+  background: transparent;
+}

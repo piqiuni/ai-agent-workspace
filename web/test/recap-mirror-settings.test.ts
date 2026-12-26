@@ -152,7 +152,8 @@ test('RecapSettingsDrawer enables Direct Model option and embeds mirror/executor
     }),
   );
 
-  assert.match(html, /<option value="direct-model">Direct Model Gateway<\/option>/);
+  assert.doesNotMatch(html, /data-recap-executor-select/);
+  assert.match(html, /data-recap-executor-toggle="direct-model"/);
   assert.match(html, /data-recap-mirror-executor-settings="true"/);
   assert.match(html, /data-recap-cli-model-combobox="true"/);
 });

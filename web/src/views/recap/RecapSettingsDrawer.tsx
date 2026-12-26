@@ -73,24 +73,42 @@ export function RecapSettingsDrawer({
         </button>
       </div>
 
-      <div className="recap-scope-grid">
+      <RecapMirrorAndExecutorSettings
+        draft={draft}
+        onDraftChange={setDraft}
+        hosts={hosts}
+        autoLoad={autoLoad}
+        initialProviderCapabilities={initialProviderCapabilities}
+        initialHostModels={initialHostModels}
+      />
+
+      {draft.executorKind === 'cli-agent' ? (
         <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.executorLabel')}</span>
+          <span className="recap-scope-label">{t('recap.settings.providerLabel')}</span>
           <select
             className="recap-scope-input"
-            data-recap-executor-select="true"
-            value={draft.executorKind}
-            onChange={(e) =>
-              setDraft({ ...draft, executorKind: e.target.value as RecapSettings['executorKind'] })
-            }
+            data-recap-provider-select="true"
+            value={draft.cliProvider}
+            onChange={(e) => {
+              const nextProvider = e.target.value as RecapCliProvider;
+              setDraft({
+                ...draft,
+                cliProvider: nextProvider,
+                cliModel: nextProvider === draft.cliProvider ? draft.cliModel : null,
+              });
+            }}
           >
-            <option value="cli-agent">{t('recap.settings.executorCliAgent')}</option>
-            <option value="direct-model">{t('recap.mirror.executorDirectModel')}</option>
+            {CLI_PROVIDERS.map((provider) => (
+              <option key={provider} value={provider}>{provider}</option>
+            ))}
           </select>
         </label>
+      ) : null}
 
-        {draft.executorKind === 'cli-agent' ? (
-          <>
+      <details className="recap-advanced-details" data-recap-advanced-exec="true">
+        <summary className="recap-advanced-summary">{t('recap.settings.advancedExec')}</summary>
+        <div className="recap-scope-grid">
+          {draft.executorKind === 'cli-agent' ? (
             <label className="recap-scope-field">
               <span className="recap-scope-label">{t('recap.settings.hostLabel')}</span>
               <select
@@ -105,91 +123,64 @@ export function RecapSettingsDrawer({
                 ))}
               </select>
             </label>
+          ) : null}
 
-            <label className="recap-scope-field">
-              <span className="recap-scope-label">{t('recap.settings.providerLabel')}</span>
-              <select
-                className="recap-scope-input"
-                data-recap-provider-select="true"
-                value={draft.cliProvider}
-                onChange={(e) => {
-                  const nextProvider = e.target.value as RecapCliProvider;
-                  setDraft({
-                    ...draft,
-                    cliProvider: nextProvider,
-                    cliModel: nextProvider === draft.cliProvider ? draft.cliModel : null,
-                  });
-                }}
-              >
-                {CLI_PROVIDERS.map((provider) => (
-                  <option key={provider} value={provider}>{provider}</option>
-                ))}
-              </select>
-            </label>
-          </>
-        ) : null}
-
-        <label className="recap-scope-field">
-          <span className="recap-scope-label">{t('recap.settings.timeoutLabel')}</span>
-          <input
-            type="number"
-            min={5}
-            max={600}
-            className="recap-scope-input"
-            data-recap-timeout-input="true"
-            value={Math.round(draft.timeoutMs / 1000)}
-            onChange={(e) => {
-              const sec = Math.max(5, Math.min(600, Math.round(Number(e.target.value) || 120)));
-              setDraft({ ...draft, timeoutMs: sec * 1000 });
-            }}
-          />
-        </label>
-
-        {draft.executorKind === 'cli-agent' ? (
           <label className="recap-scope-field">
-            <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
+            <span className="recap-scope-label">{t('recap.settings.timeoutLabel')}</span>
             <input
-              type="text"
+              type="number"
+              min={5}
+              max={600}
               className="recap-scope-input"
-              placeholder={t('recap.settings.effortPlaceholder')}
-              value={draft.cliEffort ?? ''}
-              onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
+              data-recap-timeout-input="true"
+              value={Math.round(draft.timeoutMs / 1000)}
+              onChange={(e) => {
+                const sec = Math.max(5, Math.min(600, Math.round(Number(e.target.value) || 120)));
+                setDraft({ ...draft, timeoutMs: sec * 1000 });
+              }}
             />
           </label>
-        ) : null}
-      </div>
 
-      <RecapMirrorAndExecutorSettings
-        draft={draft}
-        onDraftChange={setDraft}
-        hosts={hosts}
-        autoLoad={autoLoad}
-        initialProviderCapabilities={initialProviderCapabilities}
-        initialHostModels={initialHostModels}
-      />
+          {draft.executorKind === 'cli-agent' ? (
+            <label className="recap-scope-field">
+              <span className="recap-scope-label">{t('recap.settings.effortLabel')}</span>
+              <input
+                type="text"
+                className="recap-scope-input"
+                placeholder={t('recap.settings.effortPlaceholder')}
+                value={draft.cliEffort ?? ''}
+                onChange={(e) => setDraft({ ...draft, cliEffort: e.target.value || null })}
+              />
+            </label>
+          ) : null}
+        </div>
 
-      <label className="recap-scope-field">
-        <span className="recap-scope-label">{t('recap.settings.promptLabel')}</span>
-        <textarea
-          className="recap-notes-textarea"
-          data-recap-prompt-template="true"
-          value={draft.promptTemplate}
-          onChange={(e) => setDraft({ ...draft, promptTemplate: e.target.value })}
+        <label className="recap-scope-field">
+          <span className="recap-scope-label">{t('recap.settings.promptLabel')}</span>
+          <textarea
+            className="recap-notes-textarea"
+            data-recap-prompt-template="true"
+            value={draft.promptTemplate}
+            onChange={(e) => setDraft({ ...draft, promptTemplate: e.target.value })}
+          />
+        </label>
+      </details>
+
+      <details className="recap-advanced-details" data-recap-advanced-scope="true">
+        <summary className="recap-advanced-summary">{t('recap.settings.advancedScope')}</summary>
+        <RecapScopePicker
+          scope={draft.scope}
+          onScopeChange={(scope) => setDraft({ ...draft, scope })}
+          dateKey={dateKey}
+          onDateKeyChange={onDateKeyChange}
+          timeZone={draft.timeZone}
+          onTimeZoneChange={(timeZone) => setDraft({ ...draft, timeZone })}
+          cutoverHour={draft.cutoverHour}
+          onCutoverHourChange={(cutoverHour) => setDraft({ ...draft, cutoverHour })}
+          hosts={hosts}
+          workspaces={workspaces}
         />
-      </label>
-
-      <RecapScopePicker
-        scope={draft.scope}
-        onScopeChange={(scope) => setDraft({ ...draft, scope })}
-        dateKey={dateKey}
-        onDateKeyChange={onDateKeyChange}
-        timeZone={draft.timeZone}
-        onTimeZoneChange={(timeZone) => setDraft({ ...draft, timeZone })}
-        cutoverHour={draft.cutoverHour}
-        onCutoverHourChange={(cutoverHour) => setDraft({ ...draft, cutoverHour })}
-        hosts={hosts}
-        workspaces={workspaces}
-      />
+      </details>
 
       <div className="recap-meta-row">
         <button

@@ -4,6 +4,7 @@ export const mcpSkills: Record<keyof typeof zhMcpSkills, string> = {
   'settings.group.mcpSkills': 'MCP & Skills',
   'mcpSkills.heading': 'MCP & Skills',
   'mcpSkills.subtitle': 'Safely manage local Codex / Claude MCP server configs and global or project SKILL.md files.',
+  'mcpSkills.extensionsShortcutNote': 'Also accessible directly from Extensions → Skills & MCP in the activity rail.',
   'mcpSkills.tab.mcp': 'MCP Servers',
   'mcpSkills.tab.skills': 'Skills (SKILL.md)',
   'mcpSkills.action.refresh': 'Refresh',

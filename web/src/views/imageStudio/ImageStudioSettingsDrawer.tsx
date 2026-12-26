@@ -8,12 +8,14 @@ import {
   api,
   ApiError,
   type ImageStudioProviderId,
+  type ImageStudioSafeModelEndpoint,
   type ImageStudioSettingsPublic,
 } from '../../lib/api';
 
 export interface ImageStudioSettingsDrawerProps {
   open: boolean;
   settings: ImageStudioSettingsPublic | null;
+  modelEndpoints?: readonly ImageStudioSafeModelEndpoint[];
   onClose: () => void;
   onSaved: (next: ImageStudioSettingsPublic) => void;
 }
@@ -27,6 +29,7 @@ function errorText(cause: unknown, fallback: string): string {
 export function ImageStudioSettingsDrawer({
   open,
   settings,
+  modelEndpoints = [],
   onClose,
   onSaved,
 }: ImageStudioSettingsDrawerProps) {
@@ -34,6 +37,7 @@ export function ImageStudioSettingsDrawer({
   const [provider, setProvider] = useState<ImageStudioProviderId>('openai-compatible');
   const [apiBaseUrl, setApiBaseUrl] = useState('');
   const [model, setModel] = useState('');
+  const [modelEndpointId, setModelEndpointId] = useState<string>('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [clearApiKey, setClearApiKey] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -47,6 +51,7 @@ export function ImageStudioSettingsDrawer({
     setProvider(active);
     setApiBaseUrl(settings.providers[active].apiBaseUrl);
     setModel(settings.providers[active].model);
+    setModelEndpointId(settings.providers[active].modelEndpointId ?? '');
     setApiKeyInput('');
     setClearApiKey(false);
     setNotice('');
@@ -74,6 +79,7 @@ export function ImageStudioSettingsDrawer({
     setProvider(next);
     setApiBaseUrl(settings.providers[next].apiBaseUrl);
     setModel(settings.providers[next].model);
+    setModelEndpointId(settings.providers[next].modelEndpointId ?? '');
     setApiKeyInput('');
     setClearApiKey(false);
     setNotice('');
@@ -91,6 +97,7 @@ export function ImageStudioSettingsDrawer({
         provider,
         apiBaseUrl: apiBaseUrl.trim(),
         model: model.trim(),
+        modelEndpointId: modelEndpointId.trim() || null,
         apiKey: apiKeyInput.trim() || undefined,
         clearApiKey: clearApiKey || undefined,
       });
@@ -144,6 +151,31 @@ export function ImageStudioSettingsDrawer({
             <ShieldCheck size={14} aria-hidden="true" />
             <span>{t('imageStudio.settings.securityNote')}</span>
           </p>
+          <p className="image-studio-security-note" role="note" data-image-studio-credential-guide="true">
+            <span>{t('imageStudio.settings.credentialGuide')}</span>
+          </p>
+
+          <label className="image-studio-field">
+            <span>{t('imageStudio.settings.reuseEndpointLabel')}</span>
+            <select
+              data-image-studio-endpoint-select="true"
+              value={modelEndpointId}
+              onChange={(e) => setModelEndpointId(e.target.value)}
+            >
+              <option value="">{t('imageStudio.settings.reuseEndpointNone')}</option>
+              {modelEndpoints
+                .filter((ep) =>
+                  provider === 'openai-compatible'
+                    ? ep.protocol.startsWith('openai-')
+                    : ep.protocol === 'gemini-generate-content',
+                )
+                .map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.displayName} ({ep.available ? t('imageStudio.settings.endpointReady') : t('imageStudio.settings.endpointUnavailable')})
+                  </option>
+                ))}
+            </select>
+          </label>
 
           <label className="image-studio-field">
             <span>{t('imageStudio.settings.providerLabel')}</span>

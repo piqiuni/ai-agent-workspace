@@ -2,6 +2,7 @@ export const mcpSkills = {
   'settings.group.mcpSkills': 'MCP 与技能',
   'mcpSkills.heading': 'MCP 与技能',
   'mcpSkills.subtitle': '安全管理本机 Codex / Claude 的 MCP 服务器配置，以及全局与项目级 SKILL.md 技能。',
+  'mcpSkills.extensionsShortcutNote': '也可以在左侧「扩展槽位 → Skill 与 MCP」中直接访问此配置。',
   'mcpSkills.tab.mcp': 'MCP 服务器',
   'mcpSkills.tab.skills': 'Skills 技能',
   'mcpSkills.action.refresh': '刷新',

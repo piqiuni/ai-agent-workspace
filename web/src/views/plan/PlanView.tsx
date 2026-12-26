@@ -32,6 +32,7 @@ import { PlanArtifactsTab } from './PlanArtifactsTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
+import { PlanTemplatesModal } from './PlanTemplatesModal';
 import { PlanProgressBar } from './PlanProgressBar';
 import { PlanOkr } from './okr/PlanOkr';
 import { PlanWorkbench, RecentArtifacts } from './workbench/PlanWorkbench';
@@ -114,6 +115,7 @@ export function PlanView({
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
   const [runs, setRuns] = useState<PmRunView[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [createFirst, setCreateFirst] = useState(false);
@@ -424,6 +426,7 @@ export function PlanView({
           void loadProjectData(next.projectId);
         }}
         onReload={() => void loadProjectData(projectId)}
+        onOpenTemplates={projectId ? () => setTemplatesOpen(true) : undefined}
         headerActions={
           <>
             <button
@@ -555,6 +558,7 @@ export function PlanView({
           onDocs={() => setTab('docs')}
           onCreateFirst={() => { setCreateFirst(true); setTab('board'); }}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenTemplates={projectId ? () => setTemplatesOpen(true) : undefined}
           onOpenIntake={projectId ? () => dispatchPmOpenIntake({ projectId, phases: phaseNames }) : undefined}
           onRefresh={projectId ? () => void loadProjectData(projectId) : undefined}
           onClearFilters={clearFilters} />
@@ -638,6 +642,12 @@ export function PlanView({
           initialSelectedDoc={initialData?.selectedDoc ?? null}
         />
       )}
+      <PlanTemplatesModal
+        open={templatesOpen}
+        projectId={projectId}
+        onClose={() => setTemplatesOpen(false)}
+        onApplied={() => void loadProjectData(projectId)}
+      />
         </>
       )}
     </div>

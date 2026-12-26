@@ -37,6 +37,20 @@ export interface ImageStudioProviderSettingsPublic {
   model: string;
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
+  modelEndpointId?: string | null;
+}
+
+export interface ImageStudioSafeModelEndpoint {
+  id: string;
+  displayName: string;
+  protocol: string;
+  available: boolean;
+  models: Array<{ modelId: string }>;
+}
+
+export interface ImageStudioReferenceImageInput {
+  dataUrl: string;
+  name?: string;
 }
 
 export interface ImageStudioSettingsPublic {
@@ -53,6 +67,7 @@ export interface ImageStudioSettingsUpdateRequest {
   model?: string;
   apiKey?: string;
   clearApiKey?: boolean;
+  modelEndpointId?: string | null;
   providers?: Partial<
     Record<
       ImageStudioProviderId,
@@ -61,6 +76,7 @@ export interface ImageStudioSettingsUpdateRequest {
         model?: string;
         apiKey?: string;
         clearApiKey?: boolean;
+        modelEndpointId?: string | null;
       }
     >
   >;
@@ -84,6 +100,7 @@ export interface ImageStudioGenerateRequest {
   steps?: number | null;
   guidanceScale?: number | null;
   extraParams?: Record<string, unknown>;
+  referenceImages?: ImageStudioReferenceImageInput[];
 }
 
 export interface ImageStudioItemPublic {
@@ -106,6 +123,7 @@ export interface ImageStudioItemPublic {
     steps: number | null;
     guidanceScale: number | null;
     extraParams: ImageStudioExtraParams;
+    referenceImageCount?: number;
   };
   filename: string;
   mime: string;

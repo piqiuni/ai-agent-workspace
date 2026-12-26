@@ -9,8 +9,10 @@ import {
   ApiError,
   type ImageStudioCategorySummary,
   type ImageStudioItemPublic,
+  type ImageStudioSafeModelEndpoint,
   type ImageStudioSettingsPublic,
 } from '../../lib/api';
+import { ImageStudioHistoryDetail } from './ImageStudioHistoryDetail';
 import {
   buildGeneratePayload,
   DEFAULT_COMPOSER_DRAFT,
@@ -102,6 +104,8 @@ function archiveFailureMessage(cause: unknown, t: Translator['t']): string {
 export function ImageStudioView() {
   const { t } = useT();
   const [settings, setSettings] = useState<ImageStudioSettingsPublic | null>(null);
+  const [modelEndpoints, setModelEndpoints] = useState<ImageStudioSafeModelEndpoint[]>([]);
+  const [detailItem, setDetailItem] = useState<ImageStudioItemPublic | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [draft, setDraft] = useState<ImageStudioComposerDraft>(DEFAULT_COMPOSER_DRAFT);
@@ -155,6 +159,7 @@ export function ImageStudioView() {
     try {
       const res = await api.imageStudioSettings();
       setSettings(res.settings);
+      setModelEndpoints(res.modelEndpoints ?? []);
       setDraft((prev) =>
         prev.prompt.trim().length > 0 ? prev : draftFromSettings(res.settings),
       );
@@ -624,6 +629,7 @@ export function ImageStudioView() {
           onRefresh={() => void loadItems(0, search, categoryFilter, false)}
           onLoadMore={() => void loadItems(items.length, search, categoryFilter, true)}
           onPreview={(idx) => setLightboxIndex(idx)}
+          onOpenDetail={(item) => setDetailItem(item)}
           onCopyPrompt={(item) => void handleCopyPrompt(item)}
           onReuseParams={handleReuseParams}
           onDelete={(item) => void handleDelete(item)}
@@ -639,6 +645,7 @@ export function ImageStudioView() {
       <ImageStudioSettingsDrawer
         open={settingsOpen}
         settings={settings}
+        modelEndpoints={modelEndpoints}
         onClose={() => setSettingsOpen(false)}
         onSaved={(next) => {
           setSettings(next);
@@ -668,6 +675,13 @@ export function ImageStudioView() {
           onClose={() => setLightboxIndex(null)}
         />
       ) : null}
+
+      <ImageStudioHistoryDetail
+        item={detailItem}
+        onClose={() => setDetailItem(null)}
+        onReuseParams={handleReuseParams}
+        onCopyPrompt={(item) => void handleCopyPrompt(item)}
+      />
     </div>
   );
 }

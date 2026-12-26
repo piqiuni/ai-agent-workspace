@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Blocks,
   Bot,
   MessagesSquare,
   Puzzle,
@@ -48,12 +49,14 @@ import { CatalogStudioTab } from './extensions/CatalogStudioTab';
 import { InstalledPluginsTab } from './extensions/InstalledPluginsTab';
 import { pluginErrorMessage } from './extensions/pluginLabels';
 import type { StatusWidgetProjectionData } from './extensions/StatusWidgetsGrid';
+import { McpSkillsPanel } from '../settings/mcpSkills/McpSkillsPanel';
+import { setPendingSettingsGroup } from '../settings/view';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/35-plugins-collab.css');
 }
 
-export type ExtensionsTabId = 'plugins' | 'catalog' | 'collab';
+export type ExtensionsTabId = 'plugins' | 'catalog' | 'collab' | 'mcp-skills';
 
 const EMPTY_HOSTS: Host[] = [];
 
@@ -183,7 +186,10 @@ export function ExtensionsSlotView({
     return OPTIONAL_BUILTIN_PLUGINS.filter((plugin) => !installedIds.has(plugin.id));
   }, [rawPlugins]);
   const diagnostics: readonly PluginDiagnostic[] = discovery?.diagnostics ?? [];
-  const catalog: readonly PluginCatalogEntry[] = discovery?.catalog ?? [];
+  const catalog: readonly PluginCatalogEntry[] = useMemo(
+    () => (discovery?.catalog ?? []).filter((entry) => entry.id !== MEETINGS_PLUGIN_ID),
+    [discovery?.catalog],
+  );
 
   const enabledCount = useMemo(
     () =>
@@ -405,9 +411,22 @@ export function ExtensionsSlotView({
               {t('shell.collab.readOnlyBadge')}
             </span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            tabIndex={activeTab === 'mcp-skills' ? 0 : -1}
+            aria-selected={activeTab === 'mcp-skills'}
+            className={`plugins-tabs__tab${activeTab === 'mcp-skills' ? ' is-active' : ''}`}
+            data-extensions-tab-button="mcp-skills"
+            onClick={() => setActiveTab('mcp-skills')}
+          >
+            <Blocks size={13} aria-hidden="true" />
+            <span>{t('shell.plugins.tabMcpSkills')}</span>
+          </button>
         </div>
 
-        {activeTab !== 'collab' ? (
+        {activeTab !== 'collab' && activeTab !== 'mcp-skills' ? (
           <div className="plugins-tabs__actions">
             <button
               type="button"
@@ -449,7 +468,27 @@ export function ExtensionsSlotView({
         </div>
       ) : null}
 
-      {activeTab === 'collab' ? (
+      {activeTab === 'mcp-skills' ? (
+        <div className="plugins-mcp-skills-pane" data-testid="extensions-mcp-skills-pane">
+          <div className="plugin-status-banner">
+            <span>{t('shell.plugins.mcpSkillsNote')}</span>
+            {onOpenSettings ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                data-testid="extensions-open-settings-mcp-skills"
+                onClick={() => {
+                  setPendingSettingsGroup('mcp-skills');
+                  onOpenSettings();
+                }}
+              >
+                {t('shell.plugins.openMcpSkillsInSettings')}
+              </button>
+            ) : null}
+          </div>
+          <McpSkillsPanel inExtensions />
+        </div>
+      ) : activeTab === 'collab' ? (
         <CollabRoomPanel
           hosts={hosts}
           onOpenSession={onOpenSession}

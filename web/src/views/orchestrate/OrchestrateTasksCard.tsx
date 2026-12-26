@@ -1,4 +1,4 @@
-import { ArrowUpRight, ListTodo } from 'lucide-react';
+import { ArrowUpRight, ListTodo, Trash2 } from 'lucide-react';
 import type { TaskItem } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import {
@@ -20,6 +20,8 @@ function toneChipClass(tone: ReturnType<typeof taskStateTone>): string {
 export interface OrchestrateTasksCardProps {
   tasks: readonly TaskItem[];
   tasksError: string;
+  clearingFailed?: boolean;
+  onClearFailed?: () => void;
   onOpenTasks: () => void;
   onOpenInbox: () => void;
   onOpenSession: (hostId: string, sessionId: string) => void;
@@ -28,6 +30,8 @@ export interface OrchestrateTasksCardProps {
 export function OrchestrateTasksCard({
   tasks,
   tasksError,
+  clearingFailed = false,
+  onClearFailed,
   onOpenTasks,
   onOpenInbox,
   onOpenSession,
@@ -36,6 +40,7 @@ export function OrchestrateTasksCard({
   const runningTaskCount = tasks.filter(
     (entry) => entry.state === 'running' || entry.state === 'cancel_requested',
   ).length;
+  const failedTaskCount = tasks.filter((entry) => entry.state === 'failed').length;
 
   return (
     <section className="canvas-card" aria-label={t('shell.orchestrate.section.tasks')}>
@@ -48,6 +53,18 @@ export function OrchestrateTasksCard({
           <span className="canvas-chip">
             {t('shell.orchestrate.tasks.count', { running: runningTaskCount, total: tasks.length })}
           </span>
+          {failedTaskCount > 0 && onClearFailed ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={clearingFailed}
+              data-testid="orchestrate-clear-failed-btn"
+              onClick={onClearFailed}
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              <span>{t('shell.orchestrate.tasks.clearFailed', { count: failedTaskCount })}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="button button--small button--ghost"
@@ -95,6 +112,11 @@ export function OrchestrateTasksCard({
                       <span className="orchestrate-tasks-title" title={taskTitle(task, t)}>
                         {taskTitle(task, t)}
                       </span>
+                      {task.state === 'failed' && (task.errorCode || task.errorMessage) ? (
+                        <div className="field-error" data-testid="orchestrate-task-error">
+                          {[task.errorCode, task.errorMessage].filter(Boolean).join(': ')}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <span className="canvas-note">

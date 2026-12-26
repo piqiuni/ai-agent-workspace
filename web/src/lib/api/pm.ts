@@ -193,4 +193,20 @@ export const pmApi = {
     } = {},
   ): Promise<{ result: PmSnapshotResult }> =>
     request(`${pmBase(projectId)}/snapshot`, jsonBody(options)),
+
+  pmTemplatesPreview: (
+    projectId: string,
+    input: { preset?: 'minimal' | 'extended'; templates?: string[] },
+  ): Promise<{
+    templates: string[];
+    files: Array<{ template: string; path: string; action: 'would_create' | 'skipped_exists' | 'conflict'; code: string | null }>;
+    previewDigest: string;
+  }> => request(`${pmBase(projectId)}/templates/preview`, jsonBody(input)),
+
+  pmTemplatesConfirm: (
+    projectId: string,
+    input: { preset?: 'minimal' | 'extended'; templates?: string[]; previewDigest: string },
+  ): Promise<{
+    files: Array<{ path: string; action: 'created' | 'skipped_exists' | 'failed'; code: string | null }>;
+  }> => request(`${pmBase(projectId)}/templates/confirm`, jsonBody(input)),
 };

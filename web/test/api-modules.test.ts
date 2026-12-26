@@ -230,7 +230,7 @@ const EXPECTED_METHODS = [
   'listMcpTokens', 'createMcpToken', 'updateMcpToken', 'revokeMcpToken', 'deleteMcpToken',
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
   'services', 'serviceStatus', 'createService', 'deleteService',
-  'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
+  'listTasks', 'clearFailedTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'taskWorkspaces', 'createTaskWorkspace', 'updateTaskWorkspace', 'deleteTaskWorkspace',
   'updateTaskWorkspaceSession', 'openTaskWorkspaceFolder', 'openHostFolder',
   'taskWorkspaceGitContext', 'changeTaskWorkspaceWorktree',
@@ -279,6 +279,7 @@ const EXPECTED_METHODS = [
   'pmOpenDocumentIndex', 'pmCloseDocumentIndex',
   'projectDefinitionSelection', 'previewProjectDefinitionSource', 'confirmProjectDefinitionSource',
   'createPmItem', 'getPmItem', 'updatePmItem', 'appendPmComment', 'pmWaveCheck', 'pmBootstrap',
+  'pmTemplatesPreview', 'pmTemplatesConfirm',
   'pmSyncSkills', 'pmPrepareIntake', 'pmStartWork', 'pmPromoteToGitHub', 'pmExportSnapshot',
 ];
 

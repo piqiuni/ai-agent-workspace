@@ -8,9 +8,15 @@ import type {
   ImageStudioItemPublic,
   ImageStudioProviderId,
   ImageStudioQuality,
+  ImageStudioReferenceImageInput,
   ImageStudioResponseFormat,
   ImageStudioSettingsPublic,
 } from '../../lib/api';
+import { handleComposerPasteEvent } from '../../components/composer/composerAttachments';
+import {
+  filesToReferenceImages,
+  ImageStudioRefImagesBar,
+} from './ImageStudioRefImagesBar';
 import type { ImageStudioTemplate } from './imageStudioTemplates';
 import {
   isCustomImageStudioTemplate,
@@ -33,6 +39,7 @@ export interface ImageStudioComposerDraft {
   steps: string;
   guidanceScale: string;
   extraParamsJson: string;
+  referenceImages?: ImageStudioReferenceImageInput[];
 }
 
 export const IMAGE_SIZE_PRESETS = [
@@ -196,6 +203,7 @@ export function buildGeneratePayload(
       steps,
       guidanceScale,
       extraParams,
+      ...(draft.referenceImages?.length ? { referenceImages: draft.referenceImages } : {}),
     },
   };
 }
@@ -260,7 +268,15 @@ export function ImageStudioComposer({
   const needsKeyWarning =
     Boolean(settings) &&
     !activeProviderCfg?.apiKeyConfigured &&
+    !activeProviderCfg?.modelEndpointId &&
     !isLoopbackBaseUrl(activeProviderCfg?.apiBaseUrl);
+
+  const attachReferenceFiles = async (files: readonly File[]) => {
+    const result = await filesToReferenceImages(files, draft.referenceImages ?? []);
+    if (result.next.length !== (draft.referenceImages?.length ?? 0)) {
+      onChange({ ...draft, referenceImages: result.next });
+    }
+  };
 
   const handleProviderChange = (nextProvider: ImageStudioProviderId) => {
     const nextModel = settings?.providers[nextProvider]?.model ?? draft.model;
@@ -370,8 +386,23 @@ export function ImageStudioComposer({
           placeholder={t('imageStudio.composer.promptPlaceholder')}
           onChange={(e) => onChange({ ...draft, prompt: e.target.value })}
           onKeyDown={handleKeyDown}
+          onPaste={(event) => {
+            handleComposerPasteEvent(event, (files) => void attachReferenceFiles(files));
+          }}
         />
       </label>
+
+      <ImageStudioRefImagesBar
+        items={draft.referenceImages ?? []}
+        unsupported={draft.provider === 'gemini-imagen'}
+        onAddFiles={(files) => void attachReferenceFiles(files)}
+        onRemove={(idx) =>
+          onChange({
+            ...draft,
+            referenceImages: (draft.referenceImages ?? []).filter((_, i) => i !== idx),
+          })
+        }
+      />
 
       <label className="image-studio-field">
         <span>{t('imageStudio.composer.negativePrompt')}</span>

@@ -63,4 +63,15 @@ export const tasksApi = {
       `/tasks/${encodeURIComponent(taskId)}/operations?${params.toString()}`,
     );
   },
+
+  async clearFailedTasks(hostId?: string): Promise<{
+    ok: boolean;
+    clearedFailures: number;
+    clearedActivity: number;
+  }> {
+    return request('/tasks/clear-failed', {
+      method: 'POST',
+      body: JSON.stringify(hostId ? { hostId } : {}),
+    });
+  },
 };

@@ -11,13 +11,16 @@ import type {
   ImageStudioGenerateRequest,
   ImageStudioGenerateResponse,
   ImageStudioListResponse,
+  ImageStudioSafeModelEndpoint,
   ImageStudioSettingsPublic,
   ImageStudioSettingsUpdateRequest,
 } from './types/imageStudio';
 
 export const imageStudioApi = {
-  imageStudioSettings: (): Promise<{ settings: ImageStudioSettingsPublic }> =>
-    request('/image-studio/settings'),
+  imageStudioSettings: (): Promise<{
+    settings: ImageStudioSettingsPublic;
+    modelEndpoints?: ImageStudioSafeModelEndpoint[];
+  }> => request('/image-studio/settings'),
 
   updateImageStudioSettings: (
     body: ImageStudioSettingsUpdateRequest,

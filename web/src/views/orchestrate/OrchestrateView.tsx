@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
-  BookOpen,
   Bot,
   ChevronDown,
   ChevronRight,
   GitBranch,
   Plus,
   RefreshCw,
-  Search,
 } from 'lucide-react';
 import {
   api,
@@ -29,6 +27,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
 import { NAVIGATE_ACTIVITY_EVENT } from '../../components/composer/AggregateMentionHelpers';
 import { OrchestrateGuidanceCard } from './OrchestrateGuidanceCard';
+import { OrchestrateMemoryCard } from './OrchestrateMemoryCard';
 import { OrchestrateTasksCard } from './OrchestrateTasksCard';
 import { WorkflowPresetsCard } from './WorkflowPresetsCard';
 import { DelegationPresetPanel } from './DelegationPresetPanel';
@@ -118,6 +117,7 @@ export function OrchestrateView({
   const [delegationsError, setDelegationsError] = useState('');
   const [tasks, setTasks] = useState<TaskItem[]>(initialTasks ?? []);
   const [tasksError, setTasksError] = useState('');
+  const [clearingFailed, setClearingFailed] = useState(false);
   const [workers, setWorkers] = useState<CodexWorkerSnapshot[]>(initialWorkers ?? []);
   const [supervisor, setSupervisor] = useState<WorkerSupervisorStatus | null>(null);
   const [workersError, setWorkersError] = useState('');
@@ -209,6 +209,20 @@ export function OrchestrateView({
   }, [reviews]);
 
   const workerStats = useMemo(() => summarizeOrchestrateWorkers(workers), [workers]);
+
+  const handleClearFailedTasks = useCallback(async () => {
+    setClearingFailed(true);
+    try {
+      await api.clearFailedTasks();
+      const refreshed = await api.listTasks({ limit: 50 });
+      setTasks(refreshed.tasks);
+      setTasksError('');
+    } catch (cause) {
+      setTasksError(messageOf(cause, t('shell.orchestrate.tasks.error')));
+    } finally {
+      setClearingFailed(false);
+    }
+  }, [t]);
 
   const showWorkers = activeTab === 'all' || activeTab === 'workers';
   const showDelegations = activeTab === 'all' || activeTab === 'delegations';
@@ -458,6 +472,8 @@ export function OrchestrateView({
           <OrchestrateTasksCard
             tasks={tasks}
             tasksError={tasksError}
+            clearingFailed={clearingFailed}
+            onClearFailed={() => void handleClearFailedTasks()}
             onOpenTasks={onOpenTasks}
             onOpenInbox={onOpenInbox}
             onOpenSession={onOpenSession}
@@ -544,84 +560,14 @@ export function OrchestrateView({
         ) : null}
 
         {showMemory ? (
-          <section className="canvas-card" aria-label={t('shell.orchestrate.section.memory')}>
-            <header className="canvas-card__head">
-              <div className="canvas-card__title-group">
-                <BookOpen size={14} aria-hidden="true" />
-                <h2 className="canvas-card__title">{t('shell.orchestrate.section.memory')}</h2>
-              </div>
-              <div className="canvas-card__actions">
-                {memoryIndex ? (
-                  <span className="canvas-chip">
-                    {t('shell.orchestrate.memory.stats', {
-                      scanned: memoryIndex.totals.workspacesScanned,
-                      matched: memoryIndex.totals.entriesMatched,
-                    })}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  className="button button--small button--ghost"
-                  onClick={onOpenSettings}
-                >
-                  {t('shell.orchestrate.memory.manageInSettings')}
-                </button>
-              </div>
-            </header>
-
-            <p className="canvas-note">{t('shell.orchestrate.memory.intro')}</p>
-
-            <form
-              className="canvas-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void loadMemory(memoryQuery);
-              }}
-            >
-              <input
-                type="search"
-                value={memoryQuery}
-                placeholder={t('shell.orchestrate.memory.searchPlaceholder')}
-                aria-label={t('shell.orchestrate.memory.searchLabel')}
-                onChange={(event) => setMemoryQuery(event.target.value)}
-              />
-              <button type="submit" className="button button--small">
-                <Search size={12} aria-hidden="true" />
-                <span>{t('common.action.refresh')}</span>
-              </button>
-            </form>
-
-            {memoryError ? <div className="field-error">{memoryError}</div> : null}
-
-            {!memoryIndex || memoryIndex.entries.length === 0 ? (
-              <p className="canvas-note">{t('shell.orchestrate.memory.empty')}</p>
-            ) : (
-              <div className="canvas-list">
-                {memoryIndex.entries.slice(0, 8).map((entry) => (
-                  <article className="canvas-row" key={`${entry.workspaceId}:${entry.id}`}>
-                    <div className="canvas-row__main">
-                      <div className="canvas-row__head">
-                        <span className="canvas-row__title">{entry.title}</span>
-                        <span
-                          className={`canvas-chip${
-                            entry.status === 'active' ? ' canvas-chip--ok' : ' canvas-chip--warn'
-                          }`}
-                        >
-                          {entry.status === 'active'
-                            ? t('shell.orchestrate.memory.statusActive')
-                            : t('shell.orchestrate.memory.statusStale')}
-                        </span>
-                      </div>
-                      <p className="canvas-row__meta">
-                        {entry.hostName} · {entry.appliesTo || entry.source}
-                      </p>
-                      {entry.summary ? <p className="canvas-row__meta">{entry.summary}</p> : null}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
+          <OrchestrateMemoryCard
+            memoryIndex={memoryIndex}
+            memoryQuery={memoryQuery}
+            memoryError={memoryError}
+            onQueryChange={setMemoryQuery}
+            onRefresh={(query) => void loadMemory(query)}
+            onOpenSettings={onOpenSettings}
+          />
         ) : null}
       </div>
     </div>
