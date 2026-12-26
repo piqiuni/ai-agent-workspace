@@ -6,7 +6,7 @@ export type TelemetryIntervalSec = 1 | 2 | 5 | 10 | 15 | 30 | 60 | 0;
 export const TELEMETRY_INTERVAL_OPTIONS: readonly TelemetryIntervalSec[] = [
   1, 2, 5, 10, 15, 30, 60, 0,
 ];
-export const TELEMETRY_DEFAULT_INTERVAL_SEC: TelemetryIntervalSec = 15;
+export const TELEMETRY_DEFAULT_INTERVAL_SEC: TelemetryIntervalSec = 10;
 export const TELEMETRY_HIGH_FREQ_WARN_THRESHOLD_SEC = 3;
 
 export function isTelemetryIntervalHighFrequency(intervalSec: TelemetryIntervalSec): boolean {

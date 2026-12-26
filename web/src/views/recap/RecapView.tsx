@@ -485,16 +485,18 @@ export function RecapView({
         </div>
 
         <div className="recap-toolbar-actions">
-          <button
-            type="button"
-            className="recap-btn recap-btn--primary"
-            data-recap-generate-btn="true"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            <span>{generating ? t('recap.view.generating') : generateLabel}</span>
-          </button>
+          {selectedDoc ? (
+            <button
+              type="button"
+              className="recap-btn recap-btn--primary"
+              data-recap-generate-btn="true"
+              disabled={generating}
+              onClick={() => void handleGenerate()}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              <span>{generating ? t('recap.view.generating') : generateLabel}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="recap-btn"
@@ -634,6 +636,7 @@ export function RecapView({
               <button
                 type="button"
                 className="recap-btn recap-btn--primary"
+                data-recap-generate-btn="true"
                 disabled={generating}
                 onClick={() => void handleGenerate()}
               >

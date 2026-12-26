@@ -179,6 +179,389 @@
   background: var(--surface-raised);
 }
 
+/* Issue 623: AGY Claude Round 1 UI Approval Remediation */
+
+/* 7. Tabular numerals for aligned percentages, counts, and scale badges */
+.nodes-metric__value,
+.nodes-clean-gpu-row__val,
+.account-quota-row__pct,
+.settings-range-value,
+.settings-sidebar-scale,
+.ws-rail-card__total-count,
+.ws-rail-card__tabs-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 8. Accent-consistent switches and dimmed disabled sub-options */
+.toggle.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toggle.is-on .toggle-knob {
+  background: var(--on-accent);
+}
+
+.voice-duplex-children {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.voice-duplex-children.is-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.voice-duplex-children.is-disabled input,
+.voice-duplex-children.is-disabled select {
+  opacity: 0.72;
+}
+
+.nodes-hosts-section {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+.nodes-hosts-section .nodes-cli-row {
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: 0;
+  background: transparent;
+  padding-inline: 2px;
+}
+
+.nodes-hosts-section .nodes-cli-row:last-child {
+  border-bottom: 0;
+}
+
+/* 9. Activity Bar single active highlight + hide top-level back arrow on desktop */
+.activity-bar__more.has-active-overflow:not(.is-active) {
+  background: transparent;
+  color: var(--muted);
+}
+
+.activity-bar__more.has-active-overflow:not(.is-active)::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+@media (min-width: 768px) {
+  .activity-canvas-header__back {
+    display: none;
+  }
+}
+
+/* 10. Popover elevation, crisp width, and clamping above footer */
+.settings-quick-popover,
+.activity-more-popover {
+  min-width: 304px;
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-menu-float);
+}
+
+/* 11. Light-mode structural pane dividers */
+:root[data-theme="light"] .activity-bar {
+  border-right: 1px solid var(--line);
+}
+
+:root[data-theme="light"] .rail {
+  border-right: 1px solid var(--line);
+}
+
+:root[data-theme="light"] .workspace-header,
+:root[data-theme="light"] .activity-canvas-header {
+  border-bottom: 1px solid var(--line);
+}
+
+/* 12. Settings uniform compact left navigation and centered content column */
+.settings-group {
+  min-height: 34px;
+  padding: 6px 10px;
+}
+
+.settings-page-content {
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.skin-card {
+  min-height: 64px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.skin-swatches {
+  gap: 4px;
+}
+
+.skin-dot {
+  width: 24px;
+  height: 14px;
+  border-radius: var(--radius-sm);
+}
+
+/* 13. Onboarding centering, completed steps, and compact Quick Resume stats */
+.workbench-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 24px;
+}
+
+.workbench-resume__stats {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.workbench-resume__cli {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.workbench-guide__step--ready .workbench-guide__index {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.workbench-guide__step--ready .workbench-guide__title {
+  color: var(--muted);
+}
+
+/* 14. Workspaces sidebar clean single-line selection & hover-only gear */
+.rail .ws-rail-card.is-selected {
+  border-color: transparent;
+  background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.rail .ws-rail-project-group .task-ws-orphan-head,
+.rail .ws-rail-group-title {
+  margin-top: 10px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.task-ws-item .task-ws-worktree-control {
+  opacity: 0;
+}
+
+.task-ws-item:hover .task-ws-worktree-control,
+.task-ws-item:focus-within .task-ws-worktree-control {
+  opacity: 1;
+}
+
+/* 15. Nodes telemetry offline empty card, spacing & hint badge */
+.nodes-clean-metrics .nodes-clean-metric {
+  border: 0;
+  border-color: transparent;
+}
+
+.nodes-metric__detail--empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nodes-host-offline-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 168px;
+  padding: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.nodes-telemetry-bar__hint--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: help;
+}
+
+/* 16. Device pairing callout alignment */
+.device-pairing-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--surface-recessed);
+}
+
+.device-pairing-callout .device-pairing-note,
+.device-pairing-callout .device-pairing-guidance {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.device-pairing-callout .device-pairing-guidance {
+  padding-left: 16px;
+}
+
+.workbench-resume__cli {
+  display: inline-flex;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: max-content;
+}
+
+/* 17. Recap borderless timeline, disabled buttons, and centered empty state */
+.recap-sidebar {
+  border: 0;
+  border-right: 1px solid var(--line-subtle);
+  border-radius: 0;
+  background: transparent;
+  padding-right: 14px;
+}
+
+.recap-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.recap-empty-card {
+  border: 0;
+  padding: 40px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  min-height: 240px;
+}
+
+/* 18. Project Plan heading hierarchy & selectable radio cards */
+.plan-definition-source__head {
+  align-items: center;
+}
+
+.plan-definition-source__head h3 {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.plan-definition-source__candidate {
+  text-align: left;
+  border-color: var(--line);
+  background: var(--surface-recessed);
+}
+
+.plan-definition-source__candidate.is-active {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.plan-definition-source__candidate.is-unavailable {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.plan-definition-source__card-head,
+.plan-definition-source__host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-definition-source__radio {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+}
+
+.plan-definition-source__radio.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--surface-selected);
+}
+
+/* 19. Image Studio compact chips & 2-line template description clamp */
+.image-studio-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.image-studio-chip[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.image-studio-template-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 20. Orchestrate calm hierarchy */
+[data-testid="orchestrate-view"] .orchestrate-hero__title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+[data-testid="orchestrate-view"] .canvas-card__title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.orchestrate-guidance__title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
 /* 7. Calm guidance card & preset borders in Orchestrate Center */
 .orchestrate-guidance {
   border-color: var(--line-subtle);

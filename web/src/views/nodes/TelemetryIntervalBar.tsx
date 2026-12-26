@@ -196,11 +196,13 @@ export function TelemetryIntervalBar({
         </span>
       ) : !compact ? (
         <span
-          className="nodes-telemetry-bar__hint"
+          className="nodes-telemetry-bar__hint nodes-telemetry-bar__hint--icon"
           data-testid="telemetry-interval-hint"
+          role="note"
           title={t('shell.nodes.telemetry.recommendedHint')}
+          aria-label={t('shell.nodes.telemetry.recommendedHint')}
         >
-          {t('shell.nodes.telemetry.recommendedHint')}
+          ?
         </span>
       ) : null}
     </div>

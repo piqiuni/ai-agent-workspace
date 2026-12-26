@@ -385,11 +385,11 @@ export function ActivityBar({
   const updateMorePosition = useCallback(() => {
     if (typeof window === 'undefined' || !moreButtonRef.current) return;
     const rect = moreButtonRef.current.getBoundingClientRect();
-    const estimatedHeight = 420;
-    const maxTop = Math.max(48, window.innerHeight - Math.min(estimatedHeight, window.innerHeight - 24) - 12);
+    const maxHeight = Math.min(640, window.innerHeight - 64);
+    const maxTop = Math.max(48, window.innerHeight - Math.min(480, maxHeight) - 16);
     setMorePosition({
-      top: Math.round(Math.min(Math.max(48, rect.top), maxTop)),
-      left: Math.round(Math.min(rect.right + 10, Math.max(52, window.innerWidth - 310))),
+      top: Math.round(Math.min(Math.max(48, rect.top - 120), maxTop)),
+      left: Math.round(Math.min(rect.right + 10, Math.max(52, window.innerWidth - 332))),
     });
   }, []);
 
@@ -466,7 +466,11 @@ export function ActivityBar({
         overflow={overflow}
         activeActivity={activeActivity}
         formatShortcut={formatActivityShortcut}
-        style={{ top: `${morePosition.top}px`, left: `${morePosition.left}px` }}
+        style={{
+          top: `${morePosition.top}px`,
+          left: `${morePosition.left}px`,
+          maxHeight: 'calc(100vh - 64px)',
+        }}
         onSelectActivity={onSelectActivity}
         onTogglePin={handleTogglePin}
         onReorderActivities={handleReorderActivities}

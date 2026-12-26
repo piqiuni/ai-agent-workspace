@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { Host, LogicalProject, User } from '../lib/api';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
 import {
@@ -516,17 +516,6 @@ export function SettingsDrawer({
       >
         <header className="settings-head settings-page-head" data-tauri-drag-region="">
           <div className="settings-page-head-left" data-tauri-drag-region="">
-            <button
-              type="button"
-              className="button button--small button--ghost settings-page-back"
-              aria-label={t('settings.page.back')}
-              title={t('settings.page.back')}
-              data-tauri-drag-region="false"
-              onClick={close}
-            >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>{t('settings.page.back')}</span>
-            </button>
             <h2 tabIndex={-1}>{t('settings.title')}</h2>
           </div>
 

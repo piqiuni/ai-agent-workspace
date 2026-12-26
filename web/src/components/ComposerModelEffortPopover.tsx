@@ -71,7 +71,8 @@ export function ComposerModelEffortTrigger({
   onToggle,
 }: ComposerModelEffortTriggerProps) {
   const { t } = useT();
-  const effortLabel = displayEffort || t('composer.display.effortDefault');
+  const effortLabel = displayEffort || '';
+  const ariaEffort = effortLabel || t('composer.display.effortDefault');
 
   return (
     <button
@@ -79,10 +80,10 @@ export function ComposerModelEffortTrigger({
       className={`composer-chip composer-chip--model composer-chip--model-effort${
         open ? ' is-active' : ''
       }`}
-      title={t('composer.modelEffort.ariaLabel', { model: displayModel, effort: effortLabel })}
+      title={t('composer.modelEffort.ariaLabel', { model: displayModel, effort: ariaEffort })}
       aria-label={t('composer.modelEffort.ariaLabel', {
         model: displayModel,
-        effort: effortLabel,
+        effort: ariaEffort,
       })}
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -92,8 +93,12 @@ export function ComposerModelEffortTrigger({
       onClick={onToggle}
     >
       <span className="composer-chip-label">{displayModel}</span>
-      <span className="composer-model-effort__sep" aria-hidden="true">·</span>
-      <span className="composer-chip-effort composer-chip--effort">{effortLabel}</span>
+      {effortLabel ? (
+        <>
+          <span className="composer-model-effort__sep" aria-hidden="true">·</span>
+          <span className="composer-chip-effort composer-chip--effort">{effortLabel}</span>
+        </>
+      ) : null}
       {open ? (
         <ChevronUp size={12} aria-hidden="true" />
       ) : (

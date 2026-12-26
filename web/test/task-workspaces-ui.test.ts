@@ -287,8 +287,7 @@ test('WorkspaceOnlyRail renders Project -> Task Workspaces hierarchy with tags, 
   assert.match(html, /data-context-type="task-workspace"/);
   assert.match(html, /查看/);
   assert.match(html, /独立分支修复/);
-  assert.match(html, /feat\/fix-166/);
-  assert.match(html, /2 个对话/);
+  assert.match(html, /2 个会话/);
   assert.match(html, /task-ws-archive-toggle/);
   // Archived task workspace is hidden from active list by default
   assert.doesNotMatch(html, /已归档工作区/);

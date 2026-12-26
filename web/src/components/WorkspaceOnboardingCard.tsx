@@ -88,21 +88,21 @@ export function WorkspaceOnboardingCard({
 
         <div className="workbench-resume__status">
           <div className="workbench-resume__status-copy">
-            <span
-              className={`workbench-resume__cli workbench-resume__cli--${cliProbe.status}`}
-            >
-              {cliProbe.status === 'checking' ? (
-                <Spinner size={12} />
-              ) : cliProbe.status === 'ready' ? (
-                <CheckCircle2 size={13} aria-hidden="true" />
-              ) : null}
-              <span>{cliProbe.detail}</span>
-            </span>
-            <span className="workbench-guide__detail">
+            <span className="workbench-resume__stats">
               {t('workspace.onboarding.stats', {
                 hosts: hostCount,
                 sessions: visibleSessionCount,
               })}
+            </span>
+            <span
+              className={`workbench-resume__cli workbench-resume__cli--${cliProbe.status}`}
+            >
+              {cliProbe.status === 'checking' ? (
+                <Spinner size={11} />
+              ) : cliProbe.status === 'ready' ? (
+                <CheckCircle2 size={12} aria-hidden="true" />
+              ) : null}
+              <span>{cliProbe.detail}</span>
             </span>
           </div>
           <div className="workbench-resume__actions">
@@ -301,23 +301,33 @@ export function WorkspaceOnboardingCard({
             'workbench-guide__step workbench-guide__step--' + cliProbe.status
           }
         >
-          <span className="workbench-guide__index" aria-hidden="true">1</span>
+          <span className="workbench-guide__index" aria-hidden="true">
+            {cliProbe.status === 'ready' ? <CheckCircle2 size={14} /> : '1'}
+          </span>
           <div className="workbench-guide__copy">
             <span className="workbench-guide__title">{t('workspace.onboarding.detectCli')}</span>
             <span className="workbench-guide__detail">{cliProbe.detail}</span>
           </div>
-          <button
-            type="button"
-            className="button button--small"
-            disabled={cliProbe.status === 'checking'}
-            onClick={onCheckCli}
-          >
-            {cliProbe.status === 'checking' ? <Spinner /> : null}
-            {t('workspace.onboarding.checkCli')}
-          </button>
+          {cliProbe.status === 'ready' ? null : (
+            <button
+              type="button"
+              className="button button--small"
+              disabled={cliProbe.status === 'checking'}
+              onClick={onCheckCli}
+            >
+              {cliProbe.status === 'checking' ? <Spinner /> : null}
+              {t('workspace.onboarding.checkCli')}
+            </button>
+          )}
         </li>
-        <li className="workbench-guide__step">
-          <span className="workbench-guide__index" aria-hidden="true">2</span>
+        <li
+          className={`workbench-guide__step${
+            hostCount > 0 ? ' workbench-guide__step--ready' : ''
+          }`}
+        >
+          <span className="workbench-guide__index" aria-hidden="true">
+            {hostCount > 0 ? <CheckCircle2 size={14} /> : '2'}
+          </span>
           <div className="workbench-guide__copy">
             <span className="workbench-guide__title">{t('workspace.onboarding.addProject')}</span>
             <span className="workbench-guide__detail">
@@ -329,7 +339,7 @@ export function WorkspaceOnboardingCard({
           </div>
           <button
             type="button"
-            className="button button--small"
+            className={`button button--small${hostCount > 0 ? ' button--ghost' : ''}`}
             onClick={onAddHost}
           >
             {t('workspace.onboarding.addHost')}

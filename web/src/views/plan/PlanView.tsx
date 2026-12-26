@@ -391,6 +391,7 @@ export function PlanView({
           projectId={projectId}
           projectName={projects.find((project) => project.id === projectId)?.name ?? ''}
           selection={definitionSelection}
+          hosts={hosts}
           onConfirmed={() => void loadProjectData(projectId)}
         />
       ) : (

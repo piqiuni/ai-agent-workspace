@@ -423,7 +423,7 @@ test('ghost Untitled session / 未命名会话 tabs are suppressed on empty star
     }),
   );
   assert.doesNotMatch(sessionTabBarHtml, /未命名会话/);
-  assert.match(sessionTabBarHtml, /当前工作区暂无已打开的对话标签/);
+  assert.match(sessionTabBarHtml, /没有打开的标签/);
   setLocale('en-US');
 });
 

@@ -70,9 +70,6 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
 
           <div className="settings-pref-row">
             <span className="settings-pref-label">{t('settings.general.trayAlerts')}</span>
-            <span className="settings-pref-state">
-              {snapshot.attentionMuted ? t('settings.general.muted') : t('settings.general.on')}
-            </span>
             <button
               type="button"
               className={`toggle${snapshot.attentionMuted ? '' : ' is-on'}`}

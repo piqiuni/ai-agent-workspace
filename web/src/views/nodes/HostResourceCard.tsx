@@ -97,9 +97,15 @@ function CliProviderRow({
   const providerLabel = PROVIDER_AUTH_LABELS[row.provider];
   const failed = phase === 'timeout' || phase === 'error' || phase === 'skipped';
   const lastSuccessAt = providerJobLastSuccessAt(row, job);
-  let meta = row.cachedAt
-    ? t('shell.nodes.hosts.cliUpdated', { time: formatRelative(row.cachedAt) })
-    : t('settings.providerAuth.notChecked');
+  const uncheckedOnly =
+    phase === 'idle' &&
+    !row.cachedAt &&
+    (row.availability === null || row.availability === 'unknown');
+  let meta = uncheckedOnly
+    ? ''
+    : row.cachedAt
+      ? t('shell.nodes.hosts.cliUpdated', { time: formatRelative(row.cachedAt) })
+      : t('settings.providerAuth.notChecked');
   if (phase === 'loading') {
     meta = t('shell.nodes.hosts.cliProbeChecking', { provider: providerLabel, elapsed });
   } else if (phase === 'timeout') {
@@ -132,11 +138,13 @@ function CliProviderRow({
           </span>
           {row.version ? <span className="nodes-cli-row__version">{row.version}</span> : null}
         </div>
-        <div className="nodes-cli-row__meta" title={title}>
-          {busy ? <Spinner size={10} /> : null}
-          {failed && !busy ? <AlertTriangle size={11} aria-hidden="true" /> : null}
-          <span>{meta}</span>
-        </div>
+        {meta ? (
+          <div className="nodes-cli-row__meta" title={title}>
+            {busy ? <Spinner size={10} /> : null}
+            {failed && !busy ? <AlertTriangle size={11} aria-hidden="true" /> : null}
+            <span>{meta}</span>
+          </div>
+        ) : null}
       </div>
       <div className="nodes-cli-row__actions">
         {busy && onSkip ? (
@@ -382,7 +390,16 @@ export function HostResourceCard({
       ? 'loading'
       : cliState?.phase ?? (cliGroup ? 'success' : 'loading');
   const cliProviders = cliGroup?.providers ?? [];
-  const unavailableProviders = cliProviders.filter((row) => row.availability !== 'available');
+  const isHostOffline = enabled && hostStatus === 'offline';
+  const unavailableProviders = cliProviders.filter(
+    (row) =>
+      row.availability !== 'available' &&
+      row.availability !== null &&
+      row.availability !== 'unknown',
+  );
+  const allProvidersUnchecked =
+    cliProviders.length > 0 &&
+    cliProviders.every((row) => row.availability === null || row.availability === 'unknown');
   const unavailableLabel =
     unavailableProviders.length > 0
       ? t('settings.providerAuth.unavailableSummary', {
@@ -390,8 +407,11 @@ export function HostResourceCard({
             .map((row) => PROVIDER_AUTH_LABELS[row.provider])
             .join(' · '),
         })
-      : null;
+      : allProvidersUnchecked && !isHostOffline
+        ? t('settings.providerAuth.notCheckedSummary')
+        : null;
   const cliHeaderNote = cliFeedback || unavailableLabel;
+  const kindChipLabel = host.kind === 'ssh' ? 'SSH' : null;
   const anyProviderBusy =
     cliBusy ||
     cliProviders.some((row) => cliProviderStates?.[row.provider]?.phase === 'loading');
@@ -415,7 +435,9 @@ export function HostResourceCard({
                 {host.name}
               </span>
             </span>
-            <span className="canvas-chip nodes-host-card__kind">{host.kind}</span>
+            {kindChipLabel ? (
+              <span className="canvas-chip nodes-host-card__kind">{kindChipLabel}</span>
+            ) : null}
           </div>
         </div>
 
@@ -468,6 +490,7 @@ export function HostResourceCard({
         </div>
       </header>
 
+      {isHostOffline && !sample && probePhase === 'idle' ? null : (
       <div
         className={`nodes-host-probe-line nodes-host-probe-line--${probeTone}`}
         data-nodes-probe-state={host.id}
@@ -525,11 +548,20 @@ export function HostResourceCard({
           ) : null}
         </div>
       </div>
+      )}
 
       <div className="nodes-host-card__metrics" aria-label={t('shell.nodes.hosts.resourceSection')}>
-        <HostCardMetrics sample={sample} metrics={metrics} />
+        {isHostOffline && !sample ? (
+          <div className="nodes-host-offline-empty" data-nodes-offline-empty={host.id}>
+            <CircleSlash size={18} aria-hidden="true" />
+            <span>{trouble ? trouble.detail : t('settings.hosts.statusOffline')}</span>
+          </div>
+        ) : (
+          <HostCardMetrics sample={sample} metrics={metrics} />
+        )}
       </div>
 
+      {isHostOffline && !sample ? null : (
       <section
         className={`nodes-host-telemetry nodes-host-telemetry--${telemetryPhase}`}
         data-nodes-telemetry-footer={host.id}
@@ -594,7 +626,9 @@ export function HostResourceCard({
           </div>
         </div>
       </section>
+      )}
 
+      {isHostOffline && !sample ? null : (
       <section className="nodes-host-clis" data-nodes-cli-section={host.id}>
         <div className="nodes-host-section__head">
           <span className="nodes-host-section__title">{t('shell.nodes.hosts.cliSection')}</span>
@@ -605,7 +639,7 @@ export function HostResourceCard({
           >
             {cliHeaderNote}
           </span>
-          {enabled && cliGroup ? (
+          {enabled && !isHostOffline && cliGroup ? (
             <button
               type="button"
               className="button button--small button--ghost"
@@ -624,7 +658,16 @@ export function HostResourceCard({
         </div>
 
         <div className="nodes-cli-list" data-nodes-cli-state={cliMatrixPhase}>
-          {cliProviders.length > 0 ? (
+          {isHostOffline ? (
+            <div className="nodes-cli-row nodes-cli-row--empty">
+              <div className="nodes-cli-row__body">
+                <div className="nodes-cli-row__meta">
+                  <CircleSlash size={12} aria-hidden="true" />
+                  <span>{t('settings.hosts.statusOffline')}</span>
+                </div>
+              </div>
+            </div>
+          ) : cliProviders.length > 0 ? (
             cliProviders.map((row) => (
               <CliProviderRow
                 key={`${host.id}:${row.provider}`}
@@ -676,10 +719,11 @@ export function HostResourceCard({
           )}
         </div>
       </section>
+      )}
 
       <footer className="nodes-clean-foot">
         <div className="nodes-clean-foot__actions">
-          {trouble ? (
+          {trouble && !(isHostOffline && !sample) ? (
             <span className="canvas-chip canvas-chip--warn nodes-clean-trouble" title={trouble.detail}>
               {trouble.label}
             </span>

@@ -168,6 +168,7 @@ export interface SessionsResponse {
 }
 
 export interface SessionIndexResponse extends SessionsResponse {
+  total?: number;
   warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
 }
 

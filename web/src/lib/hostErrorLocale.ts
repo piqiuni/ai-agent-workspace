@@ -37,6 +37,10 @@ const HOST_ERROR_PATTERNS: readonly HostErrorPattern[] = [
     key: 'settings.hosts.err.connectionClosed',
   },
   {
+    pattern: /app-server exited\s*\(code=\d+,\s*signal=\w+\)/i,
+    key: 'settings.hosts.err.connectionClosed',
+  },
+  {
     pattern: /ssh transport could not start on the gateway/i,
     key: 'settings.hosts.err.sshClientStart',
   },

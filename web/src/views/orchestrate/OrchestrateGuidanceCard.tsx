@@ -104,7 +104,7 @@ export function OrchestrateGuidanceCard({
               <div className="orchestrate-starter-card__foot">
                 <button
                   type="button"
-                  className="button button--small button--ghost"
+                  className="button button--small"
                   data-orchestrate-starter-action={id}
                   onClick={() => onApplyTemplate(preset)}
                 >
@@ -132,7 +132,7 @@ export function OrchestrateGuidanceCard({
           <div className="orchestrate-starter-card__foot">
             <button
               type="button"
-              className="button button--small button--accent"
+              className="button button--small"
               data-orchestrate-starter-action="interactive-chat"
               onClick={onOpenChatDelegation}
             >

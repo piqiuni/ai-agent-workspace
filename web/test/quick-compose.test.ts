@@ -273,7 +273,7 @@ test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render c
   );
   assert.match(viewHtml, /quick-compose--compact/);
   assert.match(viewHtml, /data-qw-mode="temporary"/);
-  assert.match(viewHtml, /data-qw-tabbar="true"/);
+  assert.doesNotMatch(viewHtml, /data-qw-tabbar="true"/);
   assert.match(viewHtml, /data-qw-popover-anchor="true"/);
   assert.match(viewHtml, /data-qw-project-trigger="true"/);
   assert.match(viewHtml, /composer-model-effort-trigger/);

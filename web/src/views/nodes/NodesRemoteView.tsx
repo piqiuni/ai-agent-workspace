@@ -605,7 +605,7 @@ export function NodesRemoteView({
   return (
     <div className="activity-canvas-stack">
       <section
-        className="canvas-card"
+        className="canvas-card nodes-hosts-section"
         aria-label={t('shell.nodes.section.hosts')}
       >
         <header className="canvas-card__head">

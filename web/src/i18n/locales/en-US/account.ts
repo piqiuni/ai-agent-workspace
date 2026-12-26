@@ -9,6 +9,9 @@ export const account = {
   'account.profile.currentPassword': 'Current password',
   'account.profile.newPassword': 'New password',
   'account.profile.confirmPassword': 'Confirm new password',
+  'account.profile.currentPasswordPlaceholder': 'Enter current password',
+  'account.profile.newPasswordPlaceholder': 'At least 8 characters',
+  'account.profile.confirmPasswordPlaceholder': 'Re-enter new password',
   'account.profile.passwordMismatch': 'New passwords do not match',
   'account.profile.passwordTooShort': 'New password must be at least 8 characters',
   'account.profile.passwordUpdated': 'Password updated',
@@ -21,7 +24,7 @@ export const account = {
   'account.github.purposeNote':
     'Optional identity-only sign-in & avatar sync (requests read:user only). NOT used for Git repos, Issues/PRs, Host connections, or CLI auth. You do not need to configure GitHub to use Sovrel with your local password.',
   'account.github.securityNote':
-    'Device Flow needs no public callback domain and works on localhost/LAN desktops. Device codes and temporary tokens stay strictly in server memory and are never persisted or exposed to the browser.',
+    'Device Flow needs no public callback domain and works on localhost/LAN desktops; temporary authorization codes stay in memory only and are never written to disk.',
   'account.github.linkedTitle': 'Linked GitHub account',
   'account.github.linkedAt': 'Linked {time}',
   'account.github.unlink': 'Unlink',

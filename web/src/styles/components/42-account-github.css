@@ -21,10 +21,10 @@
   align-items: flex-start;
   gap: 9px;
   padding: 10px 12px;
-  border: 1px solid var(--ok-border);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
-  background: var(--ok-surface);
-  color: var(--ok-text);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
   font-size: var(--fs-xs);
   line-height: 1.5;
 }
@@ -32,7 +32,7 @@
 .account-security-banner svg {
   flex: none;
   margin-top: 2px;
-  color: var(--ok-text);
+  color: var(--muted);
 }
 
 .account-pill {

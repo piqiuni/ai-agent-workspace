@@ -207,22 +207,21 @@ export function ImageStudioTemplates({
                   <span className="image-studio-template-icon" aria-hidden="true">
                     <Sparkles size={14} />
                   </span>
-                  <span className="image-studio-template-tag">
-                    {t('imageStudio.templates.builtIn')}
-                  </span>
                 </span>
                 <span className="image-studio-template-name">{t(template.titleKey)}</span>
                 <span className="image-studio-template-description">
                   {t(template.descriptionKey)}
                 </span>
-                <span className="image-studio-template-meta">
-                  <span>
-                    {count > 0
-                      ? t('imageStudio.templates.resultCount', { count: String(count) })
-                      : t('imageStudio.templates.noResults')}
+                {count > 0 || resolution ? (
+                  <span className="image-studio-template-meta">
+                    {count > 0 ? (
+                      <span>
+                        {t('imageStudio.templates.resultCount', { count: String(count) })}
+                      </span>
+                    ) : null}
+                    {resolution ? <span>{resolution}</span> : null}
                   </span>
-                  {resolution ? <span>{resolution}</span> : null}
-                </span>
+                ) : null}
               </button>
             );
           })}

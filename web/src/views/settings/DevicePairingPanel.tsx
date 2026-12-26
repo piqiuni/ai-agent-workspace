@@ -111,7 +111,7 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
                 </p>
               ) : (
                 snapshot.hosts.map((host) => (
-                  <label className="device-pairing-option" key={host.id}>
+                  <label className="device-pairing-option" key={host.id} title={host.id}>
                     <input
                       type="checkbox"
                       checked={pairingScopeHasEntry(snapshot.pairingScope, {
@@ -124,7 +124,6 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
                     />
                     <span className="device-pairing-option-text">
                       <span>{host.name}</span>
-                      <code>{host.id}</code>
                     </span>
                   </label>
                 ))
@@ -147,7 +146,6 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
                   />
                   <span className="device-pairing-option-text">
                     <span>{PROVIDER_AUTH_LABELS[provider]}</span>
-                    <code>{provider}</code>
                   </span>
                 </label>
               ))}
@@ -225,11 +223,13 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
               {t('settings.security.pairingEmpty')}
             </div>
           )}
-          <p className="device-pairing-note">{pairingNote}</p>
-          <ul className="device-pairing-guidance">
-            <li>{t('settings.security.pairingGuidanceCode')}</li>
-            <li>{t('settings.security.pairingGuidanceExposure')}</li>
-          </ul>
+          <div className="device-pairing-callout">
+            <p className="device-pairing-note">{pairingNote}</p>
+            <ul className="device-pairing-guidance">
+              <li>{t('settings.security.pairingGuidanceCode')}</li>
+              <li>{t('settings.security.pairingGuidanceExposure')}</li>
+            </ul>
+          </div>
           {visibleWarnings.length > 0 ? (
             <ul className="device-pairing-warnings">
               {visibleWarnings.map((warning) => (

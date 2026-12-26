@@ -54,7 +54,12 @@ export function describeDevicePairingView(
     rows: [
       {
         label: t ? t('common.label.state') : 'State',
-        value: descriptor.state,
+        value:
+          descriptor.state === 'pending_confirmation'
+            ? t ? t('settings.security.pairingPending') : 'Pending confirmation'
+            : descriptor.state === 'blocked'
+              ? t ? t('settings.security.pairingBlocked') : 'Blocked'
+              : descriptor.state,
         tone: descriptor.state === 'pending_confirmation' ? 'warn' : 'muted',
       },
       {
@@ -86,7 +91,7 @@ export function describeDevicePairingView(
           descriptor.exposure.publicBindCreated ||
           descriptor.exposure.entrypoint !== 'none'
             ? descriptor.exposure.entrypoint
-            : 'none',
+            : t ? t('settings.security.entrypointNone') : 'none',
         tone:
           descriptor.exposure.publicBindCreated ||
           descriptor.exposure.entrypoint !== 'none'

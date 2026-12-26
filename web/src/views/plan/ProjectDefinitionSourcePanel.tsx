@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AlertTriangle, Check, FileSearch, RefreshCw } from 'lucide-react';
 import {
   api,
+  type Host,
   type ProjectDefinitionCandidate,
   type ProjectDefinitionSelection,
   type ProjectDefinitionSourcePreview,
@@ -9,6 +10,7 @@ import {
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { Spinner } from '../../components/ui';
+import { HostStatusDot } from '../../components/HostStatusDot';
 
 function sourceLabel(source: ProjectDefinitionCandidate['source'], t: ReturnType<typeof useT>['t']): string {
   if (source === 'project-v2') return t('pm.definition.sourceProjectV2');
@@ -17,18 +19,27 @@ function sourceLabel(source: ProjectDefinitionCandidate['source'], t: ReturnType
   return t('pm.definition.sourceUnknown');
 }
 
+function kindLabel(kind: string, t: ReturnType<typeof useT>['t']): string {
+  if (kind === 'checkout') return t('pm.definition.kindCheckout');
+  if (kind === 'worktree') return t('pm.definition.kindWorktree');
+  return kind;
+}
+
 export function ProjectDefinitionSourcePanel({
   projectId,
   projectName,
   selection,
+  hosts = [],
   onConfirmed,
 }: {
   projectId: string;
   projectName: string;
   selection: ProjectDefinitionSelection;
+  hosts?: readonly Host[];
   onConfirmed: () => void;
 }) {
   const { t } = useT();
+  const hostById = new Map(hosts.map((host) => [host.id, host]));
   const [workspaceId, setWorkspaceId] = React.useState('');
   const [preview, setPreview] = React.useState<ProjectDefinitionSourcePreview | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -98,20 +109,39 @@ export function ProjectDefinitionSourcePanel({
         <div className="plan-definition-source__candidates" role="radiogroup">
           {selection.candidates.map((candidate) => {
             const active = candidate.workspaceId === workspaceId;
+            const matchedHost = hostById.get(candidate.hostId);
+            const hostName = matchedHost?.name ?? candidate.hostId.slice(0, 8);
             return (
               <button
                 type="button"
                 role="radio"
                 key={candidate.workspaceId}
                 aria-checked={active}
-                className={`plan-definition-source__candidate${active ? ' is-active' : ''}`}
+                disabled={!candidate.available}
+                title={candidate.workspaceId}
+                className={`plan-definition-source__candidate${active ? ' is-active' : ''}${!candidate.available ? ' is-unavailable' : ''}`}
                 data-definition-workspace={candidate.workspaceId}
                 onClick={() => choose(candidate)}
               >
-                <strong>{candidate.label}</strong>
-                <span>{candidate.workspaceId}</span>
-                <span>{t('pm.definition.host')}: {candidate.hostId}</span>
-                <span>{t('pm.definition.kind')}: {candidate.kind}</span>
+                <span className="plan-definition-source__card-head">
+                  <span
+                    className={`plan-definition-source__radio${active ? ' is-checked' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <strong>{candidate.label}</strong>
+                </span>
+                <span className="plan-definition-source__host" title={candidate.hostId}>
+                  {matchedHost ? (
+                    <HostStatusDot
+                      status={matchedHost.enabled === false ? 'disabled' : matchedHost.status}
+                      hostName={matchedHost.name}
+                      size="sm"
+                    />
+                  ) : null}
+                  <span>{hostName}</span>
+                  <span>·</span>
+                  <span>{kindLabel(candidate.kind, t)}</span>
+                </span>
                 <span>{t('pm.definition.branch')}: {candidate.branch || t('pm.definition.noBranch')}</span>
                 <span>{sourceLabel(candidate.source, t)}</span>
                 <span className={candidate.available ? 'is-ready' : 'is-warning'}>

@@ -97,11 +97,11 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     ? [providerFilter as ProviderId]
     : [...PROVIDER_IDS];
   const workspaces = listWorkspaces(user.id);
-  const { sessions, warnings } = await discoverIndexedSessions(user.id, {
+  const { sessions, total, warnings } = await discoverIndexedSessions(user.id, {
     providers, hosts, workspaces, query, archiveFilter, statusFilter, projectFilter,
     ephemeralFilter, limit, fresh,
   });
-  res.json({ sessions, nextCursor: null, warnings });
+  res.json({ sessions, total, nextCursor: null, warnings });
 });
 
 /**

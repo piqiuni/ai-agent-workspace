@@ -14,6 +14,9 @@
 
 .quick-compose--expanded {
   gap: 9px;
+  min-height: 100vh;
+  height: 100vh;
+  box-sizing: border-box;
 }
 
 /* Header: tighter height, calm pill actions, host status context pill */
@@ -135,6 +138,12 @@
   border-color: var(--line-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-recessed);
+}
+
+.quick-compose--expanded .quick-window__drawer {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 
 .quick-compose__search {
@@ -438,8 +447,8 @@
 .quick-window__bootstrap-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--danger-border);
   background: var(--danger-soft);
@@ -485,6 +494,58 @@
   color: var(--text);
 }
 
+.quick-window__bootstrap-details {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.quick-compose:has(.quick-window__bootstrap-card) {
+  padding: 8px 12px 16px;
+  gap: 6px;
+}
+
+.quick-compose:has(.quick-window__bootstrap-card) .quick-compose__editor {
+  padding: 8px 10px 8px;
+  gap: 6px;
+}
+
+.quick-compose:has(.quick-window__bootstrap-card) .quick-compose__editor textarea {
+  min-height: 28px;
+  padding: 2px 2px;
+}
+
+.quick-window__bootstrap-details summary {
+  cursor: pointer;
+  color: var(--danger-text);
+}
+
+.quick-window__bootstrap-details code {
+  display: block;
+  margin-top: 3px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.quick-window__transcript:has(.quick-window__transcript-empty) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.quick-compose--expanded .quick-window__transcript-empty {
+  padding: 28px 24px;
+}
+
+:root[data-theme="light"] .quick-compose {
+  border-color: var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu-float);
+}
+
 .quick-window__picker {
   border-color: var(--line-strong);
   border-radius: var(--radius-lg);
@@ -516,17 +577,18 @@
 
 @media (max-height: 260px) {
   .quick-compose {
-    padding: 6px 10px 8px;
-    gap: 5px;
+    padding: 8px 12px 14px;
+    gap: 6px;
   }
 
   .quick-compose__editor {
-    padding: 7px 10px 6px;
-    gap: 5px;
+    padding: 8px 10px 8px;
+    gap: 6px;
   }
 
   .quick-compose__editor textarea {
-    padding: 2px;
-    height: clamp(38px, calc(100dvh - 148px), 68px);
+    padding: 2px 4px;
+    min-height: 44px;
+    height: clamp(44px, calc(100dvh - 132px), 78px);
   }
 }

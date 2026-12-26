@@ -511,17 +511,18 @@ function probeLabel(
  * if the last response said `fresh`. Null expiry keeps the reported status.
  */
 export function effectiveTelemetryStatus(
-  telemetry: Pick<HostTelemetry, 'status' | 'expiresAt'> | null | undefined,
+  telemetry: Pick<HostTelemetry, 'status' | 'expiresAt' | 'sampledAt'> | null | undefined,
   now = Date.now(),
   graceMs = 0,
 ): string | null {
   if (!telemetry) return null;
-  if (
-    telemetry.status === 'fresh' &&
-    telemetry.expiresAt !== null &&
-    telemetry.expiresAt + graceMs <= now
-  ) {
-    return 'stale';
+  if (telemetry.status === 'fresh') {
+    if (telemetry.expiresAt !== null && telemetry.expiresAt + graceMs <= now) {
+      return 'stale';
+    }
+    if (telemetry.sampledAt !== null && now - telemetry.sampledAt > Math.max(30_000, graceMs)) {
+      return 'stale';
+    }
   }
   return telemetry.status;
 }

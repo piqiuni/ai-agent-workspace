@@ -292,7 +292,7 @@ test('SettingsDrawer renders full-page center with 5 skins, typography controls,
     );
 
     assert.match(generalHtml, /data-settings-layout="fullpage"/);
-    assert.match(generalHtml, /settings-page-back/);
+    assert.doesNotMatch(generalHtml, /settings-page-back/);
     assert.match(generalHtml, /settings-page-search/);
     for (const skin of THEME_SKINS) {
       assert.match(generalHtml, new RegExp(`data-skin-option="${skin.value}"`));

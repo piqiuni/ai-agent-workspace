@@ -136,9 +136,6 @@ export function VoiceSettingsPanel({
       <form className="voice-settings-card" onSubmit={(e) => void handleSave(e)}>
         <div className="settings-pref-row">
           <span className="settings-pref-label">{t('settings.voice.enableLabel')}</span>
-          <span className="settings-pref-state">
-            {draft.enabled ? t('settings.general.on') : t('settings.general.off')}
-          </span>
           <button
             type="button"
             className={`toggle${draft.enabled ? ' is-on' : ''}`}
@@ -156,6 +153,10 @@ export function VoiceSettingsPanel({
           <ShieldCheck size={12} aria-hidden="true" /> {t('settings.voice.privacyNote')}
         </p>
 
+        <fieldset
+          className={`voice-duplex-children${draft.enabled ? '' : ' is-disabled'}`}
+          disabled={!draft.enabled}
+        >
         <div className="voice-settings-grid">
           <label className="voice-settings-field">
             <span>{t('settings.voice.backendLabel')}</span>
@@ -299,6 +300,8 @@ export function VoiceSettingsPanel({
             ) : null}
           </>
         ) : null}
+
+        </fieldset>
 
         {error ? <div className="git-wt-error" role="alert">{error}</div> : null}
         {notice ? <div className="git-wt-notice" role="status">{notice}</div> : null}

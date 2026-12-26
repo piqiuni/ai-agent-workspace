@@ -54,8 +54,8 @@ export interface SettingsPopoverPosition {
   maxHeight: number;
 }
 
-const POPOVER_WIDTH_PX = 272;
-const VIEWPORT_MARGIN_PX = 8;
+const POPOVER_WIDTH_PX = 304;
+const VIEWPORT_MARGIN_PX = 14;
 const TRIGGER_GAP_PX = 8;
 
 /**
@@ -73,8 +73,9 @@ export function computeSettingsPopoverPosition(
     Math.min(Math.max(VIEWPORT_MARGIN_PX, triggerRect.right + TRIGGER_GAP_PX), maxLeft),
   );
   const rawBottom = viewport.height - triggerRect.bottom;
-  const maxBottom = Math.max(VIEWPORT_MARGIN_PX, viewport.height - 120);
-  const bottom = Math.round(Math.min(Math.max(VIEWPORT_MARGIN_PX, rawBottom), maxBottom));
+  const minBottom = viewport.height >= 640 ? 44 : VIEWPORT_MARGIN_PX;
+  const maxBottom = Math.max(minBottom, viewport.height - 120);
+  const bottom = Math.round(Math.min(Math.max(minBottom, rawBottom), maxBottom));
   const maxHeight = Math.round(
     Math.max(200, viewport.height - bottom - VIEWPORT_MARGIN_PX),
   );
@@ -86,9 +87,9 @@ const THEME_OPTIONS: readonly {
   labelKey: MessageKey;
   Icon: typeof Moon;
 }[] = [
-  { value: 'dark', labelKey: 'shell.settingsMenu.themeDark', Icon: Moon },
-  { value: 'light', labelKey: 'shell.settingsMenu.themeLight', Icon: Sun },
   { value: 'system', labelKey: 'shell.settingsMenu.themeSystem', Icon: Monitor },
+  { value: 'light', labelKey: 'shell.settingsMenu.themeLight', Icon: Sun },
+  { value: 'dark', labelKey: 'shell.settingsMenu.themeDark', Icon: Moon },
 ];
 
 const SKIN_LABEL_KEYS: Record<ThemeSkin, MessageKey> = {

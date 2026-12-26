@@ -602,14 +602,6 @@ export function WorkspaceSessionTabBar({
         {items.length === 0 ? (
           <div className="ws-mode-tabs__empty">
             <span className="workspace-tabs__empty">{t('workspace.mode.emptyTabs')}</span>
-            <button
-              type="button"
-              className="ws-mode-tabs__empty-cta"
-              onClick={onNewSession}
-            >
-              <Plus size={12} aria-hidden="true" />
-              <span>{t('workspace.mode.emptyTabsAction')}</span>
-            </button>
           </div>
         ) : (
           items.map((item) => {
@@ -733,12 +725,14 @@ export function WorkspaceSessionTabBar({
       </div>
 
       <div className="workspace-tabs__actions ws-mode-tabs__actions">
-        <IconButton
-          icon={Plus}
-          label={t('workspace.mode.newChat')}
-          variant="accent"
-          onClick={onNewSession}
-        />
+        {items.length > 0 ? (
+          <IconButton
+            icon={Plus}
+            label={t('workspace.mode.newChat')}
+            variant="accent"
+            onClick={onNewSession}
+          />
+        ) : null}
         {sessionsPicker}
       </div>
     </nav>

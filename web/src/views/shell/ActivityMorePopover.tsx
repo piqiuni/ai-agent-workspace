@@ -367,6 +367,23 @@ export function ActivityMorePopover({
           {t('shell.activityBar.reorderHint')}
         </p>
 
+        {pinned.length > 0 ? (
+          <section
+            className="activity-more-popover__section"
+            aria-label={t('shell.activityBar.pinnedSection')}
+            data-testid="activity-more-pinned-section"
+          >
+            <div className="activity-more-popover__section-title">
+              {t('shell.activityBar.pinnedSection')}
+            </div>
+            <div className="activity-more-popover__list">
+              {pinned.map((item, idx) =>
+                renderRow(item, idx, pinned.length, idx, true),
+              )}
+            </div>
+          </section>
+        ) : null}
+
         <section
           className="activity-more-popover__section"
           aria-label={t('shell.activityBar.moreSection')}
@@ -387,23 +404,6 @@ export function ActivityMorePopover({
             </div>
           )}
         </section>
-
-        {pinned.length > 0 ? (
-          <section
-            className="activity-more-popover__section"
-            aria-label={t('shell.activityBar.pinnedSection')}
-            data-testid="activity-more-pinned-section"
-          >
-            <div className="activity-more-popover__section-title">
-              {t('shell.activityBar.pinnedSection')}
-            </div>
-            <div className="activity-more-popover__list">
-              {pinned.map((item, idx) =>
-                renderRow(item, idx, pinned.length, idx, true),
-              )}
-            </div>
-          </section>
-        ) : null}
       </div>
     </div>
   );

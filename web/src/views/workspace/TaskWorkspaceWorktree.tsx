@@ -159,7 +159,6 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
     (current.worktreePath !== null && context?.state !== 'clean');
   return <>
     <span ref={anchor} className="task-ws-worktree-control">
-      <TaskWorkspaceGitLine workspace={current} context={context} />
       <span ref={trigger}><IconButton icon={Settings} iconSize={12} label={t('workspace.worktree.manage')} onClick={() => setOpen(true)} /></span>
     </span>
     {open ? createPortal(<div className="dialog-layer" role="presentation">

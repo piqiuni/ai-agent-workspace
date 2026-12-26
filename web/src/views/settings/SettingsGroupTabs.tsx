@@ -71,6 +71,7 @@ export function SettingsGroupTabs({
                 group.id === active ? ' settings-group--active' : ''
               }`}
               aria-label={t(group.labelKey)}
+              title={group.sublabelKey ? t(group.sublabelKey) : t(group.labelKey)}
               aria-selected={group.id === active}
               aria-controls="settings-panel"
               onKeyDown={(event) => {
@@ -94,9 +95,6 @@ export function SettingsGroupTabs({
               <Icon size={16} aria-hidden="true" />
               <span className="settings-group-text">
                 <span className="settings-group-label">{t(group.labelKey)}</span>
-                {group.sublabelKey ? (
-                  <span className="settings-group-sublabel">{t(group.sublabelKey)}</span>
-                ) : null}
               </span>
             </button>
           );

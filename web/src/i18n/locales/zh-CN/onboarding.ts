@@ -118,7 +118,7 @@ export const onboarding = {
   'onboarding.tour.replayHint': '之后可随时在“设置 → 通用”中重新打开导览或向导。',
   'onboarding.tour.step.activityBar.title': '功能导航栏（Alt+1..8）',
   'onboarding.tour.step.activityBar.desc':
-    '快速切换原生会话、工作区对话、项目排期、规划编排、远程监控、扩展、用量与定时计划；鼠标悬停图标可查看详细说明。',
+    '快速切换原生会话、工作区会话、项目排期、规划编排、远程监控、扩展、用量与定时计划；鼠标悬停图标可查看详细说明。',
   'onboarding.tour.step.rail.title': '主机与工作区侧边栏',
   'onboarding.tour.step.rail.desc':
     '按主机与项目目录组织所有会话，支持跨主机搜索、筛选、新建会话与任务工作区管理。',

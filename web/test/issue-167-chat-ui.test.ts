@@ -99,7 +99,7 @@ test('Issue #167 #1: WorkspaceSessionTabBar removes duplicate Split/Terminal/Ser
   );
 
   // Right actions area keeps only "+ New Chat" and "Workspace chats (1)" picker
-  assert.match(html, /aria-label="在当前工作区新建对话"/);
+  assert.match(html, /aria-label="在当前工作区新建会话"/);
   assert.match(html, /data-workspace-sessions-trigger="true"/);
   assert.match(html, /工作区会话 \(1\)/);
   assert.doesNotMatch(html, /aria-label="分屏查看当前对话"/);

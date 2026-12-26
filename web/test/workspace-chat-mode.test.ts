@@ -230,7 +230,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
   );
   assert.match(
     barHtml,
-    /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"[^>]*aria-label="工作区对话"[^>]*aria-current="page"/,
+    /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"[^>]*aria-label="工作区会话"[^>]*aria-current="page"/,
   );
   assert.match(barHtml, /data-testid="activity-bar-more"/);
   assert.doesNotMatch(barHtml, /data-activity-id="orchestrate"/);
@@ -257,7 +257,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
   assert.match(shellHtml, /class="activity-shell__sessions"[^>]*data-sessions-keepalive="true"/);
   assert.doesNotMatch(shellHtml, /activity-shell__sessions is-hidden/);
   assert.match(shellHtml, /data-testid="shared-chat-surface"/);
-  assert.match(shellHtml, /global-top-bar__domain"[^>]*>工作区对话</);
+  assert.match(shellHtml, /global-top-bar__domain"[^>]*>工作区会话</);
   assert.match(shellHtml, /global-top-bar__context"[^>]*>AI创作</);
 
   const paletteHtml = renderToStaticMarkup(
@@ -276,7 +276,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
       onOpenSettings: () => {},
     }),
   );
-  assert.match(paletteHtml, /工作区对话/);
+  assert.match(paletteHtml, /工作区会话/);
   assert.match(paletteHtml, /Alt\+2/);
   assert.match(paletteHtml, /Alt\+6/);
   setLocale('en-US');
@@ -463,7 +463,7 @@ test('WorkspaceSessionTabBar renders workspace-scoped tabs, empty state, and sea
   assert.match(html, /agent-badge--claude-code[^>]*>Claude</);
   assert.match(html, /agent-badge--agy[^>]*>AGY</);
   assert.match(html, /workspace-history__open-tag[^>]*>已打开</);
-  assert.match(html, /aria-label="在当前工作区新建对话"/);
+  assert.match(html, /aria-label="在当前工作区新建会话"/);
   assert.doesNotMatch(html, /aria-label="分屏查看当前对话"/);
   assert.doesNotMatch(html, /aria-label="打开终端"/);
   assert.doesNotMatch(html, /aria-label="打开服务预览"/);
@@ -484,8 +484,8 @@ test('WorkspaceSessionTabBar renders workspace-scoped tabs, empty state, and sea
       onOpenTerminal: () => {},
     }),
   );
-  assert.match(emptyHtml, /当前工作区暂无已打开的对话标签/);
-  assert.match(emptyHtml, /新建对话/);
+  assert.match(emptyHtml, /没有打开的标签/);
+  assert.doesNotMatch(emptyHtml, /ws-mode-tabs__empty-cta/);
 
   // Picker search filters by title or provider badge
   assert.deepEqual(
