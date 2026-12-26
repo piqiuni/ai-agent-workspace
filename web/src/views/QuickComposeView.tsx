@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { RefreshCw } from 'lucide-react';
 import '../i18n/dialogCatalogs';
 import '../i18n/quickWindowCatalogs';
 import {
@@ -31,6 +30,10 @@ import { useComposerVoicePtt } from '../components/composer/ComposerVoicePtt';
 import { useQuickWindowDuplexVoice } from '../components/composer/QuickWindowDuplexVoice';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { QuickWindowHeader } from './quickWindow/QuickWindowHeader';
+import {
+  QuickWindowBootstrapErrorCard,
+  QuickWindowLoadingSkeleton,
+} from './quickWindow/QuickWindowBootstrapCard';
 import { QuickWindowHistoryDrawer } from './quickWindow/QuickWindowHistoryDrawer';
 import { QuickWindowTranscript } from './quickWindow/QuickWindowTranscript';
 import { QuickWindowTabBar } from './quickWindow/QuickWindowTabBar';
@@ -596,6 +599,8 @@ export function QuickComposeView({
       <QuickWindowHeader
         mode={activeTab.mode}
         effectiveProvider={effectiveProvider}
+        hostName={hostById.get(targetHostId)?.name ?? null}
+        hostStatus={hostById.get(targetHostId)?.status ?? null}
         pinned={pinned}
         expanded={expanded}
         historyOpen={historyOpen}
@@ -654,24 +659,22 @@ export function QuickComposeView({
 
       <QuickWindowTranscript
         expanded={expanded}
+        hidden={historyOpen && structure.length === 0}
         session={activeTab.session}
         store={activeStore}
         structure={structure}
         onInterrupt={handleInterrupt}
       />
 
+      {bootstrapLoading && !bootstrapError && !activeTab.session ? (
+        <QuickWindowLoadingSkeleton />
+      ) : null}
+
       {bootstrapError ? (
-        <div className="quick-compose__error" role="alert" data-qw-bootstrap-error="true">
-          <span>{bootstrapError}</span>{' '}
-          <button
-            type="button"
-            className="button button--small button--ghost"
-            onClick={() => void loadBootstrap()}
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-            {t('auth.boot.retryConnection')}
-          </button>
-        </div>
+        <QuickWindowBootstrapErrorCard
+          message={bootstrapError}
+          onRetry={() => void loadBootstrap()}
+        />
       ) : null}
 
       <QuickWindowComposerBar
@@ -702,7 +705,7 @@ export function QuickComposeView({
         canSend={canSend}
         sending={activeTab.sending}
         warning={activeTab.warning || globalWarning}
-        error={activeTab.error || globalError}
+        error={activeTab.error || (bootstrapError ? '' : globalError)}
         voice={voice}
         duplex={duplex}
         messageRef={messageRef}

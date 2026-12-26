@@ -1,0 +1,532 @@
+/* Issue 611: Quick Window desktop-grade UI redesign.
+   Removes nested box-in-box borders, elevates the unified composer card,
+   softens tonal surfaces, and adds accessible loading skeleton & recovery card.
+   Uses theme.css semantic tokens exclusively (zero color literals,
+   zero static color transitions, zero backdrop blur, selectable header). */
+
+.quick-compose {
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-color: var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.quick-compose--expanded {
+  gap: 9px;
+}
+
+/* Header: tighter height, calm pill actions, host status context pill */
+.quick-compose__header {
+  min-height: 32px;
+  padding: 0 2px;
+  gap: 8px;
+}
+
+.quick-window__header-left,
+.quick-window__header-right {
+  gap: 4px;
+}
+
+.quick-window__pill {
+  min-height: 26px;
+  padding: 0 9px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.quick-window__pill:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.quick-window__pill--active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.quick-window__header-badge {
+  gap: 6px;
+  max-width: 240px;
+  padding: 2px 9px;
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.quick-window__header-badge-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-window__header-right .icon-button {
+  width: 26px;
+  height: 26px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.quick-window__header-right .icon-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.quick-window__pin--active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* Borderless recessed tab bar with elevated active pill */
+.quick-window__tabbar {
+  min-height: 30px;
+  padding: 3px;
+  gap: 4px;
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.quick-window__tab {
+  height: 24px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.quick-window__tab:hover {
+  background: var(--surface-hover);
+  color: var(--text-soft);
+}
+
+.quick-window__tab--active {
+  border-color: transparent;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
+.quick-window__tab-add {
+  width: 24px;
+  height: 24px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.quick-window__tab-add:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* Recessed tonal drawer without harsh inner borders */
+.quick-window__drawer {
+  gap: 8px;
+  max-height: 240px;
+  padding: 10px;
+  border-color: var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-recessed);
+}
+
+.quick-compose__search {
+  padding: 6px 10px;
+  border-color: var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.quick-compose__search:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+.quick-window__drawer-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.quick-window__drawer-tab {
+  padding: 3px 10px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.quick-window__drawer-tab--active {
+  border-color: transparent;
+  background: var(--surface-selected);
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
+.quick-compose__result {
+  padding: 6px 9px;
+  border-color: transparent;
+  border-radius: var(--radius);
+}
+
+.quick-compose__result:hover,
+.quick-compose__result--selected {
+  border-color: transparent;
+  background: var(--surface-raised);
+}
+
+.quick-compose__result--selected {
+  box-shadow: var(--shadow-selected);
+}
+
+.quick-window__mode-badge,
+.quick-compose__status {
+  border-color: transparent;
+  background: var(--surface-hover);
+  color: var(--muted);
+}
+
+.quick-window__mode-badge,
+.quick-compose__status--running,
+.quick-compose__status--waiting {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* Transcript surface and calm empty state */
+.quick-window__transcript {
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 14px;
+  border-color: var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-recessed);
+}
+
+.quick-window__transcript-empty {
+  gap: 10px;
+  padding: 22px 24px;
+  max-width: 440px;
+  margin: auto;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.quick-window__empty-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.quick-window__empty-text {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+}
+
+.quick-window__turn-bubble {
+  padding: 8px 12px;
+  border-color: transparent;
+  border-radius: var(--radius-lg);
+  background: var(--surface-user-bubble);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.quick-window__turn-agent {
+  padding: 4px 2px;
+  line-height: 1.55;
+}
+
+.quick-window__streaming-bar {
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  padding: 6px 10px;
+}
+
+/* Unified elevated composer card with borderless inner textarea */
+.quick-compose__editor {
+  gap: 8px;
+  padding: 10px 12px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-composer);
+}
+
+.quick-compose__editor:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-composer), 0 0 0 2px var(--focus-soft);
+  outline: none;
+}
+
+.quick-compose__editor textarea {
+  padding: 2px 2px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  line-height: 1.5;
+}
+
+.quick-compose__editor textarea:focus,
+.quick-compose__editor textarea:focus-visible {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.quick-compose__editor textarea::placeholder {
+  color: var(--faint);
+}
+
+.quick-compose__toolbar {
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+  gap: 8px;
+}
+
+.quick-compose .quick-compose__toolbar .quick-window__project-chip,
+.quick-compose .quick-compose__toolbar .composer-chip {
+  border: 0;
+  border-color: transparent;
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.quick-compose .quick-compose__toolbar .icon-button,
+.quick-compose .quick-compose__toolbar .button:not(.quick-compose__send-btn) {
+  border: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.quick-compose .quick-compose__toolbar .quick-window__project-chip:hover,
+.quick-compose .quick-compose__toolbar .composer-chip:hover:not(:disabled),
+.quick-compose .quick-compose__toolbar .icon-button:hover:not(:disabled),
+.quick-compose .quick-compose__toolbar .button:not(.quick-compose__send-btn):hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.quick-compose .quick-compose__toolbar .quick-window__project-chip.is-active,
+.quick-compose .quick-compose__toolbar .composer-chip.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.quick-compose .quick-compose__toolbar .composer-chip-effort {
+  background: var(--surface-raised);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+.quick-compose .quick-window__tab {
+  border-color: transparent;
+}
+
+.quick-compose .quick-window__tab--active {
+  border-color: transparent;
+  box-shadow: var(--shadow-selected);
+}
+
+.quick-window__profile-select {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+.quick-compose .quick-compose__send-btn {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.quick-compose .quick-compose__send-btn:disabled {
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  border: 0;
+  border-color: transparent;
+}
+
+/* Loading skeleton and recoverable bootstrap error card */
+@keyframes quick-window-shimmer {
+  0%,
+  100% {
+    opacity: 0.52;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+.quick-window__skeleton,
+.quick-window__drawer-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-recessed);
+}
+
+.quick-window__drawer-skeleton {
+  padding: 6px 4px;
+  background: transparent;
+}
+
+.quick-window__skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quick-window__skeleton-bar {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  animation: quick-window-shimmer 1.4s ease-in-out infinite;
+}
+
+.quick-window__skeleton-bar--short {
+  width: 34%;
+}
+
+.quick-window__skeleton-bar--pill {
+  width: 64px;
+  height: 18px;
+}
+
+.quick-window__skeleton-bar--wide {
+  width: 82%;
+}
+
+.quick-window__skeleton-bar--mid {
+  width: 58%;
+}
+
+.quick-window__bootstrap-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.quick-window__bootstrap-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--danger-text);
+}
+
+.quick-window__bootstrap-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-window__bootstrap-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--danger-text-strong);
+}
+
+.quick-window__bootstrap-detail {
+  font-size: var(--fs-xs);
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+
+.quick-window__bootstrap-retry {
+  flex: none;
+  border-color: var(--danger-border);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.quick-window__picker {
+  border-color: var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+}
+
+.quick-window__chip {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+.quick-window__chip--active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.quick-window__attachment-chip {
+  border-color: var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-window__skeleton-bar {
+    animation: none;
+    opacity: 0.72;
+  }
+}
+
+@media (max-height: 260px) {
+  .quick-compose {
+    padding: 6px 10px 8px;
+    gap: 5px;
+  }
+
+  .quick-compose__editor {
+    padding: 7px 10px 6px;
+    gap: 5px;
+  }
+
+  .quick-compose__editor textarea {
+    padding: 2px;
+    height: clamp(38px, calc(100dvh - 148px), 68px);
+  }
+}

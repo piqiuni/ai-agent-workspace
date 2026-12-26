@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Square } from 'lucide-react';
+import { LoaderCircle, Sparkles, Square } from 'lucide-react';
 import {
   api,
   type Item,
@@ -73,6 +73,7 @@ function QuickWindowItemRow({ store, itemId }: { store: TranscriptStore; itemId:
 
 export interface QuickWindowTranscriptProps {
   expanded: boolean;
+  hidden?: boolean;
   session: SessionSummary | null;
   store: TranscriptStore;
   structure: TurnView[];
@@ -81,6 +82,7 @@ export interface QuickWindowTranscriptProps {
 
 export function QuickWindowTranscript({
   expanded,
+  hidden = false,
   session,
   store,
   structure,
@@ -209,7 +211,7 @@ export function QuickWindowTranscript({
     el.scrollTop = el.scrollHeight;
   }, [structure]);
 
-  if (!expanded) return null;
+  if (!expanded || hidden) return null;
 
   const isRunning =
     streamingStatus === 'running' ||
@@ -223,10 +225,14 @@ export function QuickWindowTranscript({
     >
       {structure.length === 0 ? (
         <div className="quick-window__transcript-empty">
-          {loadingTranscript ? (
-            <LoaderCircle className="quick-compose__spinner" size={16} aria-hidden="true" />
-          ) : null}
-          <span>{t('quickWindow.transcript.empty')}</span>
+          <div className="quick-window__empty-emblem" aria-hidden="true">
+            {loadingTranscript ? (
+              <LoaderCircle className="quick-compose__spinner" size={16} strokeWidth={1.6} />
+            ) : (
+              <Sparkles size={16} strokeWidth={1.6} />
+            )}
+          </div>
+          <span className="quick-window__empty-text">{t('quickWindow.transcript.empty')}</span>
         </div>
       ) : (
         structure.map((turn) => (

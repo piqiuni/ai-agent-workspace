@@ -200,9 +200,14 @@ export function QuickWindowHistoryDrawer({
               </div>
             );
           })
-        ) : !loading ? (
+        ) : loading ? (
+          <div className="quick-window__drawer-skeleton" aria-hidden="true">
+            <span className="quick-window__skeleton-bar quick-window__skeleton-bar--wide" />
+            <span className="quick-window__skeleton-bar quick-window__skeleton-bar--mid" />
+          </div>
+        ) : (
           <div className="quick-compose__empty">{t('dialog.quick.noMatches')}</div>
-        ) : null}
+        )}
       </section>
     </aside>
   );

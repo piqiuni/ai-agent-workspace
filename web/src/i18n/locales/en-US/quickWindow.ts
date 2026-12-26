@@ -130,4 +130,6 @@ export const quickWindow = {
   'quickWindow.composer.captureBrowserDenied':
     'Screen capture was cancelled or is unsupported in this browser.',
   'quickWindow.composer.resizeGrip': 'Drag to resize window (ratio is remembered)',
+  'quickWindow.bootstrap.loading': 'Loading Quick Window...',
+  'quickWindow.bootstrap.errorTitle': 'Quick Window could not connect',
 } as const;

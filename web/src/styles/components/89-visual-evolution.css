@@ -1,0 +1,198 @@
+/* Issue 611: Global visual evolution, de-boxing, focus polish,
+   and Workspaces sidebar card layout repair discovered in Round 1 audit.
+   Strictly uses theme.css semantic tokens (zero color literals,
+   zero static color transitions, zero backdrop blur). */
+
+/* 1. Fix Workspaces sidebar card identity wrapping (Issue 608 / 611):
+   04-rail-tree.css sets .rail .ws-rail-card__identity to a 2-col grid,
+   which pushed HostBadge beneath the folder icon and displaced the title. */
+.rail .ws-rail-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rail .ws-rail-card__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rail .ws-rail-card__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rail .ws-rail-card__host-badge {
+  flex: 0 0 auto;
+  max-width: 120px;
+}
+
+.rail .ws-rail-card__branch {
+  grid-column: auto;
+  flex: 0 1 auto;
+  max-width: 84px;
+}
+
+.rail .ws-rail-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.rail .ws-rail-card__tabs-count {
+  border-color: transparent;
+}
+
+/* 2. Single crisp focus ring on form inputs (eliminates double-outline gap) */
+.login-card input:focus,
+.login-card input:focus-visible,
+.field input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible,
+.settings-shell input:focus-visible,
+.settings-shell select:focus-visible,
+.settings-shell textarea:focus-visible,
+.image-studio input:focus-visible,
+.image-studio select:focus-visible,
+.image-studio textarea:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* 3. Settings & Pairing tonal de-boxing (reduces nested solid borders) */
+.voice-settings-note {
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.account-card {
+  border-color: var(--line-subtle);
+  background: var(--surface-raised);
+}
+
+.account-ok-banner {
+  border-color: transparent;
+  background: var(--ok-surface);
+}
+
+.account-security-banner {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+.device-pairing-scope,
+.device-pairing-empty,
+.device-pairing-registry-empty {
+  border-color: var(--line-subtle);
+  border-style: solid;
+  background: var(--surface-recessed);
+}
+
+.device-pairing-note {
+  border-color: transparent;
+  background: var(--surface-recessed);
+}
+
+/* 4. Single-GPU thermal alignment in 5-slot telemetry cards */
+.nodes-clean-metrics .nodes-clean-metric--gpu-thermals {
+  grid-template-rows: 20px 5px auto auto;
+  gap: 4px;
+}
+
+.nodes-clean-metrics .nodes-clean-gpu-thermals {
+  margin-top: 0;
+  padding-top: 0;
+  color: var(--muted);
+}
+
+.nodes-clean-metrics .nodes-clean-metric {
+  border-color: var(--line-subtle);
+}
+
+/* 5. Recap calm segmented tabs and tonal empty state */
+.recap-period-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: var(--surface-recessed);
+}
+
+.recap-period-tab {
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.recap-period-tab--active {
+  border-color: transparent;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
+.recap-empty-card {
+  border-color: var(--line-subtle);
+  border-style: solid;
+  background: var(--surface-recessed);
+}
+
+/* 6. Image Studio tonal de-boxing and balanced cards */
+.image-studio-notice {
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--warn-surface);
+}
+
+.image-studio-template-card {
+  border-color: var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.image-studio-template-card:hover {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+}
+
+.image-studio-template-card[aria-pressed='true'] {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+}
+
+.image-studio-template-tag {
+  border-color: transparent;
+  background: var(--surface-raised);
+}
+
+/* 7. Calm guidance card & preset borders in Orchestrate Center */
+.orchestrate-guidance {
+  border-color: var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+.orchestrate-starter-card {
+  border-color: var(--line-subtle);
+  background: var(--surface-raised);
+}
+
+/* 8. Consistent placeholder contrast across dark and light inputs */
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
