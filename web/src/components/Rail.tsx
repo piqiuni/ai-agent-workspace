@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, ListFilter, Plus, Search, SquareTerminal, X } from 'lucide-react';
-import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, User, Workspace } from '../lib/api';
+import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, TaskWorkspace, User, Workspace } from '../lib/api';
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
+import { buildSessionAliasIndex } from '../lib/workspaceTabsReconcile';
+import { computeActiveRevealTargets, matchTaskWorkspacesToHostNodes } from '../views/workspace/taskWorkspaceMatch';
+import { useRailActiveReveal } from '../views/workspace/useRailActiveReveal';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
 import {
@@ -31,6 +34,7 @@ export interface RailProps {
   projectsByHost: Map<string, ProjectInfo[]>;
   logicalProjects: LogicalProject[];
   workspaces?: Workspace[];
+  taskWorkspaces?: TaskWorkspace[];
   archivedView?: boolean;
   sidebarGrouping?: SidebarGrouping;
   hostFilter: string;
@@ -81,6 +85,8 @@ export interface RailProps {
     projectName: string;
     defaultWorktree?: boolean;
   }) => void;
+  onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onOpenWorkspace: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -97,6 +103,7 @@ export function Rail({
   projectsByHost,
   logicalProjects,
   workspaces = [],
+  taskWorkspaces = [],
   archivedView = false,
   sidebarGrouping,
   hostFilter,
@@ -137,6 +144,8 @@ export function Rail({
   onRequestArchiveWorkspace,
   onVerifyWorkspace,
   onCreateTaskWorkspace,
+  onSelectTaskWorkspace,
+  onNewSessionForTaskWorkspace,
   onOpenWorkspace,
   onAddHost,
   onOpenSettings,
@@ -217,17 +226,39 @@ export function Rail({
     totalManagedWorkspaces > 0 ? totalManagedWorkspaces : totalWorkspaces;
 
   const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
-  const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() =>
-    loadCollapsedSet(COLLAPSED_HOSTS_KEY),
+  const sessionIndex = useMemo(() => buildSessionAliasIndex(sessionsByHost), [sessionsByHost]);
+  const activeTaskWorkspaces = useMemo(() => taskWorkspaces.filter((tw) => !tw.archived), [taskWorkspaces]);
+  const taskMatch = useMemo(
+    () => matchTaskWorkspacesToHostNodes(activeTaskWorkspaces, hostNodes, workspaces, sessionIndex),
+    [activeTaskWorkspaces, hostNodes, workspaces, sessionIndex],
   );
+  const initialTargets = useMemo(
+    () => computeActiveRevealTargets(selectedHostId, selectedSessionId, hostNodes, activeTaskWorkspaces, taskMatch.parentWorkspaceKeyByTaskId, sessionIndex),
+    [],
+  );
+  const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() => {
+    const next = loadCollapsedSet(COLLAPSED_HOSTS_KEY);
+    initialTargets.hostIds.forEach((id) => next.delete(id));
+    return next;
+  });
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() => {
     const initial = loadCollapsedSet(EXPANDED_WORKSPACES_KEY);
     if (selectedWorkspaceKey) initial.add(selectedWorkspaceKey);
+    initialTargets.workspaceKeys.forEach((key) => initial.add(key));
     return initial;
   });
+  const [expandedTasks, setExpandedTasks] = useState<Set<string>>(() => new Set(initialTargets.taskIds));
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
-    () => new Set<string>(),
+    () => new Set<string>(initialTargets.unmanagedHostIds),
   );
+  useRailActiveReveal({
+    asideRef, selectedHostId, selectedSessionId, hostNodes, taskWorkspaces: activeTaskWorkspaces,
+    parentWorkspaceKeyByTaskId: taskMatch.parentWorkspaceKeyByTaskId, sessionIndex,
+    onRevealHosts: (ids) => setCollapsedHosts((c) => { const n = new Set(c); ids.forEach((id) => n.delete(id)); return n; }),
+    onRevealWorkspaces: (keys) => setExpandedWorkspaces((c) => { const n = new Set(c); keys.forEach((k) => n.add(k)); saveCollapsedSet(EXPANDED_WORKSPACES_KEY, n); return n; }),
+    onRevealUnmanaged: (ids) => { if (ids.length) setExpandedUnmanaged((c) => { const n = new Set(c); ids.forEach((id) => n.add(id)); return n; }); },
+    onRevealTasks: (ids) => setExpandedTasks((c) => { const n = new Set(c); ids.forEach((id) => n.add(id)); return n; }),
+  });
   const [ignoredWorkspaceWarnings, setIgnoredWorkspaceWarnings] = useState<
     Set<string>
   >(() => loadIgnoredWorkspaceWarnings());
@@ -624,6 +655,10 @@ export function Rail({
           <PaseoHostTree
             hostNodes={hostNodes}
             logicalProjects={logicalProjects}
+            workspaces={workspaces}
+            taskWorkspaces={activeTaskWorkspaces}
+            sessionIndex={sessionIndex}
+            expandedTasks={expandedTasks}
             sidebarGrouping={sidebarGrouping ?? studio.sidebarGrouping}
             selectedWorkspaceKey={selectedWorkspaceKey}
             selectedHostId={selectedHostId}
@@ -643,8 +678,15 @@ export function Rail({
               setExpandedUnmanaged((current) => toggled(current, hostId))
             }
             onToggleWorkspace={toggleWorkspace}
+            onToggleTask={(taskId) => setExpandedTasks((current) => toggled(current, taskId))}
             onSelectWorkspace={handleSelectWorkspace}
             onSelectSession={onSelectSession}
+            onSelectTaskWorkspace={onSelectTaskWorkspace}
+            onSelectTaskSession={(tw, session) => {
+              onSelectTaskWorkspace?.(tw);
+              onSelectSession(session.hostId ?? tw.hostId, session.id);
+            }}
+            onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
             onOpenSessionInNewTab={onOpenSessionInNewTab}
             onAddWorkspace={() => openImport()}
             onNewSessionForWorkspace={handleNewSessionForWorkspace}

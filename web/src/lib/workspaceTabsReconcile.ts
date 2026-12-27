@@ -23,6 +23,49 @@ export interface SessionAliasIndex {
   aliases: Map<string, string>;
 }
 
+function sessionIdCandidates(id: string): string[] {
+  const clean = id.trim();
+  if (!clean) return [];
+  const out = new Set<string>([clean]);
+  if (clean.startsWith('paseo:')) out.add(clean.slice('paseo:'.length));
+  if (clean.startsWith('agy:')) out.add(clean.slice('agy:'.length));
+  if (clean.startsWith('claude:')) out.add(clean.slice('claude:'.length));
+  return [...out];
+}
+
+/**
+ * Canonical session-row active matching across native, prefixed (`agy:`,
+ * `claude:`, `paseo:`), and `paseoAgentId` identifiers scoped strictly to hostId.
+ */
+export function isSessionRowActive(
+  rowHostId: string | null | undefined,
+  session: Pick<SessionSummary, 'id' | 'nativeId' | 'conversationId' | 'paseoAgentId'>,
+  selectedHostId: string | null | undefined,
+  selectedSessionId: string | null | undefined,
+): boolean {
+  if (!rowHostId || !selectedHostId || !selectedSessionId) return false;
+  if (rowHostId !== selectedHostId) return false;
+  const targetCandidates = new Set(sessionIdCandidates(selectedSessionId));
+  if (targetCandidates.size === 0) return false;
+
+  const rowValues: string[] = [];
+  if (session.id) rowValues.push(session.id);
+  if (session.nativeId) rowValues.push(session.nativeId);
+  if (session.conversationId) rowValues.push(session.conversationId);
+  if (session.paseoAgentId) {
+    const bare = session.paseoAgentId.replace(/^paseo:/, '').trim();
+    if (bare) {
+      rowValues.push(`paseo:${bare}`, bare);
+    }
+  }
+  for (const val of rowValues) {
+    for (const candidate of sessionIdCandidates(val)) {
+      if (targetCandidates.has(candidate)) return true;
+    }
+  }
+  return false;
+}
+
 export interface ReconcileTabsOptions {
   /** Host IDs whose session lists have finished loading and are trustworthy for pruning. */
   loadedHostIds?: ReadonlySet<string>;

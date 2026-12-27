@@ -1,4 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import type { SessionSummary } from '../../lib/api';
+import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
 
 interface RailRevealWorkspace {
   workspaceKey: string;
@@ -9,17 +11,13 @@ interface RailRevealHostNode {
   unmanaged: readonly RailRevealWorkspace[];
 }
 
-interface RailRevealSession {
-  id: string;
-}
-
 export interface RailRevealInput {
   asideRef: RefObject<HTMLElement | null>;
   selectedWorkspaceKey: string | null;
   selectedHostId: string | null;
   selectedSessionId: string | null;
   hostNodes: readonly RailRevealHostNode[];
-  sessionsByHost: ReadonlyMap<string, readonly RailRevealSession[]>;
+  sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
   expandedWorkspaces: ReadonlySet<string>;
   ensureExpanded: (workspaceKey: string) => void;
 }
@@ -75,8 +73,13 @@ export function useRailReveal(input: RailRevealInput): void {
     const sessionLoaded =
       input.selectedHostId !== null &&
       input.selectedSessionId !== null &&
-      (input.sessionsByHost.get(input.selectedHostId) ?? []).some(
-        (session) => session.id === input.selectedSessionId,
+      (input.sessionsByHost.get(input.selectedHostId) ?? []).some((session) =>
+        isSessionRowActive(
+          input.selectedHostId,
+          session,
+          input.selectedHostId,
+          input.selectedSessionId,
+        ),
       );
     const workspaceLoaded = input.hostNodes.some(
       (hostNode) =>
@@ -87,10 +90,18 @@ export function useRailReveal(input: RailRevealInput): void {
           (workspace) => workspace.workspaceKey === input.selectedWorkspaceKey,
         ),
     );
-    if (!workspaceLoaded) return;
+    if (!workspaceLoaded && !sessionLoaded) return;
 
+    const sessionNodes = [
+      ...aside.querySelectorAll<HTMLElement>('[data-context-type="session"]'),
+    ];
     const targetSession = sessionLoaded
-      ? [...aside.querySelectorAll<HTMLElement>('[data-context-type="session"]')].find(
+      ? sessionNodes.find(
+          (node) =>
+            node.getAttribute('aria-current') === 'true' &&
+            node.dataset.hostId === input.selectedHostId,
+        ) ??
+        sessionNodes.find(
           (node) =>
             node.dataset.hostId === input.selectedHostId &&
             node.dataset.sessionId === input.selectedSessionId,

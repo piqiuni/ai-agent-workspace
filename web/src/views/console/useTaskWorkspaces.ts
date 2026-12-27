@@ -14,6 +14,7 @@ import { useT } from '../../i18n/store';
 export interface UseTaskWorkspacesOptions {
   hosts: readonly Host[];
   activeWorkspaceKey: string | null;
+  sessionsLoaded?: boolean;
   setError: (message: string) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onRefreshProjects?: () => void;
@@ -22,6 +23,7 @@ export interface UseTaskWorkspacesOptions {
 export function useTaskWorkspaces({
   hosts,
   activeWorkspaceKey,
+  sessionsLoaded = false,
   setError,
   onSelectTaskWorkspace,
   onRefreshProjects,
@@ -54,6 +56,14 @@ export function useTaskWorkspaces({
     if (hosts.length === 0) return;
     void refreshTaskWorkspaces();
   }, [hostFingerprint, refreshTaskWorkspaces]);
+  const prevSessionsLoadedRef = useRef(sessionsLoaded);
+  useEffect(() => {
+    const becameLoaded = sessionsLoaded && !prevSessionsLoadedRef.current;
+    prevSessionsLoadedRef.current = sessionsLoaded;
+    if (becameLoaded) {
+      void refreshTaskWorkspaces();
+    }
+  }, [sessionsLoaded, refreshTaskWorkspaces]);
 
   const activeTaskWorkspace = useMemo(() => {
     const parsed = parseTaskWorkspaceKey(activeWorkspaceKey);
