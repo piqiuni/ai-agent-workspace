@@ -32,6 +32,7 @@ import {
 } from "./providerProbeAuth.js";
 
 export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
+export const PROBE_UNKNOWN_LOGIN_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const LOGIN_SHELL_PROBE_TIMEOUT_MS = 4_000;
 const PROBE_OVERALL_TIMEOUT_MS = 15_000;
@@ -154,6 +155,21 @@ function hydrateProbeFromDb(
   };
   cache.set(key, entry);
   return entry;
+}
+
+function isUnknownLoginProbe(value: ProviderProbe): boolean {
+  return (
+    value.availability === "available" &&
+    (value.loginStatus === "unknown" || value.loginStatus === null)
+  );
+}
+
+function isProbeExpired(value: ProviderProbe, expiresAt: number, now: number): boolean {
+  if (expiresAt <= now) return true;
+  if (isUnknownLoginProbe(value) && now - value.probedAt >= PROBE_UNKNOWN_LOGIN_TTL_MS) {
+    return true;
+  }
+  return false;
 }
 
 function providerBinary(config: HostConfig, provider: ProviderId): string | null {
@@ -386,7 +402,11 @@ async function probeUncached(
       loginStatus = await probeAgyLoginStatus(config, probeBinary, runCommand, envMap);
     }
   }
-  return { provider, availability, version: availability === "available" ? versionOf(result.stdout) : null, loginStatus, probedAt: now, expiresAt, error, errorKind };
+  const effectiveExpiresAt =
+    availability === "available" && (loginStatus === "unknown" || loginStatus === null)
+      ? now + PROBE_UNKNOWN_LOGIN_TTL_MS
+      : expiresAt;
+  return { provider, availability, version: availability === "available" ? versionOf(result.stdout) : null, loginStatus, probedAt: now, expiresAt: effectiveExpiresAt, error, errorKind };
 }
 
 export function resolveSshCodexBinary(host: HostRow, now = Date.now()): string {
@@ -427,7 +447,7 @@ export function cachedProviderProbe(
   now = Date.now(),
 ): ProviderProbe | null {
   const cached = hydrateProbeFromDb(userId, hostId, provider);
-  if (!cached || cached.expiresAt <= now) return null;
+  if (!cached || isProbeExpired(cached.value, cached.expiresAt, now)) return null;
   return cached.value;
 }
 
@@ -557,7 +577,7 @@ export async function probeProvider(
       cached?.value.errorKind === "not-configured" &&
       (host.config.kind === "local" || host.config.kind === "ssh");
     if (cached && !staleLegacyUnconfigured) {
-      if (cached.expiresAt > now) return cached.value;
+      if (!isProbeExpired(cached.value, cached.expiresAt, now)) return cached.value;
       // Stale-while-revalidate: surface last persisted probe immediately and
       // refresh in the background without blocking the caller.
       const shared = startProbeTask(userId, host, provider, now, runner, envMap, overallTimeoutMs);

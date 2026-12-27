@@ -45,18 +45,36 @@ import {
   updateAutoSwitchConfig,
   type AutoSwitchOptions,
 } from "../accounts/autoSwitchDaemon.js";
+import {
+  applyRelayStation,
+  createRelayStation,
+  deleteRelayStation,
+  discoverRelayModels,
+  getRelayStationSecretForSync,
+  listRelayStations,
+  markRelayStationSynced,
+  setAgyRelayEnabled,
+  updateRelayStation,
+  type AgyRelayStatus,
+  type RelayStationsOptions,
+  type RelayStationSummary,
+  type RelayTargetId,
+} from "../accounts/relayStations.js";
 import { ProviderAccountError, type ProviderAccountsSnapshot } from "../accounts/types.js";
 import { responseAbortSignal } from "../httpAbort.js";
 
 export interface ExtendedProviderAccountsSnapshot extends Omit<ProviderAccountsSnapshot, "codex"> {
   codex: ExtendedCodexAccountsOverview;
   claude: ClaudeAccountsOverview;
+  relays: RelayStationSummary[];
+  agyRelay: AgyRelayStatus;
 }
 
 export interface ProviderAccountsRouterDeps {
   agyOptions?: AgyAccountsOptions;
   codexOptions?: CodexAccountsOptions;
   claudeOptions?: ClaudeAccountsOptions;
+  relayOptions?: RelayStationsOptions;
   autoSwitchOptions?: AutoSwitchOptions;
 }
 
@@ -166,10 +184,18 @@ async function buildSnapshot(
     ...deps.agyOptions,
     ...deps.autoSwitchOptions,
   };
+  const relayOpts: RelayStationsOptions = {
+    ...deps.relayOptions,
+    codexOptions: deps.codexOptions,
+    claudeOptions: deps.claudeOptions,
+  };
+  const relayState = listRelayStations(relayOpts);
   return {
     agy: listAgyAccounts(deps.agyOptions),
     codex: await listCodexAccountsAsync({ ...deps.codexOptions, signal }),
     claude: listClaudeAccounts(deps.claudeOptions),
+    relays: relayState.stations,
+    agyRelay: relayState.agyRelay,
     autoSwitch: getAutoSwitchView(autoOpts),
   };
 }
@@ -523,6 +549,155 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
       });
     } catch (error) {
       if (!signal.aborted) sendError(res, error);
+    }
+  });
+
+  const relayOpts: RelayStationsOptions = {
+    ...deps.relayOptions,
+    codexOptions: deps.codexOptions,
+    claudeOptions: deps.claudeOptions,
+  };
+
+  router.get("/relays", (_req: Request, res: Response) => {
+    try {
+      res.json(listRelayStations(relayOpts));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/relays", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = createRelayStation(
+        {
+          name: typeof body.name === "string" ? body.name : undefined,
+          baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+          apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
+          defaultModel: typeof body.defaultModel === "string" ? body.defaultModel : null,
+          wireApi: body.wireApi === "chat" ? "chat" : "responses",
+          claudeAuthField:
+            body.claudeAuthField === "ANTHROPIC_API_KEY"
+              ? "ANTHROPIC_API_KEY"
+              : "ANTHROPIC_AUTH_TOKEN",
+          targets: Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : [],
+        },
+        relayOpts,
+      );
+      res.status(201).json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/relays/agy/disable", (_req: Request, res: Response) => {
+    try {
+      setAgyRelayEnabled(false, relayOpts);
+      res.json({ ok: true, ...listRelayStations(relayOpts) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.put("/relays/:id", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = updateRelayStation(
+        String(req.params.id),
+        {
+          name: typeof body.name === "string" ? body.name : undefined,
+          baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+          apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+          defaultModel:
+            body.defaultModel === null || typeof body.defaultModel === "string"
+              ? body.defaultModel
+              : undefined,
+          wireApi:
+            body.wireApi === "chat" || body.wireApi === "responses"
+              ? body.wireApi
+              : undefined,
+          claudeAuthField:
+            body.claudeAuthField === "ANTHROPIC_API_KEY" ||
+            body.claudeAuthField === "ANTHROPIC_AUTH_TOKEN"
+              ? body.claudeAuthField
+              : undefined,
+          targets: Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : undefined,
+        },
+        relayOpts,
+      );
+      res.json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.delete("/relays/:id", (req: Request, res: Response) => {
+    try {
+      const result = deleteRelayStation(String(req.params.id), relayOpts);
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/relays/:id/apply", async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const userId = (req as AuthenticatedRequest).user!.id;
+    const stationId = String(req.params.id);
+    const targets = Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : [];
+    const syncModelGateway = body.syncModelGateway === true;
+    const syncRelayQuota = body.syncRelayQuota === true;
+    try {
+      const applied = applyRelayStation(stationId, targets, relayOpts);
+      const warnings = [...applied.warnings];
+      if (syncModelGateway || syncRelayQuota) {
+        const { entry, apiKey } = getRelayStationSecretForSync(stationId, relayOpts);
+        const sync = syncRelayIntegrations(userId, {
+          label: entry.name,
+          baseUrl: applied.appliedTargets.includes("codex") ? entry.codexUrl : entry.baseUrl,
+          apiKey,
+          protocol:
+            applied.appliedTargets.includes("claude-code") && !applied.appliedTargets.includes("codex")
+              ? "anthropic-messages"
+              : entry.wireApi === "chat"
+                ? "openai-compatible-chat"
+                : "openai-responses",
+          authMode:
+            applied.appliedTargets.includes("claude-code") &&
+            !applied.appliedTargets.includes("codex") &&
+            entry.claudeAuthField === "ANTHROPIC_API_KEY"
+              ? "anthropic-api-key"
+              : "bearer",
+          defaultModel: entry.defaultModel,
+          syncModelGateway,
+          syncRelayQuota,
+        });
+        warnings.push(...sync.warnings);
+        if (sync.modelGateway || sync.relayQuota) {
+          markRelayStationSynced(
+            stationId,
+            { modelGateway: sync.modelGateway, relayQuota: sync.relayQuota },
+            relayOpts,
+          );
+        }
+      }
+      res.json({
+        appliedTargets: applied.appliedTargets,
+        warnings,
+        ...listRelayStations(relayOpts),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/relays/:id/discover-models", async (req: Request, res: Response) => {
+    try {
+      const result = await discoverRelayModels(String(req.params.id), relayOpts);
+      res.json(result);
+    } catch (error) {
+      sendError(res, error);
     }
   });
 

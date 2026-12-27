@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import express, { type Request, type Response } from "express";
 import type { DatabaseSync } from "node:sqlite";
+import { atomicWritePrivateFile } from "../accounts/agyAccounts.js";
 import {
   currentUser,
   hashPassword,
@@ -24,8 +27,10 @@ import {
   type GitHubOAuthLinkRow,
 } from "../db/githubAuthSchema.js";
 import { env } from "../env.js";
+import { parseJsonStripBom } from "../jsonBom.js";
 import {
   GitHubOAuthService,
+  sanitizeGitHubInput,
   validateGitHubClientId,
   validatePublicCallbackUrl,
   type FetchLike,
@@ -82,12 +87,156 @@ export interface GitHubAuthRouterOptions {
   fetchFn?: FetchLike;
   now?: () => number;
   timeoutMs?: number;
+  dataDir?: string;
   getClientSecret?: () => string;
   getEnvClientId?: () => string;
   getDefaultClientId?: () => string;
   getAllowRegistration?: () => boolean;
   probeGhCliStatus?: () => Promise<LocalGhCliStatus>;
+  fetchGhCliUser?: () => Promise<GitHubProfile>;
 }
+
+export async function readLocalGhCliUser(): Promise<GitHubProfile> {
+  const result = await execFileAsync("gh", ["api", "user"], {
+    encoding: "utf8",
+    timeout: 5_000,
+    windowsHide: true,
+  });
+  const payload = JSON.parse(result.stdout ?? "{}") as Record<string, unknown>;
+  const rawId = payload.id;
+  const rawLogin = payload.login;
+  if (
+    (typeof rawId !== "number" && typeof rawId !== "string") ||
+    !String(rawId).trim() ||
+    typeof rawLogin !== "string" ||
+    !rawLogin.trim()
+  ) {
+    throw new Error("github_cli_profile_incomplete");
+  }
+  const avatarRaw = typeof payload.avatar_url === "string" ? payload.avatar_url.trim() : "";
+  let avatarUrl: string | null = null;
+  if (avatarRaw) {
+    try {
+      const parsed = new URL(avatarRaw);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+        avatarUrl = parsed.toString();
+      }
+    } catch {
+      avatarUrl = null;
+    }
+  }
+  return {
+    id: String(rawId).trim(),
+    login: rawLogin.trim().slice(0, 100),
+    name: typeof payload.name === "string" && payload.name.trim() ? payload.name.trim().slice(0, 120) : null,
+    avatarUrl,
+  };
+}
+
+interface StoredSovrelRelayConfig {
+  serverUrl: string;
+  routeId: string;
+  token: string;
+  updatedAt: number;
+}
+
+function relayConfigFilePath(dataDir?: string): string {
+  return path.join(dataDir ?? env.dataDir, "sovrel-relay", "config.json");
+}
+
+function maskRelayToken(token: string): string {
+  const clean = token.trim();
+  if (!clean) return "";
+  if (clean.length <= 8) return "••••";
+  return `••••${clean.slice(-4)}`;
+}
+
+function readStoredRelayConfig(dataDir?: string): StoredSovrelRelayConfig | null {
+  const filePath = relayConfigFilePath(dataDir);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = parseJsonStripBom(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return {
+      serverUrl: typeof parsed.serverUrl === "string" ? parsed.serverUrl.trim() : "",
+      routeId: typeof parsed.routeId === "string" ? parsed.routeId.trim() : "",
+      token: typeof parsed.token === "string" ? parsed.token.trim() : "",
+      updatedAt: Number(parsed.updatedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function validateRelayServerUrl(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  const value = String(raw ?? "").trim();
+  if (!value) return { ok: true, value: "" };
+  if (value.length > 512 || /[\u0000-\u001f\u007f]/.test(value)) {
+    return { ok: false, error: "Relay server URL is invalid" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return { ok: false, error: "Relay server URL must be a valid wss:// or https:// URL" };
+  }
+  if (parsed.protocol !== "wss:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "Relay server URL must use wss:// or https://" };
+  }
+  if (parsed.username || parsed.password || parsed.hash) {
+    return { ok: false, error: "Relay server URL must not contain embedded credentials or fragments" };
+  }
+  return { ok: true, value: parsed.toString().replace(/\/+$/, "") };
+}
+
+function serializeRelayConfig(cfg: StoredSovrelRelayConfig | null) {
+  const token = cfg?.token ?? "";
+  return {
+    configured: Boolean(cfg?.serverUrl), serverUrl: cfg?.serverUrl ?? "", routeId: cfg?.routeId ?? "",
+    tokenConfigured: Boolean(token), maskedToken: token ? maskRelayToken(token) : "", updatedAt: cfg?.updatedAt || null,
+  };
+}
+
+export function createSovrelRelayConfigRouter(options: { dataDir?: string; fetchFn?: FetchLike; now?: () => number } = {}): express.Router {
+  const router = express.Router();
+  const nowFn = options.now ?? (() => Date.now());
+  const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+  router.use(requireUser, (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
+  router.get("/", (_req: Request, res: Response) => { res.json(serializeRelayConfig(readStoredRelayConfig(options.dataDir))); });
+  router.put("/", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const urlCheck = validateRelayServerUrl(body.serverUrl);
+    if (!urlCheck.ok) { res.status(400).json({ error: urlCheck.error, code: "validation_failed" }); return; }
+    const routeId = String(body.routeId ?? "").trim().slice(0, 128);
+    if (routeId && !/^[A-Za-z0-9._:/-]+$/.test(routeId)) { res.status(400).json({ error: "Route ID contains invalid characters", code: "validation_failed" }); return; }
+    const existing = readStoredRelayConfig(options.dataDir);
+    const rawToken = typeof body.token === "string" ? body.token.trim() : "";
+    const nextToken = body.clearToken === true ? "" : rawToken || existing?.token || "";
+    if (nextToken.length > 4_096 || /[\u0000-\u001f\u007f]/.test(nextToken)) { res.status(400).json({ error: "Relay token is invalid", code: "validation_failed" }); return; }
+    const nextConfig: StoredSovrelRelayConfig = { serverUrl: urlCheck.value, routeId, token: nextToken, updatedAt: nowFn() };
+    const filePath = relayConfigFilePath(options.dataDir);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    atomicWritePrivateFile(filePath, JSON.stringify(nextConfig, null, 2), 0o600);
+    res.json(serializeRelayConfig(nextConfig));
+  });
+  router.post("/test", async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const stored = readStoredRelayConfig(options.dataDir);
+    const candidateUrl = typeof body.serverUrl === "string" && body.serverUrl.trim() ? body.serverUrl.trim() : stored?.serverUrl ?? "";
+    const urlCheck = validateRelayServerUrl(candidateUrl);
+    if (!urlCheck.ok || !urlCheck.value) { res.status(400).json({ ok: false, error: urlCheck.ok ? "Relay server URL is required" : urlCheck.error }); return; }
+    const started = Date.now();
+    try {
+      const response = await fetchFn(urlCheck.value.replace(/^wss:\/\//i, "https://"), { method: "GET", signal: AbortSignal.timeout(5_000) });
+      res.json({ ok: response.ok || response.status === 401 || response.status === 403 || response.status === 426, status: response.status, latencyMs: Date.now() - started, error: null });
+    } catch (cause) {
+      res.json({ ok: false, status: null, latencyMs: Date.now() - started, error: cause instanceof Error ? cause.message.slice(0, 160) : "Relay unreachable" });
+    }
+  });
+  return router;
+}
+
+export const sovrelRelayConfigRouter = createSovrelRelayConfigRouter();
 
 function serializeLinkedAccount(link: GitHubOAuthLinkRow | null) {
   if (!link) return null;
@@ -205,6 +354,7 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
     options.getDefaultClientId ?? (() => DEFAULT_SOVREL_GITHUB_CLIENT_ID);
   const getAllowRegistration = options.getAllowRegistration ?? (() => env.allowRegistration);
   const probeGh = options.probeGhCliStatus ?? probeLocalGhCliStatus;
+  const fetchGhUser = options.fetchGhCliUser ?? readLocalGhCliUser;
 
   const service = new GitHubOAuthService({
     fetchFn: options.fetchFn,
@@ -221,6 +371,36 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
 
   router.get("/cli-status", requireUser, async (_req: Request, res: Response) => {
     res.json(await probeGh());
+  });
+
+  router.post("/token-link", requireUser, async (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const rawToken = sanitizeGitHubInput(String(req.body?.token ?? ""));
+    if (!rawToken || rawToken.length < 10) { res.status(400).json({ error: "Please provide a valid GitHub access token", code: "validation_failed" }); return; }
+    let profile: GitHubProfile;
+    try { profile = await service.verifyAccessTokenProfile(rawToken); }
+    catch (cause) { res.status(400).json({ error: "Could not verify GitHub access token", code: cause instanceof Error ? cause.message : "github_token_verify_failed" }); return; }
+    try {
+      const link = upsertGitHubLink(database, { userId: user.id, githubUserId: profile.id, githubLogin: profile.login, githubName: profile.name, avatarUrl: profile.avatarUrl, now: nowFn() });
+      res.json({ status: "linked", linkedAccount: serializeLinkedAccount(link) });
+    } catch (cause) {
+      if (cause instanceof GitHubLinkConflictError) { res.status(409).json({ status: "conflict", error: cause.message, code: cause.code }); return; }
+      res.status(500).json({ error: "Could not save GitHub link", code: "internal_error" });
+    }
+  });
+
+  router.post("/cli-link", requireUser, async (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    let profile: GitHubProfile;
+    try { profile = await fetchGhUser(); }
+    catch { res.status(400).json({ error: "Could not read GitHub profile from local gh CLI (run `gh auth login` first)", code: "github_cli_unavailable" }); return; }
+    try {
+      const link = upsertGitHubLink(database, { userId: user.id, githubUserId: profile.id, githubLogin: profile.login, githubName: profile.name, avatarUrl: profile.avatarUrl, now: nowFn() });
+      res.json({ status: "linked", linkedAccount: serializeLinkedAccount(link) });
+    } catch (cause) {
+      if (cause instanceof GitHubLinkConflictError) { res.status(409).json({ status: "conflict", error: cause.message, code: cause.code }); return; }
+      res.status(500).json({ error: "Could not save GitHub link", code: "internal_error" });
+    }
   });
 
   router.get("/status", (req: Request, res: Response) => {

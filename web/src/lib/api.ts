@@ -61,6 +61,7 @@ export type {
   AgyAccountsOverview,
   AgyQuotaGroupId,
   AgyQuotaGroupSummary,
+  AgyRelayStatus,
   AutoSwitchConfigDto,
   AutoSwitchLogEntry,
   AutoSwitchStatus,
@@ -68,8 +69,18 @@ export type {
   CodexAccountSummary,
   CodexAccountsOverview,
   CodexRateLimitsSummary,
+  CreateRelayStationInput,
   ProviderAccountsSnapshot,
+  RelayStationsListResponse,
+  RelayStationSummary,
+  RelayTargetId,
+  UpdateRelayStationInput,
 } from './api/providerAccounts';
+export type {
+  SovrelRelayConfigResponse,
+  SovrelRelayConfigUpdateInput,
+  SovrelRelayTestResponse,
+} from './api/githubAuth';
 export type {
   AutomationActionKind,
   AutomationApprovalRecord,

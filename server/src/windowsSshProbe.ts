@@ -76,7 +76,7 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
     "$ErrorActionPreference = 'Continue'",
     "$verOut = (& $resolved --version 2>&1 | Out-String)",
     "$verExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
-    "$loginStatusExit = $null; $loginStatusText = ''; $authExit = $null; $authText = ''; $whoamiExit = $null; $whoamiText = ''",
+    "$loginStatusExit = $null; $loginStatusText = ''; $authExit = $null; $authText = ''; $whoamiExit = $null; $whoamiText = ''; $authMarkerFound = $false",
     "if ($verExit -eq 0) {",
     "  if ($provider -eq 'codex') {",
     "    $authText = (& $resolved login status 2>&1 | Out-String)",
@@ -95,10 +95,43 @@ export function buildWindowsProviderProbeScript(provider: ProviderId, binary: st
     "      $whoamiText = (& $resolved whoami 2>&1 | Out-String)",
     "      $whoamiExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }",
     "    }",
+    "    if ($env:GEMINI_API_KEY -or $env:GOOGLE_API_KEY -or $env:AGY_API_KEY) {",
+    "      $authMarkerFound = $true",
+    "    } else {",
+    "      $mCands = @()",
+    "      if ($env:USERPROFILE) {",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\oauth_creds.json')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\google_accounts.json')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity-cli\\antigravity_state.pbtxt')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity-cli\\antigravity-oauth-token')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity-cli\\jetski-standalone-oauth-token')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity-cli\\jetski_state.pbtxt')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity\\antigravity_state.pbtxt')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity\\antigravity-oauth-token')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.gemini\\antigravity\\jetski-standalone-oauth-token')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.antigravity_tools\\accounts.json')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.antigravity_tools\\agy-key.env')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.agy\\auth.json')",
+    "        $mCands += (Join-Path $env:USERPROFILE '.agy\\credentials.json')",
+    "      }",
+    "      if ($env:LOCALAPPDATA) {",
+    "        $mCands += (Join-Path $env:LOCALAPPDATA 'agy\\auth.json')",
+    "        $mCands += (Join-Path $env:LOCALAPPDATA 'agy\\credentials.json')",
+    "        $mCands += (Join-Path $env:LOCALAPPDATA 'agy\\state.json')",
+    "      }",
+    "      foreach ($mc in $mCands) { if ($mc -and (Test-Path -LiteralPath $mc -PathType Leaf) -and ((Get-Item -LiteralPath $mc -Force).Length -gt 2)) { $authMarkerFound = $true; break } }",
+    "      if (-not $authMarkerFound -and ($env:XDG_CONFIG_HOME -or $env:USERPROFILE)) {",
+    "        $xdgRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE '.config' }",
+    "        if (Test-Path -LiteralPath $xdgRoot -PathType Container) {",
+    "          $xdgMatch = Get-ChildItem -LiteralPath $xdgRoot -Filter 'antigravity*' -ErrorAction SilentlyContinue | ForEach-Object { if ($_.PSIsContainer) { Get-ChildItem -LiteralPath $_.FullName -File -ErrorAction SilentlyContinue } else { $_ } } | Where-Object { $_.Length -gt 2 } | Select-Object -First 1",
+    "          if ($xdgMatch) { $authMarkerFound = $true }",
+    "        }",
+    "      }",
+    "    }",
     "  }",
     "}",
     "$ErrorActionPreference = $prevEap",
-    "@{ found = $true; exitCode = $verExit; versionText = $verOut.Trim(); loginStatusExit = $loginStatusExit; loginStatusText = $loginStatusText.Trim(); authExit = $authExit; authText = $authText.Trim(); whoamiExit = $whoamiExit; whoamiText = $whoamiText.Trim() } | ConvertTo-Json -Compress",
+    "@{ found = $true; exitCode = $verExit; versionText = $verOut.Trim(); loginStatusExit = $loginStatusExit; loginStatusText = $loginStatusText.Trim(); authExit = $authExit; authText = $authText.Trim(); whoamiExit = $whoamiExit; whoamiText = $whoamiText.Trim(); authMarkerFound = $authMarkerFound } | ConvertTo-Json -Compress",
   ].join("\n");
 }
 
@@ -125,6 +158,7 @@ function classifyLogin(
   authText: string,
   whoamiExit: number | null,
   whoamiText: string,
+  authMarkerFound = false,
 ): ProviderLoginStatus {
   if (provider === "agy" && loginStatusExit !== null) {
     const fromLoginStatus = classifyAgyLoginStatusResult(
@@ -139,6 +173,7 @@ function classifyLogin(
   if (provider === "agy") {
     const fromWhoami = classifyWhoamiStatus(toSyntheticResult(whoamiExit, whoamiText));
     if (fromWhoami !== "unknown") return fromWhoami;
+    if (authMarkerFound) return "authenticated";
   }
   return "unknown";
 }
@@ -170,6 +205,7 @@ export function parseWindowsProviderProbeResult(
     authText?: string;
     whoamiExit?: number | null;
     whoamiText?: string;
+    authMarkerFound?: boolean;
   };
   try {
     const lines = stripUtf8Bom(result.stdout).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -194,6 +230,7 @@ export function parseWindowsProviderProbeResult(
       String(payload.authText ?? ""),
       typeof payload.whoamiExit === "number" ? payload.whoamiExit : null,
       String(payload.whoamiText ?? ""),
+      payload.authMarkerFound === true,
     ),
     error: null,
     errorKind: null,

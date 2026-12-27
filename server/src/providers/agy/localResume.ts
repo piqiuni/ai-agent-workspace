@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import { resolveActiveAgyRelayEnv } from "../../accounts/relayStations.js";
 import { recordTurnFailure, type HostConfig, type HostRow } from "../../db.js";
 import { resolveProviderBinary } from "../../providerBinaries.js";
 import type { SessionImageAttachment } from "../../sessions/imagePayload.js";
@@ -204,6 +205,7 @@ export type LocalAgySpawnFn = (
   args: readonly string[],
   options: {
     cwd?: string;
+    env?: NodeJS.ProcessEnv;
     stdio: ["pipe", "pipe", "pipe"];
     windowsHide: boolean;
     shell?: boolean;
@@ -402,14 +404,20 @@ export async function sendLocalAgyResumeMessage(
     ((command, args, spawnOpts) =>
       spawn(command, [...args], {
         cwd: spawnOpts.cwd,
+        env: spawnOpts.env,
         stdio: spawnOpts.stdio,
         windowsHide: spawnOpts.windowsHide,
         shell: spawnOpts.shell,
         detached: spawnOpts.detached,
       }));
 
+  const relayEnv = resolveActiveAgyRelayEnv();
+  const spawnEnv =
+    Object.keys(relayEnv).length > 0 ? { ...process.env, ...relayEnv } : process.env;
+
   const child = launcher(spawnSpec.command, spawnSpec.args, {
     cwd: spec.cwd,
+    env: spawnEnv,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     shell: spawnSpec.shell,
