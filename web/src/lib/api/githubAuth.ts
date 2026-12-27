@@ -6,9 +6,33 @@ import type {
   GitHubDeviceFlowMode,
   GitHubDevicePollResponse,
   GitHubDeviceStartResponse,
+  GitHubLinkedAccount,
   GitHubOAuthStartResponse,
 } from './types';
 import { jsonBody, request } from './core';
+
+export interface SovrelRelayConfigResponse {
+  configured: boolean;
+  serverUrl: string;
+  routeId: string;
+  tokenConfigured: boolean;
+  maskedToken: string;
+  updatedAt: number | null;
+}
+
+export interface SovrelRelayConfigUpdateInput {
+  serverUrl: string;
+  routeId?: string;
+  token?: string;
+  clearToken?: boolean;
+}
+
+export interface SovrelRelayTestResponse {
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  error: string | null;
+}
 
 export const githubAuthApi = {
   async githubAuthStatus(): Promise<GitHubAuthStatusResponse> {
@@ -64,6 +88,47 @@ export const githubAuthApi = {
     return request<{ ok: boolean }>(
       '/auth/password',
       jsonBody({ currentPassword, newPassword }),
+    );
+  },
+
+  async linkGitHubWithToken(
+    token: string,
+  ): Promise<{ status: 'linked'; linkedAccount: GitHubLinkedAccount }> {
+    return request<{ status: 'linked'; linkedAccount: GitHubLinkedAccount }>(
+      '/auth/github/token-link',
+      jsonBody({ token }),
+    );
+  },
+
+  async linkGitHubFromCli(): Promise<{
+    status: 'linked';
+    linkedAccount: GitHubLinkedAccount;
+  }> {
+    return request<{ status: 'linked'; linkedAccount: GitHubLinkedAccount }>(
+      '/auth/github/cli-link',
+      jsonBody({}),
+    );
+  },
+
+  async getSovrelRelayConfig(): Promise<SovrelRelayConfigResponse> {
+    return request<SovrelRelayConfigResponse>('/auth/relay-config');
+  },
+
+  async updateSovrelRelayConfig(
+    input: SovrelRelayConfigUpdateInput,
+  ): Promise<SovrelRelayConfigResponse> {
+    return request<SovrelRelayConfigResponse>('/auth/relay-config', {
+      ...jsonBody(input),
+      method: 'PUT',
+    });
+  },
+
+  async testSovrelRelayConfig(
+    serverUrl?: string,
+  ): Promise<SovrelRelayTestResponse> {
+    return request<SovrelRelayTestResponse>(
+      '/auth/relay-config/test',
+      jsonBody(serverUrl ? { serverUrl } : {}),
     );
   },
 };

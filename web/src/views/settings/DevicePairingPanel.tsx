@@ -1,11 +1,13 @@
 import {
   Ban,
   Check,
+  CheckSquare,
   Copy,
   Fingerprint,
   KeyRound,
   ShieldCheck,
 } from 'lucide-react';
+import { QrCodeSvg } from '../../components/QrCodeSvg';
 import { FieldError, Spinner } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
 import {
@@ -21,6 +23,7 @@ import {
 } from '../../lib/devicePairing';
 import { PROVIDER_AUTH_LABELS } from '../../lib/providerAuth';
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
+import { MobileAppDownloadGuideCard } from './MobileAppDownloadGuideCard';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -58,6 +61,33 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
   const audit = boundedDeviceAudit(snapshot.deviceRegistry?.audit);
   const pairingNote = t('settings.security.pairingNote');
   const visibleWarnings = dedupePairingWarnings(snapshot.pairingWarnings, pairingNote);
+  const pairingOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : `http://127.0.0.1:${snapshot.remoteEntry?.gateway?.port ?? 8060}`;
+  const pairingQrPayload = snapshot.pairingCode
+    ? JSON.stringify({
+        v: 1,
+        origin: pairingOrigin.slice(0, 96),
+        code: snapshot.pairingCode,
+        expiresAt: snapshot.devicePairing?.pending?.expiresAt ?? null,
+      })
+    : '';
+  const selectAllCommonScope = () => {
+    for (const host of snapshot.hosts) {
+      if (host.enabled === false) continue;
+      const entry = { type: 'host' as const, id: host.id };
+      if (!pairingScopeHasEntry(snapshot.pairingScope, entry)) {
+        actions.togglePairingScope(entry);
+      }
+    }
+    for (const provider of PROVIDER_IDS) {
+      const entry = { type: 'provider' as const, id: provider };
+      if (!pairingScopeHasEntry(snapshot.pairingScope, entry)) {
+        actions.togglePairingScope(entry);
+      }
+    }
+  };
 
   return (
     <section className="settings-section" data-settings-section="device-pairing">
@@ -66,6 +96,7 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
         <h3 className="settings-section-title">{t('settings.section.devicePairing')}</h3>
         <span className="settings-section-count">{t('settings.security.noGrant')}</span>
       </div>
+      <MobileAppDownloadGuideCard gatewayPort={snapshot.remoteEntry?.gateway?.port ?? 8060} />
       {snapshot.pairingView ? (
         <>
           <div className="device-pairing-list">
@@ -101,6 +132,15 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
                       count: snapshot.pairingScope.length,
                     })}
               </span>
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                data-testid="device-pairing-select-all-btn"
+                onClick={selectAllCommonScope}
+              >
+                <CheckSquare size={11} aria-hidden="true" />
+                <span>{t('settings.pairing.selectAllCommonScope')}</span>
+              </button>
             </div>
 
             <fieldset className="device-pairing-scope-group">
@@ -202,6 +242,16 @@ export function DevicePairingPanel({ snapshot, actions }: SettingsPanelProps) {
                 <p className="device-pairing-code-note">
                   {t('settings.security.pairingCodeOnce')}
                 </p>
+              ) : null}
+              {pairingQrPayload ? (
+                <div className="nodes-pairing-qr-wrap" data-testid="device-pairing-qr-code">
+                  <QrCodeSvg
+                    value={pairingQrPayload}
+                    size={132}
+                    label={t('settings.pairing.qrLabel')}
+                  />
+                  <p className="account-card-desc">{t('settings.pairing.qrHint')}</p>
+                </div>
               ) : null}
               <span className="device-pairing-expiry">
                 {snapshot.pairingView.pending.expiryLabel}

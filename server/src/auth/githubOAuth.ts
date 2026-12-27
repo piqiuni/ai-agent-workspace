@@ -77,13 +77,53 @@ export interface GitHubOAuthServiceOptions {
   timeoutMs?: number;
 }
 
+const GITHUB_TOKEN_PREFIX_RE = /^(?:ghp_|github_pat_|gho_|ghu_|ghs_|ghr_)/;
+
+/**
+ * Strip optional `KEY=` assignment prefix and surrounding quotes from pasted
+ * GitHub Client IDs or personal access tokens.
+ */
+export function sanitizeGitHubInput(raw: string): string {
+  let value = String(raw ?? "").trim();
+  const eqMatch = /^[A-Z0-9_]{2,64}\s*=\s*(.+)$/i.exec(value);
+  if (eqMatch?.[1]) {
+    value = eqMatch[1].trim();
+  }
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+export function classifyGitHubCredentialInput(
+  raw: string,
+): { kind: "empty" | "pat" | "oauth_client_id" | "invalid"; value: string } {
+  const value = sanitizeGitHubInput(raw);
+  if (!value) return { kind: "empty", value: "" };
+  if (GITHUB_TOKEN_PREFIX_RE.test(value)) return { kind: "pat", value };
+  if (/^[A-Za-z0-9._-]{8,128}$/.test(value)) {
+    return { kind: "oauth_client_id", value };
+  }
+  return { kind: "invalid", value };
+}
+
 export function validateGitHubClientId(raw: string): { ok: true; value: string } | { ok: false; error: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) return { ok: true, value: "" };
-  if (!/^[A-Za-z0-9._-]{8,128}$/.test(trimmed)) {
+  const classified = classifyGitHubCredentialInput(raw);
+  if (classified.kind === "empty") return { ok: true, value: "" };
+  if (classified.kind === "pat") {
+    return {
+      ok: false,
+      error: "GitHub access tokens (ghp_*/github_pat_*/gho_*) cannot be saved as an OAuth Client ID; use one-time token linking instead",
+    };
+  }
+  if (classified.kind !== "oauth_client_id") {
     return { ok: false, error: "GitHub Client ID must be 8-128 characters [A-Za-z0-9._-]" };
   }
-  return { ok: true, value: trimmed };
+  return { ok: true, value: classified.value };
 }
 
 export function validatePublicCallbackUrl(raw: string): { ok: true; value: string } | { ok: false; error: string } {
@@ -216,6 +256,14 @@ export class GitHubOAuthService {
       throw new Error("github_invalid_payload");
     }
     return payload as Record<string, unknown>;
+  }
+
+  async verifyAccessTokenProfile(accessToken: string): Promise<GitHubProfile> {
+    const clean = sanitizeGitHubInput(accessToken);
+    if (!clean || clean.length < 10) {
+      throw new Error("github_token_invalid");
+    }
+    return this.fetchGitHubProfile(clean);
   }
 
   private async fetchGitHubProfile(accessToken: string): Promise<GitHubProfile> {

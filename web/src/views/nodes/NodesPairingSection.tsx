@@ -15,6 +15,7 @@ import { normalizePairingScope, pairingScopeHasEntry } from '../../lib/devicePai
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
 import { useT } from '../../i18n/store';
 import { setPendingSettingsGroup } from '../settings/view';
+import { MobileAppDownloadGuideCard } from '../settings/MobileAppDownloadGuideCard';
 import { NodesDeviceSlotsList } from './NodesDeviceSlotsList';
 import { NodesPairingTransportTabs } from './NodesPairingTransportTabs';
 
@@ -207,6 +208,15 @@ export function NodesPairingSection({
       <p className="canvas-note" data-testid="nodes-pairing-intro">
         {t('shell.nodes.pairing.intro')}
       </p>
+
+      <MobileAppDownloadGuideCard
+        compact
+        gatewayPort={remoteEntry?.gateway?.port ?? 8060}
+        onOpenFullGuide={() => {
+          setPendingSettingsGroup('devices');
+          onOpenSettings();
+        }}
+      />
 
       {pairingError ? <div className="field-error">{pairingError}</div> : null}
 

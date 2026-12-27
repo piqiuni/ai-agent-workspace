@@ -302,14 +302,17 @@ export function NodesRemoteView({
       setCliGroupsByHost((current) => mergeHostProviderAuthMatrix(current, matrix));
       setCliMatrixJob((previous) => finishJob(previous));
       const staleGroups = matrix.groups.filter((group) => {
-        if (group.kind !== 'ssh' || autoRefreshedSshRef.current.has(group.hostId)) return false;
+        if (autoRefreshedSshRef.current.has(group.hostId)) return false;
         const host = hosts.find((entry) => entry.id === group.hostId);
         if (!host || host.enabled === false) return false;
         return group.providers.some(
           (provider) =>
-            provider.stale ||
-            provider.availability === 'missing' ||
-            provider.availability === 'unsupported',
+            provider.availability === null ||
+            provider.stale === true ||
+            (provider.availability === 'available' &&
+              (provider.loginStatus === 'unknown' || provider.loginStatus === null)) ||
+            (group.kind === 'ssh' &&
+              (provider.availability === 'missing' || provider.availability === 'unsupported')),
         );
       });
       for (const group of staleGroups) {
@@ -535,7 +538,7 @@ export function NodesRemoteView({
             };
           });
         }
-        if (result.ok) void loadProviderAuth();
+        void loadProviderAuth();
       } catch (cause) {
         if (probeControllersRef.current.get(host.id) !== controller) return;
         const phase = jobPhaseForFailure(cause, controller.signal);

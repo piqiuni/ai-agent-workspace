@@ -1,29 +1,18 @@
 import { useState } from 'react';
-import { CheckCircle2, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, KeyRound, Pencil, Trash2 } from 'lucide-react';
 import type {
   ClaudeAccountSummary,
   ClaudeAccountsOverview,
-  ClaudeAuthEnvField,
 } from '../../lib/api/providerAccounts';
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
-export interface AddClaudeRelayPayload {
-  label: string;
-  baseUrl: string;
-  apiKey: string;
-  authField: ClaudeAuthEnvField;
-  defaultModel?: string;
-  syncModelGateway: boolean;
-  syncRelayQuota: boolean;
-}
-
 export interface ClaudeAccountsSectionProps {
   claude: ClaudeAccountsOverview;
   busy: boolean;
   onSnapshotCurrent: () => void;
-  onAddRelay: (payload: AddClaudeRelayPayload) => void;
+  onOpenRelays?: () => void;
   onSwitch: (account: ClaudeAccountSummary) => void;
   onRename: (accountId: string, label: string) => void;
   onDelete: (account: ClaudeAccountSummary) => void;
@@ -33,19 +22,12 @@ export function ClaudeAccountsSection({
   claude,
   busy,
   onSnapshotCurrent,
-  onAddRelay,
+  onOpenRelays,
   onSwitch,
   onRename,
   onDelete,
 }: ClaudeAccountsSectionProps) {
   const { t } = useT();
-  const [label, setLabel] = useState('');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [authField, setAuthField] = useState<ClaudeAuthEnvField>('ANTHROPIC_AUTH_TOKEN');
-  const [defaultModel, setDefaultModel] = useState('');
-  const [syncModelGateway, setSyncModelGateway] = useState(false);
-  const [syncRelayQuota, setSyncRelayQuota] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
 
@@ -205,92 +187,20 @@ export function ClaudeAccountsSection({
         </div>
       )}
 
-      <div className="accounts-add-key-box" data-testid="claude-relay-form">
-        <span className="accounts-add-key-box__title">
-          {t('settings.accounts.claudeAddRelayHeading')}
-        </span>
-        <div className="accounts-relay-grid">
-          <input
-            type="text"
-            className="settings-text-input"
-            value={label}
-            placeholder={t('settings.accounts.labelPlaceholder')}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-          <input
-            type="url"
-            className="settings-text-input"
-            value={baseUrl}
-            placeholder={t('settings.accounts.relayBaseUrlPlaceholder')}
-            aria-label={t('settings.accounts.relayBaseUrl')}
-            onChange={(e) => setBaseUrl(e.target.value)}
-          />
-          <input
-            type="password"
-            className="settings-text-input"
-            value={apiKey}
-            placeholder={t('settings.accounts.apiKeyPlaceholder')}
-            onChange={(e) => setApiKey(e.target.value)}
-          />
-          <select
-            className="settings-select"
-            value={authField}
-            aria-label={t('settings.accounts.claudeAuthField')}
-            onChange={(e) => setAuthField(e.target.value as ClaudeAuthEnvField)}
-          >
-            <option value="ANTHROPIC_AUTH_TOKEN">{t('settings.accounts.claudeAuthToken')}</option>
-            <option value="ANTHROPIC_API_KEY">{t('settings.accounts.claudeApiKey')}</option>
-          </select>
-          <input
-            type="text"
-            className="settings-text-input"
-            value={defaultModel}
-            placeholder={t('settings.accounts.relayDefaultModelPlaceholder')}
-            aria-label={t('settings.accounts.relayDefaultModel')}
-            onChange={(e) => setDefaultModel(e.target.value)}
-          />
-        </div>
-        <div className="accounts-sync-checks">
-          <label className="accounts-inline-check">
-            <input
-              type="checkbox"
-              checked={syncModelGateway}
-              onChange={(e) => setSyncModelGateway(e.target.checked)}
-            />
-            <span>{t('settings.accounts.relaySyncModelGateway')}</span>
-          </label>
-          <label className="accounts-inline-check">
-            <input
-              type="checkbox"
-              checked={syncRelayQuota}
-              onChange={(e) => setSyncRelayQuota(e.target.checked)}
-            />
-            <span>{t('settings.accounts.relaySyncRelayQuota')}</span>
-          </label>
-          <button
-            type="button"
-            className="button button--small button--primary"
-            disabled={busy || !baseUrl.trim() || apiKey.trim().length < 8}
-            data-testid="claude-add-relay-btn"
-            onClick={() => {
-              onAddRelay({
-                label: label.trim(),
-                baseUrl: baseUrl.trim(),
-                apiKey: apiKey.trim(),
-                authField,
-                defaultModel: defaultModel.trim() || undefined,
-                syncModelGateway,
-                syncRelayQuota,
-              });
-              setLabel('');
-              setBaseUrl('');
-              setApiKey('');
-              setDefaultModel('');
-            }}
-          >
-            <Plus size={11} aria-hidden="true" />
-            <span>{t('settings.accounts.addRelayBtn')}</span>
-          </button>
+      <div className="accounts-add-key-box" data-testid="claude-relay-shortcut">
+        <div className="accounts-add-key-box__head">
+          <span className="accounts-note">{t('settings.accounts.manageRelaysHint')}</span>
+          {onOpenRelays ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              data-testid="claude-open-relays-btn"
+              onClick={onOpenRelays}
+            >
+              <span>{t('settings.accounts.manageRelaysShortcut')}</span>
+              <ArrowUpRight size={11} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { resolveActiveAgyRelayEnv } from "../../accounts/relayStations.js";
 import { quote, sshArgs } from "../../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
 import { prepareWindowsSpawn } from "../windowsShim.js";
@@ -44,12 +45,16 @@ export class AcpStdioClient {
       );
     } else {
       const spawnSpec = prepareWindowsSpawn(command, args);
+      const relayEnv = resolveActiveAgyRelayEnv();
+      const baseEnv = options.env ?? process.env;
+      const spawnEnv =
+        Object.keys(relayEnv).length > 0 ? { ...baseEnv, ...relayEnv } : baseEnv;
       this.child = spawn(
         spawnSpec.command,
         spawnSpec.args,
         {
           cwd: cwd || undefined,
-          env: options.env ?? process.env,
+          env: spawnEnv,
           stdio: ["pipe", "pipe", "pipe"],
           shell: spawnSpec.shell,
           windowsHide: true,

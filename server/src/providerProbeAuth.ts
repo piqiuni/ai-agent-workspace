@@ -15,6 +15,9 @@ export type BoundAuthProbeRunner = (
 const UNSUPPORTED_CLI_SYNTAX_RE =
   /flag provided but not defined|unknown flag|unknown shorthand flag|unexpected argument|unknown command|unrecognized (?:option|flag|arguments?)|^usage:/im;
 
+const AGY_NETWORK_FAILURE_RE =
+  /could not verify saved credentials|context deadline exceeded|i\/o timeout|connection refused|network is unreachable|tls handshake timeout|dial tcp/i;
+
 /**
  * Map a bounded `<cli> login status` / `<cli> auth status` onto a stable login
  * state. Raw output can contain account identifiers or keys, so it never leaves
@@ -84,6 +87,9 @@ export function classifyAgyLoginStatusResult(result: RemoteAsyncResult): Provide
     return "unknown";
   }
   if (result.code === 1) {
+    if (AGY_NETWORK_FAILURE_RE.test(combined)) {
+      return "unknown";
+    }
     return "unauthenticated";
   }
   const stdoutTrimmed = result.stdout.trim();
@@ -203,6 +209,7 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
     candidates.push(
       path.join(home, ".gemini", "oauth_creds.json"),
       path.join(home, ".gemini", "google_accounts.json"),
+      path.join(home, ".gemini", "antigravity-cli", "antigravity_state.pbtxt"),
       path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
       path.join(home, ".gemini", "antigravity-cli", "jetski-standalone-oauth-token"),
       path.join(home, ".gemini", "antigravity-cli", "jetski_state.pbtxt"),
@@ -211,6 +218,8 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
       path.join(home, ".gemini", "antigravity", "antigravity_state.pbtxt"),
       path.join(home, ".gemini", "antigravity", "antigravity-oauth-token"),
       path.join(home, ".gemini", "antigravity", "jetski-standalone-oauth-token"),
+      path.join(home, ".antigravity_tools", "accounts.json"),
+      path.join(home, ".antigravity_tools", "agy-key.env"),
       path.join(home, ".agy", "auth.json"),
       path.join(home, ".agy", "credentials.json"),
     );
@@ -219,6 +228,18 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
       path.join(home, ".gemini", "antigravity", "auth"),
       path.join(home, ".agy", "auth"),
     );
+    const xdgConfigHome = (envMap.XDG_CONFIG_HOME || "").trim() || path.join(home, ".config");
+    try {
+      const configEntries = fs.readdirSync(xdgConfigHome, { withFileTypes: true });
+      for (const entry of configEntries) {
+        if (!entry.name.startsWith("antigravity")) continue;
+        const full = path.join(xdgConfigHome, entry.name);
+        if (entry.isDirectory()) authDirs.push(full);
+        else if (entry.isFile()) candidates.push(full);
+      }
+    } catch {
+      /* XDG config dir may not exist */
+    }
   }
   if (localAppData) {
     candidates.push(
@@ -235,7 +256,9 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
 }
 
 const SSH_POSIX_AGY_MARKER_SCRIPT = [
+  'if [ -n "${GEMINI_API_KEY:-}${GOOGLE_API_KEY:-}${AGY_API_KEY:-}" ]; then printf "__SOVREL_AGY_AUTH__=ok\\n"; exit 0; fi;',
   'for p in "$HOME/.gemini/oauth_creds.json" "$HOME/.gemini/google_accounts.json"',
+  '  "$HOME/.gemini/antigravity-cli/antigravity_state.pbtxt"',
   '  "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"',
   '  "$HOME/.gemini/antigravity-cli/jetski-standalone-oauth-token"',
   '  "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt"',
@@ -244,18 +267,22 @@ const SSH_POSIX_AGY_MARKER_SCRIPT = [
   '  "$HOME/.gemini/antigravity/antigravity-oauth-token"',
   '  "$HOME/.gemini/antigravity/jetski-standalone-oauth-token"',
   '  "$HOME/.gemini/antigravity/auth"/*',
+  '  "$HOME/.antigravity_tools/accounts.json"',
+  '  "$HOME/.antigravity_tools/agy-key.env"',
+  '  "${XDG_CONFIG_HOME:-$HOME/.config}"/antigravity*/*',
   '  "$HOME/.agy/auth.json" "$HOME/.agy/credentials.json" "$HOME/.agy/auth"/*; do',
   '  [ -f "$p" ] || continue',
   '  sz=$(wc -c < "$p" 2>/dev/null || echo 0)',
-  '  if [ "$sz" -gt 2 ] 2>/dev/null; then printf "ok\\n"; exit 0; fi',
+  '  if [ "$sz" -gt 2 ] 2>/dev/null; then printf "__SOVREL_AGY_AUTH__=ok\\n"; exit 0; fi',
   "done",
   "exit 1",
 ].join(" ");
 
 /**
  * Single boolean-only POSIX SSH check for non-empty AGY auth marker files
- * under `~/.gemini/antigravity*` and `~/.agy/*`. Never reads or echoes file
- * contents back to the caller.
+ * under `~/.gemini/antigravity*`, `~/.antigravity_tools/*`, XDG config, and
+ * `~/.agy/*`, or configured Gemini/Google/AGY API key env vars. Never reads
+ * or echoes file contents or key values back to the caller.
  */
 export async function probeSshPosixAgyAuthMarkers(
   runCommand: BoundAuthProbeRunner,
@@ -265,7 +292,8 @@ export async function probeSshPosixAgyAuthMarkers(
     AUTH_PROBE_TIMEOUT_MS,
   );
   if (result.timedOut || result.code === null) return "unknown";
-  if (result.ok && result.code === 0 && result.stdout.trim() === "ok") {
+  const lines = result.stdout.split(/\r?\n/).map((line) => line.trim());
+  if (result.ok && result.code === 0 && lines.includes("__SOVREL_AGY_AUTH__=ok")) {
     return "authenticated";
   }
   if (result.code === 1) return "unauthenticated";

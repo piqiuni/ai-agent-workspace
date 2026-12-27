@@ -154,7 +154,69 @@ export interface ProviderAccountsSnapshot {
   agy: AgyAccountsOverview;
   codex: CodexAccountsOverview;
   claude?: ClaudeAccountsOverview;
+  relays?: RelayStationSummary[];
+  agyRelay?: AgyRelayStatus;
   autoSwitch: AutoSwitchView;
+}
+
+export type RelayTargetId = 'codex' | 'claude-code' | 'agy';
+
+export interface RelayStationSummary {
+  id: string;
+  name: string;
+  baseUrl: string;
+  codexUrl: string;
+  claudeUrl: string;
+  agyUrl: string;
+  maskedApiKey: string;
+  defaultModel: string | null;
+  wireApi: CodexWireApi;
+  claudeAuthField: ClaudeAuthEnvField;
+  targets: RelayTargetId[];
+  appliedTargets: RelayTargetId[];
+  discoveredModels: string[];
+  lastTestedAt: number | null;
+  lastTestOk: boolean | null;
+  lastTestError: string | null;
+  syncedModelGateway: boolean;
+  syncedRelayQuota: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgyRelayStatus {
+  enabled: boolean;
+  stationId: string | null;
+  label: string | null;
+  baseUrl: string | null;
+  defaultModel: string | null;
+  maskedApiKey: string | null;
+  updatedAt: number | null;
+}
+
+export interface RelayStationsListResponse {
+  stations: RelayStationSummary[];
+  agyRelay: AgyRelayStatus;
+}
+
+export interface CreateRelayStationInput {
+  name?: string;
+  baseUrl: string;
+  apiKey: string;
+  defaultModel?: string | null;
+  wireApi?: CodexWireApi;
+  claudeAuthField?: ClaudeAuthEnvField;
+  targets?: RelayTargetId[];
+}
+
+export interface UpdateRelayStationInput {
+  name?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  defaultModel?: string | null;
+  wireApi?: CodexWireApi;
+  claudeAuthField?: ClaudeAuthEnvField;
+  targets?: RelayTargetId[];
 }
 
 export const providerAccountsApi = {
@@ -280,4 +342,50 @@ export const providerAccountsApi = {
       switchedToEmail: string | null;
       snapshot: ProviderAccountsSnapshot;
     }>('/provider-accounts/auto-switch/check-now', jsonBody({})),
+  listRelayStations: () =>
+    request<RelayStationsListResponse>('/provider-accounts/relays'),
+  createRelayStation: (input: CreateRelayStationInput) =>
+    request<{ station: RelayStationSummary } & RelayStationsListResponse>(
+      '/provider-accounts/relays',
+      jsonBody(input),
+    ),
+  updateRelayStation: (id: string, input: UpdateRelayStationInput) =>
+    request<{ station: RelayStationSummary } & RelayStationsListResponse>(
+      `/provider-accounts/relays/${encodeURIComponent(id)}`,
+      { method: 'PUT', ...jsonBody(input) },
+    ),
+  deleteRelayStation: (id: string) =>
+    request<{ ok: boolean } & RelayStationsListResponse>(
+      `/provider-accounts/relays/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  applyRelayStation: (
+    id: string,
+    input: {
+      targets: RelayTargetId[];
+      syncModelGateway?: boolean;
+      syncRelayQuota?: boolean;
+    },
+  ) =>
+    request<
+      {
+        appliedTargets: RelayTargetId[];
+        warnings: string[];
+        snapshot: ProviderAccountsSnapshot;
+      } & RelayStationsListResponse
+    >(`/provider-accounts/relays/${encodeURIComponent(id)}/apply`, jsonBody(input)),
+  discoverRelayModels: (id: string) =>
+    request<
+      {
+        ok: boolean;
+        models: string[];
+        error: string | null;
+        station: RelayStationSummary;
+      } & RelayStationsListResponse
+    >(`/provider-accounts/relays/${encodeURIComponent(id)}/discover-models`, jsonBody({})),
+  disableAgyRelay: () =>
+    request<{ ok: boolean } & RelayStationsListResponse>(
+      '/provider-accounts/relays/agy/disable',
+      jsonBody({}),
+    ),
 };

@@ -39,6 +39,30 @@ function errorMessage(cause: unknown, fallback: string): string {
   return fallback;
 }
 
+const TOKEN_PREFIX_RE = /^(?:ghp_|github_pat_|gho_|ghu_|ghs_|ghr_)/;
+
+function cleanGitHubInput(raw: string): string {
+  let value = raw.trim();
+  const eqMatch = /^[A-Z0-9_]{2,64}\s*=\s*(.+)$/i.exec(value);
+  if (eqMatch?.[1]) value = eqMatch[1].trim();
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+function classifyCredential(raw: string): 'empty' | 'pat' | 'oauth' | 'other' {
+  const cleaned = cleanGitHubInput(raw);
+  if (!cleaned) return 'empty';
+  if (TOKEN_PREFIX_RE.test(cleaned)) return 'pat';
+  if (/^(?:Ov23|Iv)[A-Za-z0-9._-]{6,}$/.test(cleaned)) return 'oauth';
+  return 'other';
+}
+
 export function GitHubAuthCard({
   isAdmin = false,
   initialStatus = null,
@@ -53,7 +77,10 @@ export function GitHubAuthCard({
   const [configOpen, setConfigOpen] = useState(false);
   const [clientId, setClientId] = useState(initialStatus?.clientId ?? '');
   const [callbackUrl, setCallbackUrl] = useState(initialStatus?.callbackUrl ?? '');
+  const [tokenInput, setTokenInput] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
+  const [linkingToken, setLinkingToken] = useState(false);
+  const [linkingCli, setLinkingCli] = useState(false);
   const [flow, setFlow] = useState<GitHubDeviceStartResponse | null>(initialFlow);
   const [pollIntervalSec, setPollIntervalSec] = useState(initialFlow?.interval ?? 5);
   const [pollSlowed, setPollSlowed] = useState(false);
@@ -66,6 +93,12 @@ export function GitHubAuthCard({
   const pollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (isAdmin && !loading && status && !status.configured) {
+      setConfigOpen(true);
+    }
+  }, [isAdmin, loading, status?.configured]);
+
+  useEffect(() => {
     if (initialStatus !== null) return;
     let active = true;
     setLoading(true);
@@ -76,6 +109,7 @@ export function GitHubAuthCard({
         setStatus(result);
         setClientId(result.clientId ?? '');
         setCallbackUrl(result.callbackUrl ?? '');
+        if (isAdmin && !result.configured) setConfigOpen(true);
         onLinkedChange?.(result.linkedAccount ?? null);
       })
       .catch((cause) => {
@@ -165,28 +199,96 @@ export function GitHubAuthCard({
     };
   }, [flow]);
 
-  const handleSaveConfig = async () => {
+  const handleSaveConfig = async (startAfterSave = false) => {
+    const cleaned = cleanGitHubInput(clientId);
+    if (TOKEN_PREFIX_RE.test(cleaned)) {
+      setTokenInput(cleaned);
+      setClientId('');
+      setError(t('account.github.inputDetectedPat'));
+      return;
+    }
     setSavingConfig(true);
     setError('');
     setNotice('');
     try {
       const updated = await api.updateGitHubAuthConfig({
-        clientId: clientId.trim(),
+        clientId: cleaned,
         publicCallbackUrl: callbackUrl.trim(),
       });
+      setClientId(updated.clientId);
       setStatus((current) => ({
         configured: updated.configured,
         deviceFlowEnabled: updated.deviceFlowEnabled,
         oauthFlowEnabled: updated.oauthFlowEnabled,
+        clientIdSource: updated.clientIdSource,
         clientId: updated.clientId,
         callbackUrl: updated.callbackUrl,
         linkedAccount: current?.linkedAccount ?? null,
       }));
       setNotice(t('account.github.configSaved'));
+      if (startAfterSave && updated.configured) {
+        const started = await api.startGitHubDeviceFlow();
+        setPollSlowed(false);
+        setPollIntervalSec(started.interval);
+        setFlow(started);
+      }
     } catch (cause) {
       setError(errorMessage(cause, t('account.github.configSaveFailed')));
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleTokenLink = async () => {
+    const candidate = cleanGitHubInput(tokenInput || clientId);
+    if (!candidate) return;
+    setLinkingToken(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.linkGitHubWithToken(candidate);
+      setTokenInput('');
+      setNotice(t('account.github.tokenLinkSuccess', { login: res.linkedAccount.login }));
+      setStatus((current) =>
+        current
+          ? { ...current, linkedAccount: res.linkedAccount }
+          : {
+              configured: false,
+              deviceFlowEnabled: false,
+              oauthFlowEnabled: false,
+              linkedAccount: res.linkedAccount,
+            },
+      );
+      onLinkedChange?.(res.linkedAccount);
+    } catch (cause) {
+      setError(errorMessage(cause, t('account.github.tokenLinkFailed')));
+    } finally {
+      setLinkingToken(false);
+    }
+  };
+
+  const handleCliLink = async () => {
+    setLinkingCli(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.linkGitHubFromCli();
+      setNotice(t('account.github.cliLinkSuccess', { login: res.linkedAccount.login }));
+      setStatus((current) =>
+        current
+          ? { ...current, linkedAccount: res.linkedAccount }
+          : {
+              configured: false,
+              deviceFlowEnabled: false,
+              oauthFlowEnabled: false,
+              linkedAccount: res.linkedAccount,
+            },
+      );
+      onLinkedChange?.(res.linkedAccount);
+    } catch (cause) {
+      setError(errorMessage(cause, t('account.github.cliLinkFailed')));
+    } finally {
+      setLinkingCli(false);
     }
   };
 
@@ -247,6 +349,15 @@ export function GitHubAuthCard({
   };
 
   const linked = status?.linkedAccount ?? null;
+  const inputKind = classifyCredential(clientId);
+  const sourceLabel =
+    status?.clientIdSource === 'db'
+      ? t('account.github.clientIdSourceDb')
+      : status?.clientIdSource === 'env'
+        ? t('account.github.clientIdSourceEnv')
+        : status?.clientIdSource === 'default'
+          ? t('account.github.clientIdSourceDefault')
+          : t('account.github.clientIdSourceNone');
   const statusPillClass = linked
     ? 'account-pill account-pill--ok'
     : status?.configured
@@ -268,6 +379,11 @@ export function GitHubAuthCard({
         <GitBranch size={14} aria-hidden="true" />
         <h3 className="settings-section-title">{t('account.github.heading')}</h3>
         <span className={statusPillClass}>{statusLabel}</span>
+        {status?.clientIdSource ? (
+          <span className="account-pill" data-testid="github-client-id-source">
+            {sourceLabel}
+          </span>
+        ) : null}
       </div>
 
       <p className="account-card-desc" data-testid="github-auth-purpose">
@@ -319,6 +435,18 @@ export function GitHubAuthCard({
                   ? t('account.github.ghCliSignedIn', { user: ghStatus.username ?? 'github' })
                   : t('account.github.ghCliSignedOut')}
           </span>
+          {ghStatus?.authenticated ? (
+            <button
+              type="button"
+              className="button button--small button--primary"
+              disabled={linkingCli}
+              data-testid="github-cli-link-btn"
+              onClick={() => void handleCliLink()}
+            >
+              {linkingCli ? <Spinner size={12} /> : <Link2 size={12} aria-hidden="true" />}
+              <span>{t('account.github.cliLinkBtn')}</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -492,15 +620,53 @@ export function GitHubAuthCard({
                 <button
                   type="button"
                   className="button button--small"
-                  disabled={savingConfig}
-                  onClick={() => void handleSaveConfig()}
+                  disabled={savingConfig || inputKind === 'pat'}
+                  onClick={() => void handleSaveConfig(false)}
                 >
                   {savingConfig ? <Spinner size={12} /> : null}
                   {t('account.github.saveConfig')}
                 </button>
+                <button
+                  type="button"
+                  className="button button--small button--primary"
+                  disabled={savingConfig || inputKind === 'pat' || !cleanGitHubInput(clientId)}
+                  data-testid="github-save-and-start-btn"
+                  onClick={() => void handleSaveConfig(true)}
+                >
+                  {savingConfig ? <Spinner size={12} /> : null}
+                  {t('account.github.saveAndStart')}
+                </button>
               </div>
+              {inputKind === 'oauth' ? (
+                <p className="account-card-desc">{t('account.github.inputDetectedOAuth')}</p>
+              ) : inputKind === 'pat' ? (
+                <p className="account-warn-note">{t('account.github.inputDetectedPat')}</p>
+              ) : null}
             </div>
           ) : null}
+
+          <div className="account-config-box" data-testid="github-token-link-box">
+            <h4>{t('account.github.tokenLinkTitle')}</h4>
+            <p className="account-card-desc">{t('account.github.tokenLinkDesc')}</p>
+            <div className="account-actions-row">
+              <input
+                type="password"
+                value={tokenInput}
+                placeholder={t('account.github.tokenLinkPlaceholder')}
+                onChange={(event) => setTokenInput(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button button--small button--primary"
+                disabled={linkingToken || !cleanGitHubInput(tokenInput)}
+                data-testid="github-token-link-btn"
+                onClick={() => void handleTokenLink()}
+              >
+                {linkingToken ? <Spinner size={12} /> : <Link2 size={12} aria-hidden="true" />}
+                <span>{t('account.github.tokenLinkSubmit')}</span>
+              </button>
+            </div>
+          </div>
 
           {notice ? <div className="account-ok-banner">{notice}</div> : null}
           <FieldError>{error}</FieldError>

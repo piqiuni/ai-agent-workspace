@@ -55,6 +55,7 @@ export function useSettingsHosts({
   // Single-flight guard prevents overlapping telemetry batches from piling up.
   const resourceInFlightRef = useRef<Promise<void> | null>(null);
   const resourceRun = useRef(0);
+  const autoRefreshedHostsRef = useRef(new Set<string>());
   const { prefs: telemetryPrefs } = useTelemetryPrefs();
   const telemetryTtlMs = telemetryRequestTtlMs(telemetryPrefs);
   const telemetryPollMs = telemetryPollingIntervalMs(telemetryPrefs);
@@ -80,7 +81,37 @@ export function useSettingsHosts({
     void api
       .hostProviderAuth()
       .then((matrix) => {
-        if (active) setProviderAuth(matrix);
+        if (!active) return;
+        setProviderAuth(matrix);
+        const autoHostIds = matrix.groups
+          .filter((group) => {
+            if (autoRefreshedHostsRef.current.has(group.hostId)) return false;
+            const host = displayHostsRef.current.find((entry) => entry.id === group.hostId);
+            if (host && host.enabled === false) return false;
+            return group.providers.some(
+              (provider) =>
+                provider.availability === null ||
+                provider.stale === true ||
+                (provider.availability === 'available' &&
+                  (provider.loginStatus === 'unknown' || provider.loginStatus === null)),
+            );
+          })
+          .map((group) => group.hostId);
+        if (autoHostIds.length > 0) {
+          for (const id of autoHostIds) autoRefreshedHostsRef.current.add(id);
+          const targets = providerAuthTargets(matrix, autoHostIds);
+          if (targets.length > 0) {
+            void api
+              .refreshHostProviderAuth(targets)
+              .then(() => api.hostProviderAuth())
+              .then((refreshed) => {
+                if (active) setProviderAuth(refreshed);
+              })
+              .catch(() => {
+                /* background refresh failure preserves cached matrix */
+              });
+          }
+        }
       })
       .catch((cause: unknown) => {
         if (active) {
@@ -232,6 +263,11 @@ export function useSettingsHosts({
         setTelemetry((current) => ({ ...current, [host.id]: sample.telemetry }));
       } catch {
         setTelemetry((current) => ({ ...current, [host.id]: null }));
+      }
+      try {
+        setProviderAuth(await api.hostProviderAuth());
+      } catch {
+        // Passive matrix refresh is best-effort after probing connectivity.
       }
     } catch (cause) {
       setError(messageOf(cause, t('settings.error.probeHost', { name: host.name })));
