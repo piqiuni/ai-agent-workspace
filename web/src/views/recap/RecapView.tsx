@@ -33,6 +33,7 @@ import type { ParsedRecapSessionLink } from './recapMarkdown';
 import { RecapPeriodTabs } from './RecapPeriodTabs';
 import { RecapSettingsDrawer } from './RecapSettingsDrawer';
 import {
+  isoWeekKeyForDate,
   periodKeyForDate,
   recentPeriodKeys,
   todayDateKeyUtc,
@@ -566,12 +567,28 @@ export function RecapView({
         <aside className="recap-sidebar" aria-label={timelineHeading}>
           <span className="recap-scope-label">{timelineHeading}</span>
           <ul className="recap-timeline" data-recap-timeline="true">
-            {timelineKeys.map((periodKey) => {
+            {timelineKeys.map((periodKey, index) => {
               const doc = docsByKey.get(periodKey);
               const status: RecapDocumentStatus | 'missing' = doc?.status ?? 'missing';
               const active = periodKey === selectedKey;
+              const weekKey = activeKind === 'daily' ? isoWeekKeyForDate(periodKey) : null;
+              const prevKey = index > 0 ? timelineKeys[index - 1] : undefined;
+              const prevWeekKey =
+                activeKind === 'daily' && prevKey !== undefined
+                  ? isoWeekKeyForDate(prevKey)
+                  : null;
+              const showWeekDivider = weekKey !== null && weekKey !== prevWeekKey;
               return (
-                <li key={periodKey}>
+                <li key={periodKey} className="recap-timeline-entry">
+                  {showWeekDivider ? (
+                    <div
+                      className={`recap-timeline-week${index === 0 ? ' recap-timeline-week--first' : ''}`}
+                      data-recap-timeline-week={weekKey}
+                      aria-hidden="true"
+                    >
+                      <span>{weekKey}</span>
+                    </div>
+                  ) : null}
                   <button
                     type="button"
                     className={`recap-date-item${active ? ' recap-date-item--active' : ''}`}

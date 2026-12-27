@@ -1,16 +1,18 @@
 .host-list {
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .project-settings-list,
 .workspace-settings-list {
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .project-settings-item {
@@ -19,8 +21,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .project-settings-item:last-child {
@@ -67,7 +69,7 @@
 .project-settings-create input {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
+  min-height: 32px;
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -101,8 +103,8 @@
 .workspace-settings-item {
   display: grid;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .workspace-settings-item:last-child {
@@ -162,7 +164,7 @@
 .workspace-settings-fields .field select,
 .workspace-settings-form .field input,
 .workspace-settings-form .field select {
-  min-height: 30px;
+  min-height: 32px;
   font-size: var(--fs-sm);
 }
 
@@ -174,8 +176,8 @@
   display: grid;
   gap: 7px;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
@@ -422,7 +424,7 @@
 
 .ssh-import-search input {
   width: 100%;
-  min-height: 28px;
+  min-height: 32px;
   padding: 2px 8px 2px 26px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);

@@ -49,16 +49,22 @@
 }
 
 .quick-window__suggestion-chip {
-  padding: 4px 10px;
-  border: 1px solid var(--line);
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background: var(--surface-recessed);
   color: var(--text-soft);
   font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.4;
   cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .quick-window__suggestion-chip:hover {
+  border-color: var(--line);
   background: var(--surface-hover);
   color: var(--text);
 }
@@ -113,6 +119,15 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.quick-compose .quick-compose__chip-group .composer-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .quick-compose .quick-compose__chip-group .composer-chip + .composer-chip {

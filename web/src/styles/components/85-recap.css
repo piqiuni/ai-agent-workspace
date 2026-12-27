@@ -338,6 +338,36 @@
   list-style: none;
 }
 
+.recap-timeline-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recap-timeline-week {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 3px;
+  color: var(--faint, var(--muted));
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.recap-timeline-week--first {
+  padding-top: 2px;
+}
+
+.recap-timeline-week::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-subtle, var(--line));
+}
+
 .recap-date-item {
   width: 100%;
   display: flex;

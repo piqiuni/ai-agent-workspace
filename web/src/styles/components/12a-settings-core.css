@@ -12,7 +12,7 @@
   justify-content: space-between;
   min-height: 0;
   min-width: 0;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line-subtle);
   background: var(--rail);
 }
 
@@ -30,7 +30,7 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   padding: 6px 10px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -75,7 +75,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-subtle);
   color: var(--faint);
   font-size: var(--fs-xs);
 }
@@ -161,7 +161,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .settings-section-head svg {
@@ -182,8 +182,8 @@
 
 .settings-head-action {
   margin-left: auto;
-  min-height: 26px;
-  padding: 0 8px;
+  min-height: 32px;
+  padding: 0 10px;
 }
 
 .settings-pref-row {
@@ -231,8 +231,8 @@
 .appearance-groups {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  margin-top: 24px;
+  gap: 20px;
+  margin-top: 20px;
 }
 
 .appearance-card {
@@ -468,10 +468,11 @@
   flex-direction: column;
   gap: 10px;
   margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: 14px 16px;
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .settings-shortcuts-list {
@@ -557,10 +558,11 @@
 }
 
 .provider-auth-group {
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  padding: 12px 14px;
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .provider-auth-group-head {

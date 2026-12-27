@@ -8,7 +8,7 @@
   min-height: 52px;
   padding: 9px 20px;
   background: var(--rail);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .settings-page-search input {
@@ -25,24 +25,24 @@
 
 .settings-body.settings-page-body {
   grid-template-columns: 220px minmax(0, 1fr);
-  background: var(--surface-raised);
+  background: var(--bg);
 }
 
 .settings-sidebar {
   width: 220px;
   background: var(--rail);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--line-subtle);
 }
 
 .settings-groups {
-  padding: 16px 10px;
-  gap: 4px;
+  padding: 14px 10px;
+  gap: 2px;
 }
 
 .settings-group {
   position: relative;
-  min-height: 36px;
-  padding: 7px 12px;
+  min-height: 32px;
+  padding: 6px 10px;
   border-radius: var(--radius);
   border: 1px solid transparent;
   color: var(--muted);
@@ -81,7 +81,7 @@
   line-height: 1.35;
 }
 
-.settings-scroll.settings-page-scroll { padding: 24px 32px 48px; }
+.settings-scroll.settings-page-scroll { padding: 24px 32px 44px; }
 
 .settings-page-content {
   width: 100%;
@@ -91,9 +91,9 @@
 }
 
 .settings-page-intro {
-  margin-bottom: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .settings-page-intro__title {
@@ -113,7 +113,7 @@
 
 /* 2. One continuous settings surface; reserve frames for individual controls. */
 .settings-page .settings-section {
-  margin-bottom: 30px;
+  margin-bottom: 28px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -222,9 +222,10 @@
 /* 3. Calm CLI provider auth rows */
 .provider-auth-group {
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .provider-auth-group-head { padding-bottom: 10px; border-bottom: 1px solid var(--line-subtle); }
@@ -296,9 +297,10 @@
   display: flex;
   flex-direction: column;
   margin-top: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -410,9 +412,10 @@
   align-items: flex-start;
   gap: 8px;
   padding: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: var(--text);
   text-align: left;
   min-width: 0;
@@ -447,9 +450,10 @@
 .project-manual-drawer {
   margin-top: 14px;
   padding: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .project-manual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
@@ -460,9 +464,10 @@
 
 .project-advanced-details {
   margin-top: 4px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -496,7 +501,7 @@
 
 .shortcuts-search input {
   width: 100%;
-  min-height: 34px;
+  min-height: 32px;
   padding: 4px 30px 4px 32px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
