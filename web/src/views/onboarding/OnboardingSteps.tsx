@@ -248,7 +248,7 @@ export function AppearanceStep({
   ];
 
   return (
-    <div className="onboarding-step" data-onboarding-step="3">
+    <div className="onboarding-step" data-onboarding-step="4">
       <div>
         <h2 className="onboarding-title">{t('onboarding.step3.title')}</h2>
         <p className="onboarding-subtitle">{t('onboarding.step3.subtitle')}</p>
@@ -343,7 +343,7 @@ export function ShortcutsStep() {
   ];
 
   return (
-    <div className="onboarding-step" data-onboarding-step="4">
+    <div className="onboarding-step" data-onboarding-step="5">
       <div>
         <h2 className="onboarding-title">{t('onboarding.step4.title')}</h2>
         <p className="onboarding-subtitle">{t('onboarding.step4.subtitle')}</p>

@@ -544,9 +544,13 @@ test("Remote SSH collector sends stdin cursors, handles timeouts/warnings, and P
       };
     },
   );
-  assert.deepEqual(JSON.parse(capturedStdin), {
+  const b64Match = capturedStdin.match(/_EMBEDDED_PAYLOAD_B64\s*=\s*"([^"]+)"/);
+  assert.ok(b64Match?.[1], "expected embedded base64 cursor payload in stdin script");
+  const decodedCursors = JSON.parse(Buffer.from(b64Match[1], "base64").toString("utf8"));
+  assert.deepEqual(decodedCursors, {
     codex: { "old-codex": [1000, 500] },
     claude: { "claude:old-c": [2000, 600] },
+    agy: {},
   });
   assert.equal(okResult.sessions.length, 1);
   assert.equal(okResult.quotas.length, 1);
@@ -574,8 +578,10 @@ test("Remote SSH collector sends stdin cursors, handles timeouts/warnings, and P
   if (pyBin) {
     const pyCodex = path.join(tempRoot, "py-codex");
     const pyClaude = path.join(tempRoot, "py-claude");
+    const pyAgy = path.join(tempRoot, "py-agy");
     fs.mkdirSync(path.join(pyCodex, "sessions"), { recursive: true });
     fs.mkdirSync(path.join(pyClaude, "projects", "p1"), { recursive: true });
+    fs.mkdirSync(pyAgy, { recursive: true });
     const pyRollout = path.join(pyCodex, "sessions", "rollout-2026-12-05-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl");
     fs.writeFileSync(
       pyRollout,
@@ -595,8 +601,8 @@ test("Remote SSH collector sends stdin cursors, handles timeouts/warnings, and P
         }) +
         "\n",
     );
-    const run1 = spawnSync(pyBin, ["-c", REMOTE_USAGE_SYNC_SCRIPT, pyCodex, pyClaude], {
-      input: JSON.stringify({ codex: {}, claude: {} }),
+    const run1 = spawnSync(pyBin, ["-c", REMOTE_USAGE_SYNC_SCRIPT, pyCodex, pyClaude, pyAgy], {
+      input: JSON.stringify({ codex: {}, claude: {}, agy: {} }),
       encoding: "utf8",
     });
     assert.equal(run1.status, 0, run1.stderr);
@@ -610,8 +616,8 @@ test("Remote SSH collector sends stdin cursors, handles timeouts/warnings, and P
 
     // Second run with returned cursor skips file
     const s = parsed1.sessions[0]!;
-    const run2 = spawnSync(pyBin, ["-c", REMOTE_USAGE_SYNC_SCRIPT, pyCodex, pyClaude], {
-      input: JSON.stringify({ codex: { [s.sessionId]: [s.sourceMtimeMs, s.sourceSize] }, claude: {} }),
+    const run2 = spawnSync(pyBin, ["-c", REMOTE_USAGE_SYNC_SCRIPT, pyCodex, pyClaude, pyAgy], {
+      input: JSON.stringify({ codex: { [s.sessionId]: [s.sourceMtimeMs, s.sourceSize] }, claude: {}, agy: {} }),
       encoding: "utf8",
     });
     assert.equal(run2.status, 0, run2.stderr);

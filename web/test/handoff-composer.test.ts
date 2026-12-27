@@ -212,10 +212,9 @@ test('Composer integrates per-turn Agent handoff selector while staying <= 650 l
       cwd: '/workspace/demo',
     }),
   );
-  assert.match(html, /data-testid="handoff-provider-selector"/);
-  assert.match(html, /data-testid="handoff-provider-trigger"/);
-  assert.match(html, /composer-chip--provider/);
-  assert.match(html, /aria-controls="composer-handoff-provider-menu"/);
+  assert.match(html, /data-testid="composer-model-effort-trigger"/);
+  assert.match(html, /data-active-provider="codex"/);
+  assert.match(html, /aria-controls="composer-menu-model-effort"/);
 });
 
 test('DraftSessionView exposes unified composer tools, stays <= 650 lines, and preserves AGY/Claude options', () => {

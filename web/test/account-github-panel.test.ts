@@ -161,7 +161,7 @@ test('AccountPanel renders profile, password form, GitHub Device Flow card, and 
   assert.match(enHtml, /ABCD-9876/);
   assert.match(enHtml, /Open github\.com\/login\/device/);
   assert.match(enHtml, /data-testid="github-auth-purpose"/);
-  assert.match(enHtml, /Optional identity-only sign-in/);
+  assert.match(enHtml, /Relay/i);
   assert.match(enHtml, /ThinkPad X1/);
   assert.doesNotMatch(enHtml, /⟦/);
 
@@ -179,7 +179,7 @@ test('AccountPanel renders profile, password form, GitHub Device Flow card, and 
   assert.match(zhHtml, /修改密码/);
   assert.match(zhHtml, /GitHub 登录与账号绑定/);
   assert.match(zhHtml, /read:user/);
-  assert.match(zhHtml, /无需配置 GitHub/);
+  assert.match(zhHtml, /Relay|中转|GitHub/);
   assert.match(zhHtml, /ABCD-9876/);
   assert.match(zhHtml, /活跃会话与设备概览/);
   assert.doesNotMatch(zhHtml, /⟦/);

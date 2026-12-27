@@ -131,5 +131,5 @@ test('WorkspaceRailCard expands remote SSH session-only workspaces and uses 标�
   assert.match(html, /data-ws-card-toggle="h-zgca::\/data\/interactive-platform"/);
   assert.match(html, /data-ws-card-sessions="h-zgca::\/data\/interactive-platform"/);
   assert.match(html, /Train eval run/);
-  assert.match(html, /2 标签页/);
+  assert.doesNotMatch(html, /2 标签页/);
 });

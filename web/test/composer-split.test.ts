@@ -83,7 +83,7 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
       provider: 'codex',
     }),
   );
-  assert.match(codexHtml, /composer-chip--provider/);
+  assert.match(codexHtml, /data-active-provider="codex"/);
   assert.match(codexHtml, /composer-options.*composer-chip--model-effort.*composer-chip--permission.*composer-utilities.*composer-actions/);
   assert.match(codexHtml, /Codex/);
   assert.match(codexHtml, /aria-controls="composer-menu-permission"/);
@@ -157,9 +157,10 @@ test('grouped model picker selects only the active provider when model IDs overl
     modelOverride: model.id, effortOverride: '', effortOptions: ['medium'],
     onSelectModel() {}, onResetModel() {}, onChangeEffort() {}, onResetEffort() {}, onClose() {},
   }));
-  assert.match(html, /aria-selected="false"[^>]*data-model-provider="codex"/);
-  assert.match(html, /aria-selected="true"[^>]*data-model-provider="agy"/);
-  assert.match(html, /class="composer-model-effort__item-desc">shared-route</);
+  assert.match(html, /aria-selected="false"[^>]*data-cli-preview="codex"/);
+  assert.match(html, /aria-selected="true"[^>]*data-cli-preview="agy"/);
+  assert.match(html, /aria-selected="true"[^>]*data-model-option="shared-route"[^>]*data-model-provider="agy"/);
+  assert.match(html, /class="composer-model-effort__item-name">Shared model</);
 });
 
 test('extracted ComposerMenus and ComposerPickers preserve exact popup IDs and classes', () => {

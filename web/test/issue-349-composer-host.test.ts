@@ -188,12 +188,12 @@ test('Issue 349: grouped model picker explains disabled Providers without select
       onClose: () => {},
     }),
   );
-  assert.match(html, /data-model-provider-group="codex"/);
-  assert.match(html, /data-model-provider-group="agy"/);
+  assert.match(html, /data-testid="composer-model-cli-rail"/);
+  assert.match(html, /data-cli-preview="codex"/);
+  assert.match(html, /data-cli-preview="agy"/);
   assert.match(html, /Disabled in Host settings/);
   assert.match(html, /data-model-provider="codex"/);
   assert.doesNotMatch(html, /data-model-provider="agy"/);
-  assert.match(html, /data-testid="composer-model-filter"/);
 });
 
 test('Issue 349: blank draft options render inline and survive option edits', () => {
@@ -220,9 +220,10 @@ test('Issue 349: blank draft options render inline and survive option edits', ()
     }),
   );
   assert.match(html, /data-testid="draft-composer-options"/);
-  assert.match(html, /composer-chip--provider/);
+  assert.match(html, /data-active-provider="claude-code"/);
   assert.match(html, />Claude</);
   assert.match(html, /data-testid="composer-model-effort-trigger"/);
+  assert.match(html, /claude-opus-4-6/);
   assert.match(html, /Workspace write/);
 });
 

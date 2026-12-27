@@ -363,7 +363,7 @@ test('WorkspaceOnlyRail renders workspace cards with metrics, filters by keyword
   assert.match(html, /3DPrint/);
   assert.match(html, /feat\/tabs/);
   assert.match(html, /1 active/);
-  assert.match(html, /2 tabs/);
+  assert.doesNotMatch(html, /2 tabs/);
   assert.match(html, /2 chats/);
   assert.match(html, /ws-rail-card__unread/);
   assert.match(html, /aria-label="Add or import workspace"/);

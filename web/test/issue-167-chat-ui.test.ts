@@ -309,9 +309,9 @@ test('Issue #167 #4: Scalable Agent dropdown and Codex-style Model + Reasoning E
     ['gemini-4-neon-high'],
   );
   const levels = resolveEffortSliderLevels(DEFAULT_EFFORT_LEVELS, 'high');
-  assert.deepEqual(levels, ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(levels, ['low', 'medium', 'high', 'max']);
   assert.equal(resolveEffortSliderIndex(levels, 'high'), 2);
-  assert.equal(resolveEffortSliderIndex(levels, 'max'), 4);
+  assert.equal(resolveEffortSliderIndex(levels, 'max'), 3);
 
   const triggerHtml = renderToStaticMarkup(
     createElement(ComposerModelEffortTrigger, {
@@ -329,7 +329,13 @@ test('Issue #167 #4: Scalable Agent dropdown and Codex-style Model + Reasoning E
   const popoverHtml = renderToStaticMarkup(
     createElement(ComposerModelEffortPopover, {
       open: true,
-      models,
+      models: [
+        ...models,
+        { id: 'gpt-5.3', displayName: 'gpt-5.3' },
+        { id: 'gpt-5.2', displayName: 'gpt-5.2' },
+        { id: 'claude-sonnet-4-6', displayName: 'claude-sonnet-4-6' },
+        { id: 'claude-opus-4-6', displayName: 'claude-opus-4-6' },
+      ],
       modelOverride: 'gemini-4-neon-high',
       effortOverride: 'xhigh',
       effortOptions: [...DEFAULT_EFFORT_LEVELS],
@@ -345,8 +351,7 @@ test('Issue #167 #4: Scalable Agent dropdown and Codex-style Model + Reasoning E
   assert.match(popoverHtml, /data-testid="composer-model-effort-popover"/);
   assert.match(popoverHtml, /data-testid="composer-model-filter"/);
   assert.match(popoverHtml, /data-model-option="gemini-4-neon-high"/);
-  assert.match(popoverHtml, /data-testid="composer-effort-slider"/);
-  assert.match(popoverHtml, /type="range"[^>]*min="0"[^>]*max="4"[^>]*value="3"/);
+  assert.match(popoverHtml, /data-testid="composer-effort-pills"/);
   assert.match(popoverHtml, /data-effort-level="low"/);
   assert.match(popoverHtml, /data-effort-level="xhigh"[^>]*aria-pressed="true"/);
   assert.match(popoverHtml, /data-effort-level="max"/);
@@ -408,8 +413,8 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
       sessionEffort: 'high',
     }),
   );
-  assert.match(composerHtml, /data-testid="handoff-provider-trigger"/);
   assert.match(composerHtml, /data-testid="composer-model-effort-trigger"/);
+  assert.match(composerHtml, /data-active-provider="agy"/);
 
   // Wave 16 visual polish: AGY / Claude session provider & placeholder stay synced even without agyConversationId or with stale provider prop
   setLocale('zh-CN');
@@ -447,8 +452,7 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
       provider: 'codex',
     }),
   );
-  assert.match(agySyncedHtml, /data-current-provider="agy"/);
-  assert.match(agySyncedHtml, /data-target-provider="agy"/);
+  assert.match(agySyncedHtml, /data-active-provider="agy"/);
   assert.match(agySyncedHtml, /placeholder="给 Antigravity 发消息"/);
 
   const agyNoConvIdHtml = renderToStaticMarkup(
@@ -460,8 +464,7 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
       provider: 'agy',
     }),
   );
-  assert.match(agyNoConvIdHtml, /data-current-provider="agy"/);
-  assert.match(agyNoConvIdHtml, /data-target-provider="agy"/);
+  assert.match(agyNoConvIdHtml, /data-active-provider="agy"/);
   assert.match(agyNoConvIdHtml, /placeholder="给 Antigravity 发消息"/);
 
   const claudeSyncedHtml = renderToStaticMarkup(
@@ -473,8 +476,7 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
       provider: 'codex',
     }),
   );
-  assert.match(claudeSyncedHtml, /data-current-provider="claude-code"/);
-  assert.match(claudeSyncedHtml, /data-target-provider="claude-code"/);
+  assert.match(claudeSyncedHtml, /data-active-provider="claude-code"/);
   assert.match(claudeSyncedHtml, /placeholder="给 Claude Code 发消息"/);
   setLocale('en-US');
 

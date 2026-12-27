@@ -157,7 +157,7 @@ test('OnboardingWizard renders all 4 steps cleanly in zh-CN and en-US with zero 
 
   for (const locale of ['zh-CN', 'en-US'] as const) {
     setLocale(locale);
-    for (const step of [1, 2, 3, 4] as const) {
+    for (const step of [1, 2, 3, 4, 5] as const) {
       const html = renderToStaticMarkup(
         createElement(OnboardingWizard, {
           initialOpen: true,
@@ -174,12 +174,12 @@ test('OnboardingWizard renders all 4 steps cleanly in zh-CN and en-US with zero 
         assert.match(html, /0\.172\.0/);
         assert.match(html, /npm i -g @anthropic-ai\/claude-code/);
       }
-      if (step === 3) {
+      if (step === 4) {
         assert.match(html, /data-testid="onboarding-appearance-preview"/);
         assert.match(html, /data-onboarding-theme="dark"/);
         assert.match(html, /data-onboarding-font="large"/);
       }
-      if (step === 4) {
+      if (step === 5) {
         assert.match(html, /Alt \+ 1\.\.5/);
         assert.match(html, /Ctrl \+ \\/);
         assert.match(html, /Ctrl \+ Shift \+ Space/);

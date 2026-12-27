@@ -307,6 +307,17 @@ export async function probeAgyLoginStatus(
   const fromLoginStatus = classifyAgyLoginStatusResult(loginStatusResult);
   if (fromLoginStatus !== "unknown") return fromLoginStatus;
 
+  const combined = `${loginStatusResult.stdout}\n${loginStatusResult.stderr}`;
+  if (UNSUPPORTED_CLI_SYNTAX_RE.test(combined)) {
+    const whoamiCommand =
+      config.kind === "ssh"
+        ? ["env", "DBUS_SESSION_BUS_ADDRESS=", binary, "whoami"]
+        : [binary, "whoami"];
+    const whoamiResult = await runCommand(whoamiCommand, AUTH_PROBE_TIMEOUT_MS);
+    const fromWhoami = classifyWhoamiStatus(whoamiResult);
+    if (fromWhoami === "authenticated") return fromWhoami;
+  }
+
   if (config.kind === "local") {
     return checkLocalAgyAuthMarkers(envMap);
   }

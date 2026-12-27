@@ -1,12 +1,27 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+/** Upstream misans-vf omits font-weight range; inject 150..700 for true VF interpolation. */
+function misansVariableWeightPlugin(): Plugin {
+  return {
+    name: 'misans-vf-weight-range',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').includes('misans-vf/lib/MiSans')) return null;
+      const patched = code.replace(/@font-face\s*\{([^}]*)\}/g, (block, body: string) => {
+        if (/font-weight\s*:/.test(body)) return block;
+        return `@font-face{font-weight:150 700;${body}}`;
+      });
+      return { code: patched, map: null };
+    },
+  };
+}
 
 const hubTarget = process.env.CODEX_HUB_DEV_TARGET ?? 'http://127.0.0.1:8060';
 
 export default defineConfig({
   root: 'web',
   base: '/',
-  plugins: [react()],
+  plugins: [react(), misansVariableWeightPlugin()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

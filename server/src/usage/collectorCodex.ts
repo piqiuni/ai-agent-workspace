@@ -25,7 +25,6 @@ const MAX_LOCAL_CODEX_SCAN_ENTRIES = 12_000;
 const CODEX_CHUNK_BYTES = 64 * 1024;
 const CODEX_FAST_HEAD_BYTES = 64 * 1024;
 const CODEX_FAST_TAIL_BYTES = 256 * 1024;
-const CODEX_FAST_THRESHOLD_BYTES = CODEX_FAST_HEAD_BYTES + CODEX_FAST_TAIL_BYTES;
 const CODEX_SOFT_DEADLINE_MS = 22_000;
 const UUID_SUFFIX_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
@@ -440,6 +439,10 @@ function streamRangeIntoAccumulator(
       }
       newlineIdx = carry.indexOf("\n");
     }
+    if (offset > CODEX_FAST_HEAD_BYTES && carry.length > CODEX_FAST_TAIL_BYTES) {
+      carry = "";
+      skippedPartial = false;
+    }
   }
 
   carry += decoder.end();
@@ -457,12 +460,7 @@ export function streamParseCodexRolloutFile(
   const acc = createCodexAccumulator(fallbackSessionId, fileMtimeMs);
   const fd = fs.openSync(filePath, "r");
   try {
-    if (size <= CODEX_FAST_THRESHOLD_BYTES) {
-      streamRangeIntoAccumulator(fd, 0, size, false, acc);
-    } else {
-      streamRangeIntoAccumulator(fd, 0, CODEX_FAST_HEAD_BYTES, false, acc);
-      streamRangeIntoAccumulator(fd, Math.max(CODEX_FAST_HEAD_BYTES, size - CODEX_FAST_TAIL_BYTES), size, true, acc);
-    }
+    streamRangeIntoAccumulator(fd, 0, size, false, acc);
   } finally {
     fs.closeSync(fd);
   }

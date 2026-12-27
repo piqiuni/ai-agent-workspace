@@ -1241,10 +1241,11 @@ test("AGY 1.6.4 login --status accurately reports authenticated/unauthenticated 
     const commands: string[][] = [];
     const runner = async (_config: unknown, command: string[]) => {
       commands.push(command);
-      if (command[1] === "--version") {
+      const args = command[0] === "env" ? command.slice(2) : command;
+      if (args[1] === "--version") {
         return { ok: true, stdout: "1.6.4\n", stderr: "", code: 0, timedOut: false };
       }
-      if (command[1] === "login" && command[2] === "--status") {
+      if (args[1] === "login" && args[2] === "--status") {
         if (mode === "signed-in") {
           return {
             ok: true,
@@ -1274,7 +1275,7 @@ test("AGY 1.6.4 login --status accurately reports authenticated/unauthenticated 
           timedOut: false,
         };
       }
-      if (command[1] === "auth" && command[2] === "status") {
+      if (args[1] === "auth" && args[2] === "status") {
         return {
           ok: false,
           stdout: "",
@@ -1283,7 +1284,7 @@ test("AGY 1.6.4 login --status accurately reports authenticated/unauthenticated 
           timedOut: false,
         };
       }
-      if (command[1] === "whoami") {
+      if (args[1] === "whoami") {
         return {
           ok: mode === "legacy-flag",
           stdout: mode === "legacy-flag" ? "legacy-fixture@example.test\n" : "",
@@ -1311,7 +1312,12 @@ test("AGY 1.6.4 login --status accurately reports authenticated/unauthenticated 
     assert.equal(okRes.version, "1.6.4");
     assert.equal(okRes.loginStatus, "authenticated");
     assert.equal(signedIn.commands.length, 2, "AGY 1.6.4 should succeed via --version + login --status only");
-    assert.deepEqual(signedIn.commands[1]?.slice(1), ["login", "--status"]);
+    assert.deepEqual(
+      signedIn.commands[1]?.[0] === "env"
+        ? signedIn.commands[1].slice(3)
+        : signedIn.commands[1]?.slice(1),
+      ["login", "--status"],
+    );
     assert.doesNotMatch(JSON.stringify(okRes), /fixture-agy@example\.test|Google OAuth/i);
 
     const signedOut = agy164Runner("signed-out");

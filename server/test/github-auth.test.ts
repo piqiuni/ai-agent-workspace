@@ -172,6 +172,7 @@ test("GitHub Device Flow lifecycle: config, start, pending, slow_down, link, log
     assert.equal(initStatus.headers.get("cache-control"), "no-store");
     assert.deepEqual(await initStatus.json(), {
       configured: false,
+      clientIdSource: "none",
       deviceFlowEnabled: false,
       oauthFlowEnabled: false,
     });
