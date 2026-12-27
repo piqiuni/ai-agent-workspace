@@ -67,7 +67,7 @@ export function AgentSpeedSessionList({
           <p className="agent-speed-empty">{t('usage.speed.idleHint')}</p>
         ) : (
           <ul className="agent-speed-list">
-            {activeSessions.slice(0, 6).map((sess) => {
+            {activeSessions.slice(0, 16).map((sess) => {
               const sessTps = pickModeTps(sess, tpsMode);
               const ttft = formatTtftMs(sess.ttftMs);
               return (

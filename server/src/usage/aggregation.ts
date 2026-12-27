@@ -113,34 +113,52 @@ function aggregateCacheHitRate(rows: UsageLedgerRecord[]): number | null {
   return Math.min(1, Math.max(0, cachedSum / basisSum));
 }
 
+function projectRowToModel(row: UsageLedgerRecord, targetModel: string): UsageLedgerRecord {
+  const slices = row.modelUsage;
+  if (!slices || slices.length === 0) return row;
+  const matching = slices.filter((s) => s.model === targetModel);
+  if (matching.length === 0) return row;
+  const sumAll = slices.reduce((sum, s) => sum + s.totalTokens, 0);
+  const turnCount = matching.reduce((s, x) => s + x.turnCount, 0);
+  const inputTokens = matching.reduce((s, x) => s + x.inputTokens, 0);
+  const cachedInputTokens = matching.reduce((s, x) => s + x.cachedInputTokens, 0);
+  const cacheWriteTokens = matching.reduce((s, x) => s + x.cacheWriteTokens, 0);
+  const outputTokens = matching.reduce((s, x) => s + x.outputTokens, 0);
+  const reasoningTokens = matching.reduce((s, x) => s + x.reasoningTokens, 0);
+  const totalTokens = matching.reduce((s, x) => s + x.totalTokens, 0);
+  if (row.costSource === "native") {
+    const nativeCostUsd = sumAll > 0 ? roundUsd((row.nativeCostUsd ?? 0) * (totalTokens / sumAll)) : 0;
+    return { ...row, model: targetModel, modelUsage: matching, turnCount, inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens, nativeCostUsd, estimatedCostUsd: null, costSource: "native" };
+  }
+  const hasEst = matching.some((s) => s.costSource === "estimated");
+  const estSum = roundUsd(matching.reduce((s, x) => s + (x.costSource === "estimated" ? (x.estimatedCostUsd ?? 0) : 0), 0));
+  return { ...row, model: targetModel, modelUsage: matching, turnCount, inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens, nativeCostUsd: null, estimatedCostUsd: hasEst ? estSum : null, costSource: hasEst ? "estimated" : "unpriced" };
+}
+
 function computeTotals(rows: UsageLedgerRecord[]): UsageTokenTotals {
-  let turnCount = 0;
-  let inputTokens = 0;
-  let cachedInputTokens = 0;
-  let cacheWriteTokens = 0;
-  let outputTokens = 0;
-  let reasoningTokens = 0;
-  let totalTokens = 0;
-  let nativeCostUsd = 0;
-  let estimatedCostUsd = 0;
-  let unpricedTokens = 0;
-  let unpricedSessions = 0;
+  let turnCount = 0; let inputTokens = 0; let cachedInputTokens = 0; let cacheWriteTokens = 0;
+  let outputTokens = 0; let reasoningTokens = 0; let totalTokens = 0;
+  let nativeCostUsd = 0; let estimatedCostUsd = 0; let unpricedTokens = 0; let unpricedSessions = 0;
 
   for (const row of rows) {
-    turnCount += row.turnCount;
-    inputTokens += row.inputTokens;
-    cachedInputTokens += row.cachedInputTokens;
-    cacheWriteTokens += row.cacheWriteTokens;
-    outputTokens += row.outputTokens;
-    reasoningTokens += row.reasoningTokens;
-    totalTokens += row.totalTokens;
+    turnCount += row.turnCount; inputTokens += row.inputTokens; cachedInputTokens += row.cachedInputTokens;
+    cacheWriteTokens += row.cacheWriteTokens; outputTokens += row.outputTokens;
+    reasoningTokens += row.reasoningTokens; totalTokens += row.totalTokens;
     if (row.costSource === "native") {
       nativeCostUsd += row.nativeCostUsd ?? 0;
+    } else if (row.modelUsage && row.modelUsage.length > 0) {
+      let rowEst = 0; let rowHasPriced = false; let rowUnpriced = 0;
+      for (const s of row.modelUsage) {
+        if (s.costSource === "estimated") { rowEst += s.estimatedCostUsd ?? 0; rowHasPriced = true; }
+        else rowUnpriced += s.totalTokens;
+      }
+      estimatedCostUsd += rowEst;
+      unpricedTokens += Math.min(row.totalTokens, rowUnpriced);
+      if (!rowHasPriced) unpricedSessions += 1;
     } else if (row.costSource === "estimated") {
       estimatedCostUsd += row.estimatedCostUsd ?? 0;
     } else {
-      unpricedTokens += row.totalTokens;
-      unpricedSessions += 1;
+      unpricedTokens += row.totalTokens; unpricedSessions += 1;
     }
   }
 
@@ -193,21 +211,26 @@ function buildDailySeries(rows: UsageLedgerRecord[], offsetMinutes = 0): UsageDa
     point.outputTokens += row.outputTokens;
     point.reasoningTokens += row.reasoningTokens;
     point.totalTokens += row.totalTokens;
-    const rowCost =
-      row.costSource === "native"
-        ? (row.nativeCostUsd ?? 0)
-        : row.costSource === "estimated"
-          ? (row.estimatedCostUsd ?? 0)
-          : 0;
-    if (row.costSource === "native") point.nativeCostUsd += row.nativeCostUsd ?? 0;
-    if (row.costSource === "estimated") point.estimatedCostUsd += row.estimatedCostUsd ?? 0;
-
-    const modelName = row.model?.trim() || "unknown";
-    const mKey = `${row.provider}\0${modelName}`;
-    const slice = models.get(mKey) ?? { model: modelName, provider: row.provider, tokens: 0, costUsd: 0 };
-    slice.tokens += row.totalTokens;
-    slice.costUsd += rowCost;
-    models.set(mKey, slice);
+    const slices = row.modelUsage;
+    if (slices && slices.length > 0) {
+      const sumTok = slices.reduce((s, x) => s + x.totalTokens, 0);
+      for (const s of slices) {
+        const sNat = row.costSource === "native" && sumTok > 0 ? (row.nativeCostUsd ?? 0) * (s.totalTokens / sumTok) : 0;
+        const sEst = row.costSource !== "native" && s.costSource === "estimated" ? (s.estimatedCostUsd ?? 0) : 0;
+        point.nativeCostUsd += sNat; point.estimatedCostUsd += sEst;
+        const mKey = `${row.provider}\0${s.model}`;
+        const bucket = models.get(mKey) ?? { model: s.model, provider: row.provider, tokens: 0, costUsd: 0 };
+        bucket.tokens += s.totalTokens; bucket.costUsd += row.costSource === "native" ? sNat : sEst; models.set(mKey, bucket);
+      }
+    } else {
+      const rowCost = row.costSource === "native" ? (row.nativeCostUsd ?? 0) : row.costSource === "estimated" ? (row.estimatedCostUsd ?? 0) : 0;
+      if (row.costSource === "native") point.nativeCostUsd += row.nativeCostUsd ?? 0;
+      if (row.costSource === "estimated") point.estimatedCostUsd += row.estimatedCostUsd ?? 0;
+      const modelName = row.model?.trim() || "unknown";
+      const mKey = `${row.provider}\0${modelName}`;
+      const slice = models.get(mKey) ?? { model: modelName, provider: row.provider, tokens: 0, costUsd: 0 };
+      slice.tokens += row.totalTokens; slice.costUsd += rowCost; models.set(mKey, slice);
+    }
   }
 
   return [...byDay.values()]
@@ -229,47 +252,45 @@ function buildDailySeries(rows: UsageLedgerRecord[], offsetMinutes = 0): UsageDa
 }
 
 function buildModelBreakdown(rows: UsageLedgerRecord[]): UsageModelBreakdown[] {
-  const groups = new Map<string, UsageLedgerRecord[]>();
-  for (const row of rows) {
-    const model = row.model?.trim() || "unknown";
+  type ModelAcc = { provider: UsageProviderId; model: string; sessions: Set<string>; totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteTokens: number; outputTokens: number; reasoningTokens: number; uncachedBasis: number; cachedBasis: number; nativeCostUsd: number; estimatedCostUsd: number; hasNative: boolean; hasEstimated: boolean; };
+  const groups = new Map<string, ModelAcc>();
+  const add = (row: UsageLedgerRecord, model: string, inT: number, crT: number, cwT: number, outT: number, reT: number, totT: number, cs: UsageCostSource, natUsd: number, estUsd: number) => {
     const key = `${row.provider}\0${model}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
+    let acc = groups.get(key);
+    if (!acc) { acc = { provider: row.provider, model, sessions: new Set(), totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, uncachedBasis: 0, cachedBasis: 0, nativeCostUsd: 0, estimatedCostUsd: 0, hasNative: false, hasEstimated: false }; groups.set(key, acc); }
+    acc.sessions.add(`${row.hostId}\0${row.provider}\0${row.sessionId}`);
+    acc.totalTokens += totT; acc.inputTokens += inT; acc.cachedInputTokens += crT; acc.cacheWriteTokens += cwT;
+    acc.outputTokens += outT; acc.reasoningTokens += reT;
+    acc.cachedBasis += crT; acc.uncachedBasis += computeUncachedInputTokens(row.provider, inT, crT) + crT + cwT;
+    if (cs === "native") { acc.hasNative = true; acc.nativeCostUsd += natUsd; }
+    else if (cs === "estimated") { acc.hasEstimated = true; acc.estimatedCostUsd += estUsd; }
+  };
+  for (const row of rows) {
+    const slices = row.modelUsage;
+    if (slices && slices.length > 0) {
+      const sumTok = slices.reduce((s, x) => s + x.totalTokens, 0);
+      for (const s of slices) {
+        const sNat = row.costSource === "native" && sumTok > 0 ? (row.nativeCostUsd ?? 0) * (s.totalTokens / sumTok) : 0;
+        const sCs: UsageCostSource = row.costSource === "native" ? "native" : (s.costSource ?? "unpriced");
+        add(row, s.model, s.inputTokens, s.cachedInputTokens, s.cacheWriteTokens, s.outputTokens, s.reasoningTokens, s.totalTokens, sCs, sNat, sCs === "estimated" ? (s.estimatedCostUsd ?? 0) : 0);
+      }
+    } else {
+      add(row, row.model?.trim() || "unknown", row.inputTokens, row.cachedInputTokens, row.cacheWriteTokens, row.outputTokens, row.reasoningTokens, row.totalTokens, row.costSource, row.nativeCostUsd ?? 0, row.estimatedCostUsd ?? 0);
+    }
   }
-
   const out: UsageModelBreakdown[] = [];
-  for (const [key, list] of groups.entries()) {
-    const sep = key.indexOf("\0");
-    const provider = key.slice(0, sep) as UsageProviderId;
-    const model = key.slice(sep + 1);
-    const totals = computeTotals(list);
-    let costSource: UsageCostSource = "unpriced";
-    if (list.some((r) => r.costSource === "native")) costSource = "native";
-    else if (list.some((r) => r.costSource === "estimated")) costSource = "estimated";
+  for (const acc of groups.values()) {
+    const nativeCostUsd = roundUsd(acc.nativeCostUsd), estimatedCostUsd = roundUsd(acc.estimatedCostUsd);
     out.push({
-      model,
-      provider,
-      sessionsCount: totals.sessionsCount,
-      totalTokens: totals.totalTokens,
-      inputTokens: totals.inputTokens,
-      cachedInputTokens: totals.cachedInputTokens,
-      cacheWriteTokens: totals.cacheWriteTokens,
-      outputTokens: totals.outputTokens,
-      reasoningTokens: totals.reasoningTokens,
-      cacheHitRate: totals.cacheHitRate,
-      nativeCostUsd: totals.nativeCostUsd,
-      estimatedCostUsd: totals.estimatedCostUsd,
-      totalKnownCostUsd: totals.totalKnownCostUsd,
-      costSource,
+      model: acc.model, provider: acc.provider, sessionsCount: acc.sessions.size,
+      totalTokens: acc.totalTokens, inputTokens: acc.inputTokens, cachedInputTokens: acc.cachedInputTokens,
+      cacheWriteTokens: acc.cacheWriteTokens, outputTokens: acc.outputTokens, reasoningTokens: acc.reasoningTokens,
+      cacheHitRate: acc.uncachedBasis > 0 ? Math.min(1, Math.max(0, acc.cachedBasis / acc.uncachedBasis)) : null,
+      nativeCostUsd, estimatedCostUsd, totalKnownCostUsd: roundUsd(nativeCostUsd + estimatedCostUsd),
+      costSource: acc.hasNative ? "native" : acc.hasEstimated ? "estimated" : "unpriced",
     });
   }
-
-  return out.sort((a, b) =>
-    b.totalKnownCostUsd !== a.totalKnownCostUsd
-      ? b.totalKnownCostUsd - a.totalKnownCostUsd
-      : b.totalTokens - a.totalTokens,
-  );
+  return out.sort((a, b) => b.totalKnownCostUsd !== a.totalKnownCostUsd ? b.totalKnownCostUsd - a.totalKnownCostUsd : b.totalTokens - a.totalTokens);
 }
 
 function projectSessionRow(
@@ -292,6 +313,7 @@ function projectSessionRow(
     workspaceLabel: workspaceLabelFromPath(row.workspacePath),
     model: row.model,
     models: row.models.length > 0 ? row.models : row.model ? [row.model] : [],
+    ...(row.modelUsage && row.modelUsage.length > 0 ? { modelUsage: row.modelUsage } : {}),
     turnCount: row.turnCount,
     inputTokens: row.inputTokens,
     cachedInputTokens: row.cachedInputTokens,
@@ -338,12 +360,16 @@ function prepareUsageOverview(
 ): PreparedUsageOverview {
   const timezone = query.timezone ?? DEFAULT_TZ;
   const sinceMs = rangeStartMs(query.range, now, timezone.offsetMinutes);
-  const rows = listLedgerRowsForUser(userId, {
+  const rawRows = listLedgerRowsForUser(userId, {
     sinceMs,
     hostId: query.hostId,
     provider: query.provider,
     model: query.model,
   });
+  const rows =
+    query.model && query.model !== "unknown"
+      ? rawRows.map((row) => projectRowToModel(row, query.model!))
+      : rawRows;
   const allQuotas = listQuotaSnapshotsForUser(userId);
   const filteredQuotas = listQuotaSnapshotsForUser(userId, {
     hostId: query.hostId,

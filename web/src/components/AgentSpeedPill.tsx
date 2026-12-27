@@ -394,7 +394,7 @@ export function AgentSpeedPill({
             <div className="agent-speed-section">
               <div className="agent-speed-section__title">{t('usage.speed.activeSessions')}</div>
               <ul className="agent-speed-list">
-                {activeSessions.slice(0, 6).map((sess) => {
+                {activeSessions.slice(0, 8).map((sess) => {
                   const sessTps = pickModeTps(sess, tpsMode);
                   return (
                     <li
@@ -421,6 +421,16 @@ export function AgentSpeedPill({
                   );
                 })}
               </ul>
+              {activeSessions.length > 8 ? (
+                <div className="agent-speed-row">
+                  <span
+                    className="canvas-chip"
+                    data-testid="agent-speed-popover-overflow"
+                  >
+                    {t('usage.speed.overflowBadge', { count: activeSessions.length - 8 })}
+                  </span>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="agent-speed-empty">{t('usage.speed.idleHint')}</p>

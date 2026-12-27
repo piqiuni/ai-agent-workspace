@@ -284,8 +284,8 @@ test("#12B Local Paseo read-only sniffer filters internal agents, joins timeline
   }
 });
 
-test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out legacy model=NULL unpriced sessions", async () => {
-  assert.equal(USAGE_PARSER_VERSION, 4);
+test("#14 Usage parser v5 extracts archived/nested Codex models and zeroes out legacy model=NULL unpriced sessions", async () => {
+  assert.equal(USAGE_PARSER_VERSION, 5);
 
   const codexHome = path.join(tempRoot, "codex-v4-home");
   const archivedDir = path.join(codexHome, "archived_sessions", "2026", "12");
@@ -321,7 +321,7 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
   const scanned = collectLocalCodexUsage(host, {});
   assert.equal(scanned.sessions.length, 1);
   assert.equal(scanned.sessions[0]!.model, "gpt-5.2");
-  assert.equal(scanned.sessions[0]!.parserVersion, 4);
+  assert.equal(scanned.sessions[0]!.parserVersion, 5);
 
   // Seed 2 legacy parser_version=1 / model=NULL unpriced rows:
   // (1) archivedUuid still on disk in archived_sessions/, (2) deleted-legacy-1 no longer on disk
@@ -349,12 +349,12 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
   const archivedRow = rows.find((r) => r.sessionId === archivedUuid);
   assert.equal(archivedRow?.model, "gpt-5.2");
   assert.equal(archivedRow?.costSource, "estimated");
-  assert.equal(archivedRow?.parserVersion, 4);
+  assert.equal(archivedRow?.parserVersion, 5);
 
   const deletedRow = rows.find((r) => r.sessionId === "deleted-legacy-1");
   assert.equal(deletedRow?.model, CODEX_LEGACY_DEFAULT_MODEL);
   assert.equal(deletedRow?.costSource, "estimated");
-  assert.equal(deletedRow?.parserVersion, 4);
+  assert.equal(deletedRow?.parserVersion, 5);
   assert.ok((deletedRow?.estimatedCostUsd ?? 0) > 0);
 
   // Explicit unlisted model name MUST still stay honestly unpriced
@@ -406,7 +406,7 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
         workspacePath: "AI创作",
         title: "No model field in JSONL",
         model: null,
-        parserVersion: 4,
+        parserVersion: 5,
         turnCount: 1,
         inputTokens: 100_000,
         cachedInputTokens: 0,

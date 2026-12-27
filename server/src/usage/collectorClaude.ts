@@ -147,6 +147,7 @@ export function collectLocalClaudeUsage(
               title: extracted.title || "Claude Code session",
               model: extracted.model ?? models[models.length - 1] ?? null,
               models,
+              modelUsage: extracted.modelUsage ?? [],
               parserVersion: PARSER_VERSION,
               turnCount: extracted.turnCount,
               inputTokens: extracted.inputTokens,

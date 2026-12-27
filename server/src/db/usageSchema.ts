@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS session_usage_ledger (
   synced_at INTEGER NOT NULL,
   parser_version INTEGER NOT NULL DEFAULT 1,
   models_json TEXT NOT NULL DEFAULT '[]',
+  model_usage_json TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (user_id, host_id, provider, session_id)
 );
 
@@ -115,6 +116,11 @@ CREATE TABLE IF NOT EXISTS usage_user_settings (
   if (!ledgerCols.has("models_json")) {
     database.exec(
       "ALTER TABLE session_usage_ledger ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]';",
+    );
+  }
+  if (!ledgerCols.has("model_usage_json")) {
+    database.exec(
+      "ALTER TABLE session_usage_ledger ADD COLUMN model_usage_json TEXT NOT NULL DEFAULT '[]';",
     );
   }
 }

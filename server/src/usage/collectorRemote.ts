@@ -5,13 +5,14 @@ import { parseCodexRateLimits } from "../rollout.js";
 import { remoteCommand, sshArgs } from "../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../rpc/remotePathBootstrap.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
-import { buildCondaPathPrefix } from "./liveHostSpeedAggregator.js";
+import { buildCondaPathPrefix } from "./liveHostSpeedTailScript.js";
 import { buildRemoteUsageSyncScript, REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
 import {
   USAGE_PARSER_VERSION,
   type HostCollectionResult,
   type UsageCursorMap,
   type UsageLedgerUpsert,
+  type UsageModelUsageSlice,
   type UsageQuotaUpsert,
   type UsageSyncWarning,
 } from "./types.js";
@@ -240,6 +241,22 @@ export async function collectRemoteSshUsage(
       : model
         ? [model]
         : [];
+    const modelUsage: UsageModelUsageSlice[] = Array.isArray(rec.modelUsage)
+      ? rec.modelUsage
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object" && !Array.isArray(s)))
+          .map((s) => ({
+            model: typeof s.model === "string" && s.model.trim() ? s.model.trim().slice(0, 128) : "unknown",
+            turnCount: toInt(s.turnCount),
+            inputTokens: toInt(s.inputTokens),
+            cachedInputTokens: toInt(s.cachedInputTokens),
+            cacheWriteTokens: toInt(s.cacheWriteTokens),
+            outputTokens: toInt(s.outputTokens),
+            reasoningTokens: toInt(s.reasoningTokens),
+            totalTokens: toInt(s.totalTokens),
+          }))
+          .filter((s) => s.totalTokens > 0)
+          .sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model))
+      : [];
     sessions.push({
       hostId: host.id,
       provider,
@@ -251,6 +268,7 @@ export async function collectRemoteSshUsage(
       title: sanitizeUsageText(typeof rec.title === "string" ? rec.title : "", 160),
       model,
       models,
+      modelUsage,
       parserVersion: USAGE_PARSER_VERSION,
       turnCount: toInt(rec.turnCount),
       inputTokens: toInt(rec.inputTokens),

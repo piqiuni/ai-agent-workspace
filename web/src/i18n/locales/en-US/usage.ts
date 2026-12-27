@@ -302,6 +302,7 @@ export const usage = {
   'usage.speed.hostConcurrency': '{count} active',
   'usage.speed.sessionActive': 'Running',
   'usage.speed.sessionRecent': 'Recent',
+  'usage.speed.overflowBadge': '+{count}',
   'usage.speed.noActiveHosts': 'All hosts are currently on standby',
   'usage.speed.standbyDetail': 'Subscribed over SSE to Sovrel-managed Codex, Claude Code, and AGY live turns with zero idle polling overhead. Use Sync Usage above to import external CLI history.',
   'usage.speed.idleHint': 'No active agent streams right now (idle zero overhead).',

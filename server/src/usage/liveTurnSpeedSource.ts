@@ -1,6 +1,13 @@
 import { getHost, type HostRow } from "../db.js";
+import { listHosts } from "../db/hosts.js";
 import { listTurnActivity } from "../db/turnActivity.js";
+import { activeLocalAgyTurns } from "../providers/agy/localResume.js";
 import type { Notification } from "../rpc/transport.js";
+import {
+  listAllLocalPaseoSessions,
+  type LocalPaseoSessionSummary,
+} from "../sessions/localPaseoSessions.js";
+import { isPaseoAgentActivelyRunning } from "../sessions/paseoMerge.js";
 import {
   LIFECYCLE_ACTIVE_TTL_MS,
   recordSpeedEvent,
@@ -10,11 +17,110 @@ import {
 import type { UsageProviderId } from "./types.js";
 
 const TURN_ACTIVITY_PROVIDER_ID = "sqlite-turn-activity";
+const LOCAL_RUNTIME_PROVIDER_ID = "local-runtime-speed";
 
 function inferProviderFromThreadId(threadId: string): UsageProviderId {
   if (threadId.startsWith("agy:")) return "agy";
   if (threadId.startsWith("claude:")) return "claude-code";
   return "codex";
+}
+
+function toUsageProviderId(raw: string): UsageProviderId {
+  if (raw === "agy" || raw === "claude-code" || raw === "codex") return raw;
+  return "codex";
+}
+
+export function canonicalPaseoSpeedSessionId(
+  paseo: Pick<LocalPaseoSessionSummary, "id" | "provider" | "underlyingProvider" | "underlyingSessionId">,
+): { provider: UsageProviderId; sessionId: string } {
+  if (paseo.underlyingSessionId) {
+    const bare = paseo.underlyingSessionId.replace(/^(?:agy|claude|codex):/i, "").trim();
+    const provider = toUsageProviderId(paseo.underlyingProvider);
+    if (bare) {
+      const sessionId =
+        provider === "agy" ? `agy:${bare}` : provider === "claude-code" ? `claude:${bare}` : bare;
+      return { provider, sessionId };
+    }
+  }
+  return { provider: toUsageProviderId(paseo.provider), sessionId: paseo.id };
+}
+
+export interface LocalRuntimeSpeedSourceDeps {
+  listPaseo?: (options: { now?: number }) => LocalPaseoSessionSummary[];
+  listHostsFn?: (userId: string) => HostRow[];
+  getHostFn?: (userId: string, hostId: string) => HostRow | undefined;
+  activeAgyTurns?: ReadonlyMap<string, {
+    conversationId: string;
+    userId: string;
+    hostId: string;
+    startedAt: number;
+  }>;
+}
+
+/**
+ * Fuse live Hub AGY turns and actively running local Paseo agents (120s stale
+ * guard) using canonical underlying session IDs so speedTracker deduplicates
+ * cleanly with JSONL tail and `turn_activity` rows.
+ */
+export function collectLocalRuntimeSpeedSessions(
+  userId: string,
+  now = Date.now(),
+  deps: LocalRuntimeSpeedSourceDeps = {},
+): LiveSpeedSessionEntry[] {
+  const entries: LiveSpeedSessionEntry[] = [];
+  const getHostFn = deps.getHostFn ?? getHost;
+  const activeTurns = deps.activeAgyTurns ?? activeLocalAgyTurns;
+
+  for (const turn of activeTurns.values()) {
+    if (turn.userId !== userId) continue;
+    let hostName = turn.hostId;
+    try {
+      hostName = getHostFn(userId, turn.hostId)?.config.name ?? turn.hostId;
+    } catch {
+      /* fallback to hostId */
+    }
+    const sessionId = turn.conversationId.startsWith("agy:")
+      ? turn.conversationId
+      : `agy:${turn.conversationId}`;
+    entries.push({
+      hostId: turn.hostId,
+      hostName,
+      provider: "agy",
+      sessionId,
+      startedAt: turn.startedAt,
+      updatedAt: now,
+    });
+  }
+
+  let localHost: HostRow | undefined;
+  try {
+    const hosts = (deps.listHostsFn ?? listHosts)(userId);
+    localHost = hosts.find((h) => h.config.kind === "local" && h.config.enabled !== false);
+  } catch {
+    localHost = undefined;
+  }
+  if (!localHost) return entries;
+
+  let paseoSessions: LocalPaseoSessionSummary[];
+  try {
+    paseoSessions = (deps.listPaseo ?? listAllLocalPaseoSessions)({ now });
+  } catch {
+    return entries;
+  }
+  for (const paseo of paseoSessions) {
+    if (!isPaseoAgentActivelyRunning(paseo, null, now)) continue;
+    const mapped = canonicalPaseoSpeedSessionId(paseo);
+    entries.push({
+      hostId: localHost.id,
+      hostName: localHost.config.name,
+      provider: mapped.provider,
+      sessionId: mapped.sessionId,
+      model: paseo.model ?? null,
+      startedAt: paseo.createdAt ?? null,
+      updatedAt: paseo.updatedAt ?? now,
+    });
+  }
+  return entries;
 }
 
 /**
@@ -54,6 +160,7 @@ export function collectLiveTurnActivitySessions(
 
 export function registerDefaultLiveSpeedProviders(): void {
   registerLiveSpeedSessionProvider(TURN_ACTIVITY_PROVIDER_ID, collectLiveTurnActivitySessions);
+  registerLiveSpeedSessionProvider(LOCAL_RUNTIME_PROVIDER_ID, collectLocalRuntimeSpeedSessions);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
