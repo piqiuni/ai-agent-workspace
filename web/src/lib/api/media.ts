@@ -31,6 +31,28 @@ export const mediaApi = {
     );
   },
 
+  async searchWorkspaceEntries(
+    hostId: string,
+    options: {
+      cwd?: string | null;
+      workspaceId?: string | null;
+      q?: string;
+      kind?: 'all' | 'file' | 'dir';
+      limit?: number;
+    },
+  ): Promise<{ entries: FileHit[]; files: FileHit[]; root?: string | null }> {
+    const params = new URLSearchParams();
+    if (options.cwd && options.cwd.trim()) params.set('cwd', options.cwd.trim());
+    if (options.workspaceId && options.workspaceId.trim()) params.set('workspaceId', options.workspaceId.trim());
+    if (options.q && options.q.trim()) params.set('q', options.q.trim());
+    if (options.kind && options.kind !== 'all') params.set('kind', options.kind);
+    if (typeof options.limit === 'number' && options.limit > 0) params.set('limit', String(options.limit));
+    const suffix = params.size > 0 ? `?${params.toString()}` : '';
+    return request<{ entries: FileHit[]; files: FileHit[]; root?: string | null }>(
+      `/hosts/${encodeURIComponent(hostId)}/workspace-entries${suffix}`,
+    );
+  },
+
   async listHostFiles(
     hostId: string,
     dirPath?: string | null,

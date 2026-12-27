@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AtSign, FileCode2, Link2, Server, Sparkles } from 'lucide-react';
+import { AtSign, FileCode2, Folder, Link2, Search, Server, Sparkles, X } from 'lucide-react';
 import type {
   DiscoveredMcpEntry,
   DiscoveredSkillEntry,
@@ -11,7 +11,7 @@ import { useT, type Translator } from '../../i18n/store';
 import '../../i18n/automationBridgeCatalogs';
 import '../../i18n/aggregateMentionCatalogs';
 import type { MessageKey } from '../../i18n/types';
-import { Spinner } from '../ui';
+import { IconButton, Spinner } from '../ui';
 import {
   aggregateKindLabel,
   isAggregateMentionToken,
@@ -24,7 +24,7 @@ import {
   type AutomationPaletteCandidate,
 } from './AutomationMentionChips';
 
-export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions' | 'automation' | 'aggregate';
+export type UnifiedMentionTab = 'all' | 'files' | 'folders' | 'skills' | 'mcp' | 'sessions' | 'automation' | 'aggregate';
 
 export interface MentionTriggerMatch {
   start: number;
@@ -34,6 +34,7 @@ export interface MentionTriggerMatch {
 
 export type UnifiedMentionEntry =
   | { kind: 'file'; key: string; label: string; detail: string; hit: FileHit }
+  | { kind: 'folder'; key: string; label: string; detail: string; hit: FileHit }
   | { kind: 'skill'; key: string; label: string; detail: string; skill: DiscoveredSkillEntry }
   | { kind: 'mcp'; key: string; label: string; detail: string; server: DiscoveredMcpEntry }
   | { kind: 'session'; key: string; label: string; detail: string; hit: MentionHit }
@@ -43,9 +44,10 @@ export type UnifiedMentionEntry =
 export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: MessageKey }> = [
   { id: 'all', labelKey: 'composer.mentionPalette.tab.all' },
   { id: 'files', labelKey: 'composer.mentionPalette.tab.files' },
+  { id: 'folders', labelKey: 'composer.mentionPalette.tab.folders' },
+  { id: 'sessions', labelKey: 'composer.mentionPalette.tab.sessions' },
   { id: 'skills', labelKey: 'composer.mentionPalette.tab.skills' },
   { id: 'mcp', labelKey: 'composer.mentionPalette.tab.mcp' },
-  { id: 'sessions', labelKey: 'composer.mentionPalette.tab.sessions' },
   { id: 'automation', labelKey: 'composer.mentionPalette.tab.automation' },
   { id: 'aggregate', labelKey: 'composer.mentionPalette.tab.aggregate' },
 ];
@@ -113,7 +115,9 @@ export function buildUnifiedMentionEntries({
 
   if (tab === 'all' || tab === 'files') {
     const fileCap = tab === 'all' ? 8 : 20;
-    for (const hit of files.slice(0, fileCap)) {
+    let added = 0;
+    for (const hit of files) {
+      if (hit.kind === 'dir') continue;
       items.push({
         kind: 'file',
         key: `file:${hit.root}:${hit.path}`,
@@ -121,6 +125,27 @@ export function buildUnifiedMentionEntries({
         detail: hit.path,
         hit,
       });
+      added += 1;
+      if (added >= fileCap) break;
+    }
+  }
+
+  if (tab === 'all' || tab === 'folders') {
+    const folderCap = tab === 'all' ? 6 : 20;
+    let added = 0;
+    for (const hit of files) {
+      if (hit.kind !== 'dir') continue;
+      const cleanName = hit.name.replace(/\/+$/, '');
+      const cleanPath = hit.path.replace(/\/+$/, '');
+      items.push({
+        kind: 'folder',
+        key: `folder:${hit.root}:${cleanPath}`,
+        label: `${cleanName}/`,
+        detail: `${cleanPath}/`,
+        hit: { ...hit, path: cleanPath, name: cleanName, kind: 'dir' },
+      });
+      added += 1;
+      if (added >= folderCap) break;
     }
   }
 
@@ -218,19 +243,35 @@ export function buildUnifiedMentionEntries({
 }
 
 export interface ComposerUnifiedMentionPaletteProps {
+  id?: string;
   tab: UnifiedMentionTab;
   items: readonly UnifiedMentionEntry[];
   activeIndex: number;
   loading?: boolean;
+  showSearch?: boolean;
+  searchQuery?: string;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
+  error?: string;
+  onSearchChange?: (query: string) => void;
+  onSearchKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  onClose?: () => void;
   onSelectTab: (tab: UnifiedMentionTab) => void;
   onChoose: (entry: UnifiedMentionEntry) => void;
 }
 
 export function ComposerUnifiedMentionPalette({
+  id = 'composer-unified-mention-palette',
   tab = 'all',
   items = [],
   activeIndex = 0,
   loading = false,
+  showSearch = false,
+  searchQuery = '',
+  searchInputRef,
+  error = '',
+  onSearchChange,
+  onSearchKeyDown,
+  onClose,
   onSelectTab = () => {},
   onChoose = () => {},
 }: Partial<ComposerUnifiedMentionPaletteProps>) {
@@ -243,7 +284,7 @@ export function ComposerUnifiedMentionPalette({
   return (
     <div
       className="composer-picker"
-      id="composer-unified-mention-palette"
+      id={id}
       role="listbox"
       aria-label={t('composer.mentionPalette.title')}
     >
@@ -251,7 +292,29 @@ export function ComposerUnifiedMentionPalette({
         <AtSign size={12} aria-hidden="true" />
         <span>{t('composer.mentionPalette.title')}</span>
         {loading ? <Spinner size={10} /> : null}
+        {onClose ? (
+          <span className="composer-picker-head-actions">
+            <IconButton
+              icon={X}
+              label={t('composer.aria.closePicker')}
+              onClick={onClose}
+            />
+          </span>
+        ) : null}
       </div>
+      {showSearch ? (
+        <div className="composer-picker-search">
+          <Search size={12} aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            placeholder={t('composer.mentionPalette.searchPlaceholder')}
+            aria-label={t('composer.mentionPalette.searchAria')}
+            onChange={(event) => onSearchChange?.(event.target.value)}
+            onKeyDown={onSearchKeyDown}
+          />
+        </div>
+      ) : null}
       <div className="composer-mention-tabs" role="tablist">
         {MENTION_TABS.map((entry) => (
           <button
@@ -266,6 +329,9 @@ export function ComposerUnifiedMentionPalette({
           </button>
         ))}
       </div>
+      {error ? (
+        <div className="composer-picker-empty composer-picker-error">{error}</div>
+      ) : null}
       {items.length === 0 ? (
         <div className="composer-picker-empty">
           {loading ? t('composer.picker.searchingWorkspace') : t('composer.mentionPalette.empty')}
@@ -285,6 +351,8 @@ export function ComposerUnifiedMentionPalette({
           >
             {entry.kind === 'file' ? (
               <FileCode2 size={12} aria-hidden="true" />
+            ) : entry.kind === 'folder' ? (
+              <Folder size={12} aria-hidden="true" />
             ) : entry.kind === 'skill' ? (
               <Sparkles size={12} aria-hidden="true" />
             ) : entry.kind === 'mcp' ? (

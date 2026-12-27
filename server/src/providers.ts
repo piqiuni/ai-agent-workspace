@@ -82,7 +82,7 @@ function adapterDescriptor(
         approval: "supported",
         fork: "supported",
         slash: "unsupported",
-        mention: "unsupported",
+        mention: "supported",
       }),
       // The Composer sends structured prompts, and app-server turn/start does
       // not parse TUI slash commands or file mentions. codexTerminal.ts can own
@@ -115,7 +115,7 @@ function adapterDescriptor(
         approval: acp ? "supported" : "unknown",
         fork: "unsupported",
         slash: acp ? "supported" : "unknown",
-        mention: acp ? "unsupported" : "unknown",
+        mention: acp || agentNative ? "supported" : "unknown",
       }),
       // ACP advertises slash commands and runs them as prompt text. Native AGY
       // stream-json still has no proven slash or mention parser.
@@ -147,6 +147,7 @@ function adapterDescriptor(
       send: claudeStructured ? "supported" : "unsupported",
       interrupt: claudeStructured ? "supported" : "unsupported",
       imageInput: claudeStructured ? "supported" : "unsupported",
+      mention: claudeStructured ? "supported" : "unsupported",
       terminal:
         // Match the PTY launch precondition: a whitespace-only env value is
         // not a configured executable.

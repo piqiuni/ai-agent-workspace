@@ -4,11 +4,8 @@ import { recordQueuedMessageIntent, type HostRow } from "../../db.js";
 import { env } from "../../env.js";
 import { connectionFor, newClientMessageId } from "../../hub.js";
 import { MentionRequestError } from "../../mentions.js";
-import {
-  agyAgentCitationMaxChars,
-  citationFailureResponse,
-  resolveBodyCitationInjection,
-} from "../../mentions/injectContext.js";
+import { citationFailureResponse } from "../../mentions/injectContext.js";
+import { resolveOutboundMentionContext } from "../../mentions/injectWorkspaceMentions.js";
 import { ContextError } from "../../pm/context/types.js";
 import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
 import {
@@ -24,8 +21,10 @@ import {
   acpSessionFor,
   cancelAcpPrompt,
   hostSupportsAcp,
+  setAcpConfigOption,
   startAcpPrompt,
 } from "../../providers/acp.js";
+import { syncAcpPromptConfig } from "../../providers/acp/commands.js";
 import { ensureAcpSessionForMessage } from "../../providers/agy/acpHydrate.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
 import { runRemote } from "../../rpc/host-connection.js";
@@ -217,21 +216,18 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
       );
     }
     try {
-      const citation = resolveBodyCitationInjection(userId, body);
+      const rawText = String(body.text ?? body.prompt ?? "");
+      const claudeCwd = (typeof body.cwd === "string" && body.cwd.trim()) || cachedSession(host.id, threadId)?.session.cwd || null;
+      const ctx = await resolveOutboundMentionContext({ userId, host, cwd: claudeCwd, body, userText: rawText });
       const payload = await claudeInputHandler.sendMessage({
-        userId,
-        host,
-        target,
-        sessionId: threadId,
-        nativeId,
+        userId, host, target, sessionId: threadId, nativeId,
         body: {
           ...body,
-          ...(citation ? { text: citation.textWithContext, context: undefined } : {}),
+          ...(ctx.combinedContext ? { text: ctx.textWithContext, context: undefined } : {}),
           model: body.model ?? runtimeDefaults?.model ?? undefined,
           effort: body.effort ?? runtimeDefaults?.effort ?? undefined,
         },
-        images: resolved.images,
-        signal,
+        images: resolved.images, signal,
       });
       return { ok: true, payload };
     } catch (error) {
@@ -260,19 +256,13 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
     });
     const attachmentError = attachmentFailure(resolved.error);
     if (attachmentError) return attachmentError;
+    const initialAgyCwd = (typeof body.cwd === "string" && body.cwd.trim()) || agyAcp?.cwd || cachedSession(host.id, threadId)?.session.cwd || null;
     let outboundText = text;
     try {
-      const needsAgyBudget =
-        isAgent &&
-        !isLocal &&
-        Array.isArray(requestedContext?.citationSnapshotIds) &&
-        requestedContext.citationSnapshotIds.length > 0;
-      const citation = resolveBodyCitationInjection(
-        userId,
-        body,
-        needsAgyBudget ? { maxChars: agyAgentCitationMaxChars(text) } : undefined,
-      );
-      if (citation) outboundText = citation.textWithContext;
+      const ctx = await resolveOutboundMentionContext({
+        userId, host, cwd: initialAgyCwd, body, userText: text, clampForAgyAgent: isAgent && !isLocal,
+      });
+      outboundText = ctx.textWithContext;
     } catch (error) {
       if (error instanceof MentionRequestError) return citationFailureResponse(error);
       throw error;
@@ -352,6 +342,11 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
     });
     try {
       if (agyAcp) {
+        await syncAcpPromptConfig(userId, host.id, cid, {
+          model: typeof body.model === "string" ? body.model : runtimeDefaults?.model ?? null,
+          effort: typeof body.effort === "string" ? body.effort : runtimeDefaults?.effort ?? null,
+          mode: typeof body.mode === "string" ? body.mode : runtimeDefaults?.mode ?? null,
+        }, setAcpConfigOption);
         const payload = await startAcpPrompt(userId, host.id, cid, outboundText, {
           images: preparedImages.map((image) => ({
             mimeType: image.mimeType,
@@ -394,27 +389,26 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
     );
   }
   let citationContext: { text: string } | null = null;
-  if (body.context !== undefined) {
+  const codexCwd = (typeof body.cwd === "string" && body.cwd.trim()) || cachedSession(host.id, threadId)?.session.cwd || null;
+  try {
     const contextBody = (body.context ?? {}) as Record<string, unknown>;
-    try {
-      const injected = resolveBodyCitationInjection(userId, body);
-      if (injected) citationContext = { text: injected.contextText };
-      else if (contextBody.citationSnapshotIds === undefined && contextBody.projectSelection === undefined) {
-        throw new MentionRequestError("context.citationSnapshotIds must be an array", 400, "validation_failed");
-      }
-      if (contextBody.projectSelection !== undefined) {
-        const projectText = contextForDelivery(userId, host, threadId, contextBody.projectSelection);
-        citationContext = { text: [citationContext?.text, projectText].filter(Boolean).join("\n\n").slice(0, 28_000) };
-      }
-    } catch (error) {
-      if (error instanceof MentionRequestError) return citationFailureResponse(error);
-      if (error instanceof ContextError || error instanceof WorkspaceScopeError) {
-        return failure({ status: error.status, error: error.message, code: error.code }, { protocolCode: "invalid_params" });
-      }
-      throw error;
+    const injected = await resolveOutboundMentionContext({ userId, host, cwd: codexCwd, body, userText: String(body.text ?? "") });
+    if (injected.combinedContext) citationContext = { text: injected.combinedContext };
+    else if (body.context !== undefined && contextBody.citationSnapshotIds === undefined && contextBody.workspaceMentions === undefined && contextBody.projectSelection === undefined) {
+      throw new MentionRequestError("context.citationSnapshotIds must be an array", 400, "validation_failed");
     }
-    if (citationContext) items.unshift({ type: "text", text: citationContext.text });
+    if (contextBody.projectSelection !== undefined) {
+      const projectText = contextForDelivery(userId, host, threadId, contextBody.projectSelection);
+      citationContext = { text: [citationContext?.text, projectText].filter(Boolean).join("\n\n").slice(0, 28_000) };
+    }
+  } catch (error) {
+    if (error instanceof MentionRequestError) return citationFailureResponse(error);
+    if (error instanceof ContextError || error instanceof WorkspaceScopeError) {
+      return failure({ status: error.status, error: error.message, code: error.code }, { protocolCode: "invalid_params" });
+    }
+    throw error;
   }
+  if (citationContext) items.unshift({ type: "text", text: citationContext.text });
   const mode = String(body.mode ?? "auto");
   const clientId = newClientMessageId();
   const hasAttachments = items.some(

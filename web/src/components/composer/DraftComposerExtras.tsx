@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useMemo, useRef, useState, type RefObject } from 'react';
-import { AtSign, ImagePlus, X } from 'lucide-react';
+import { AtSign, ImagePlus } from 'lucide-react';
 import { ApiError, type MediaRef, type ProviderId } from '../../lib/api';
 import {
   insertPromptTemplateIntoDraft,
@@ -9,12 +9,20 @@ import {
 } from '../../lib/pluginContributions';
 import { useT } from '../../i18n/store';
 import { IconButton, Spinner } from '../ui';
-import { ComposerAttachmentsList, uploadComposerAttachments } from './ComposerPickers';
+import {
+  ComposerAttachmentsList,
+  ComposerPickers,
+  uploadComposerAttachments,
+  useComposerPickers,
+  type ComposerPickersState,
+} from './ComposerPickers';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './PromptTemplatesPopover';
 
 export interface UseDraftComposerExtrasOptions {
   hostId: string | null;
   provider: ProviderId;
+  cwd?: string | null;
+  workspaceId?: string | null;
   text: string;
   setText: (next: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -29,6 +37,7 @@ export interface DraftComposerExtrasState {
   mentionPath: string;
   templatesOpen: boolean;
   templates: ContributedPromptTemplate[];
+  pickers: ComposerPickersState;
   fileInputRef: RefObject<HTMLInputElement | null>;
   setMentionPath: (next: string) => void;
   attachFiles: (files: FileList | null) => Promise<void>;
@@ -65,6 +74,8 @@ export function buildInsertMentionText(
 export function useDraftComposerExtras({
   hostId,
   provider,
+  cwd,
+  workspaceId,
   text,
   setText,
   textareaRef,
@@ -75,10 +86,23 @@ export function useDraftComposerExtras({
   const ecosystem = usePluginEcosystem();
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionPath, setMentionPath] = useState('');
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pickers = useComposerPickers({
+    hostId,
+    sessionId: null,
+    isAgy: provider === 'agy',
+    provider,
+    cwd: cwd ?? null,
+    workspaceId: workspaceId ?? null,
+    disableSlash: true,
+    capability: null,
+    text,
+    persistText: setText,
+    onCloseMenus: () => setTemplatesOpen(false),
+    t,
+  });
 
   const templates = useMemo<ContributedPromptTemplate[]>(() => {
     const pluginList = extraTemplates ?? ecosystem.contributions.promptTemplates;
@@ -120,7 +144,7 @@ export function useDraftComposerExtras({
     const next = buildInsertMentionText(text, rawPath, caret);
     if (next !== text) setText(next);
     setMentionPath('');
-    setMentionOpen(false);
+    pickers.closePickers();
     textareaRef.current?.focus();
   };
 
@@ -171,30 +195,34 @@ export function useDraftComposerExtras({
   return {
     attachments,
     uploading,
-    mentionOpen,
+    mentionOpen: pickers.mentionOpen,
     mentionPath,
     templatesOpen,
     templates,
+    pickers,
     fileInputRef,
     setMentionPath,
     attachFiles,
     removeAttachment: (index) =>
       setAttachments((current) => current.filter((_, i) => i !== index)),
-    clearAttachments: () => setAttachments([]),
+    clearAttachments: () => {
+      setAttachments([]);
+      pickers.resetPickers();
+    },
     toggleMention: () => {
       setTemplatesOpen(false);
-      setMentionOpen((open) => !open);
+      pickers.toggleMentionPicker();
     },
-    closeMention: () => setMentionOpen(false),
+    closeMention: () => pickers.closePickers(),
     insertFileMention,
     toggleTemplates: () => {
-      setMentionOpen(false);
+      pickers.closePickers();
       setTemplatesOpen((open) => !open);
     },
     closeTemplates: () => setTemplatesOpen(false),
     insertTemplate,
     closePopovers: () => {
-      setMentionOpen(false);
+      pickers.closePickers();
       setTemplatesOpen(false);
     },
   };
@@ -203,61 +231,19 @@ export function useDraftComposerExtras({
 export function DraftComposerPopovers({
   extras,
   provider,
+  cwd,
 }: {
   extras: DraftComposerExtrasState;
   provider: ProviderId;
+  cwd?: string | null;
 }) {
-  const { t } = useT();
   return (
     <>
       <ComposerAttachmentsList
         attachments={extras.attachments}
         onRemove={extras.removeAttachment}
       />
-      {extras.mentionOpen ? (
-        <div
-          className="draft-mention-popover"
-          role="dialog"
-          aria-label={t('composer.draftExtras.mentionTitle')}
-          data-testid="draft-mention-popover"
-        >
-          <div className="draft-mention-popover__head">
-            <span>{t('composer.draftExtras.mentionTitle')}</span>
-            <IconButton
-              icon={X}
-              label={t('composer.aria.closePicker')}
-              onClick={extras.closeMention}
-            />
-          </div>
-          <div className="draft-mention-popover__row">
-            <input
-              type="text"
-              className="draft-mention-popover__input"
-              value={extras.mentionPath}
-              placeholder={t('composer.draftExtras.mentionPlaceholder')}
-              aria-label={t('composer.draftExtras.mentionTitle')}
-              onChange={(event) => extras.setMentionPath(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && extras.mentionPath.trim()) {
-                  event.preventDefault();
-                  extras.insertFileMention(extras.mentionPath);
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  extras.closeMention();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="button button--small button--accent"
-              disabled={!extras.mentionPath.trim()}
-              onClick={() => extras.insertFileMention(extras.mentionPath)}
-            >
-              {t('composer.draftExtras.mentionInsert')}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <ComposerPickers pickers={extras.pickers} cwd={cwd} />
       <PromptTemplatesPopover
         templates={extras.templates}
         provider={provider}

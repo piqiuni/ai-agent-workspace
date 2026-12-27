@@ -80,12 +80,16 @@ export async function submitDraftSession(options: {
   draft: DraftSessionState;
   prompt: string;
   images?: MediaRef[];
+  context?: {
+    citationSnapshotIds?: string[];
+    workspaceMentions?: Array<{ path: string; kind: 'file' | 'dir' }>;
+  };
   matchedWorkspace: Workspace | null;
   pendingCreated: PendingCreatedDraftSession | null;
   onPendingCreated: (next: PendingCreatedDraftSession | null) => void;
   isActive?: () => boolean;
 }): Promise<SessionSummary> {
-  const { host, draft, prompt, images, matchedWorkspace, pendingCreated, onPendingCreated } = options;
+  const { host, draft, prompt, images, context, matchedWorkspace, pendingCreated, onPendingCreated } = options;
   const targetCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const shouldPassWorkspaceId = Boolean(
     matchedWorkspace &&
@@ -134,6 +138,7 @@ export async function submitDraftSession(options: {
       effort: draft.effort || undefined,
       mode: draft.agyMode || undefined,
       ...(images && images.length > 0 ? { images } : {}),
+      ...(context ? { context } : {}),
     });
   } else {
     await api.sendMessage(host.id, created.sessionId, {
@@ -143,6 +148,7 @@ export async function submitDraftSession(options: {
       model: draft.model || undefined,
       effort: draft.effort || undefined,
       permission: draft.permission,
+      ...(context ? { context } : {}),
     });
   }
 

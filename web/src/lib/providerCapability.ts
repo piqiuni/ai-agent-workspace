@@ -187,9 +187,19 @@ export function nativeTerminalHandoff(
 ): NativeTerminalHandoff {
   const syntax = nativeDraftSyntax(draft);
   const evidence = providerInputEvidence(descriptor);
+  const isStructuredComposer = Boolean(
+    descriptor &&
+      descriptor.capabilities.send === 'supported' &&
+      descriptor.adapterMode !== 'pty-opaque',
+  );
   const slashNeedsNative = syntax.slash && evidence.composer.slash !== 'supported';
+  // Structured composers resolve `@` workspace and conversation mentions
+  // natively; keep the blocking terminal handoff only for unsupported `/slash`
+  // commands or `pty-opaque` / missing-descriptor sessions.
   const mentionNeedsNative =
-    syntax.mention && evidence.composer.mention !== 'supported';
+    !isStructuredComposer &&
+    syntax.mention &&
+    evidence.composer.mention !== 'supported';
   const visible = slashNeedsNative || mentionNeedsNative;
   if (!visible) {
     return { visible: false, actionAvailable: false, syntax, blocker: null };

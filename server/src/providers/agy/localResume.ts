@@ -18,7 +18,7 @@ import { prepareWindowsSpawn } from "../windowsShim.js";
 
 const SAFE_CONV_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
-const ALLOWED_AGY_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const ALLOWED_AGY_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 const ALLOWED_AGY_MODES = new Set(["accept-edits", "auto", "plan"]);
 const MAX_PROMPT_CHARS = 200_000;
 /**

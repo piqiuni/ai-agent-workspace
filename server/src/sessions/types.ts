@@ -182,4 +182,5 @@ export interface FileHit {
   path: string;
   root: string;
   name: string;
+  kind?: "file" | "dir";
 }

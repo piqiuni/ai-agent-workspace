@@ -28,6 +28,9 @@ import { modelsForProvider } from '../lib/cliModelCatalog';
 import { quickWindowDesktop } from '../lib/quickWindowDesktop';
 import { useT } from '../i18n/store';
 import { useComposerVoicePtt } from '../components/composer/ComposerVoicePtt';
+import { useComposerPickers } from '../components/composer/ComposerPickers';
+import { useHostModelCatalog } from '../components/composer/ComposerMenus';
+import { buildComposerMessageContext } from '../components/composer/ComposerMentionChipBar';
 import { useQuickWindowDuplexVoice } from '../components/composer/QuickWindowDuplexVoice';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { QuickWindowHeader } from './quickWindow/QuickWindowHeader';
@@ -68,8 +71,6 @@ export function QuickComposeView({
   const ecosystem = usePluginEcosystem();
   const activeTemplates =
     promptTemplates ?? ecosystem.contributions.promptTemplates;
-
-  const [modelsByHost, setModelsByHost] = useState<Record<string, ModelInfo[]>>({});
 
   const [pinned, setPinned] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -201,25 +202,10 @@ export function QuickComposeView({
     return undefined;
   }, [hosts, activeTab.session?.provider, activeTab.provider, hostCapabilities, targetHostId]);
 
-  useEffect(() => {
-    if (!targetHostId || modelsByHost[targetHostId]) return;
-    let active = true;
-    void api.models(targetHostId)
-      .then(({ models }) => {
-        if (active) setModelsByHost((prev) => ({ ...prev, [targetHostId]: models }));
-      })
-      .catch(() => {
-        if (active) setModelsByHost((prev) => ({ ...prev, [targetHostId]: [] }));
-      });
-    return () => {
-      active = false;
-    };
-  }, [targetHostId, modelsByHost]);
-
-  const codexHostModels = modelsByHost[targetHostId] ?? [];
+  const { codexHostModels, modelsByProvider: hostModelsByProvider } = useHostModelCatalog(targetHostId || null);
   const availableModels = useMemo<ModelInfo[]>(
-    () => modelsForProvider(effectiveProvider ?? 'codex', codexHostModels),
-    [effectiveProvider, codexHostModels],
+    () => modelsForProvider(effectiveProvider ?? 'codex', codexHostModels, hostModelsByProvider),
+    [effectiveProvider, codexHostModels, hostModelsByProvider],
   );
 
   const capability = useMemo(
@@ -229,6 +215,28 @@ export function QuickComposeView({
       ) ?? null,
     [hostCapabilities, targetHostId, effectiveProvider],
   );
+
+  const activeCwd =
+    activeTab.session?.cwd ??
+    (activeTab.mode === 'project' ? activeTab.project?.cwd ?? null : null);
+  const activeWorkspaceId =
+    activeTab.session?.workspaceId ??
+    (activeTab.mode === 'project' ? activeTab.project?.workspaceId ?? null : null);
+  const pickers = useComposerPickers({
+    hostId: targetHostId || null,
+    sessionId: activeTab.session?.id ?? null,
+    isAgy: effectiveProvider === 'agy',
+    provider: effectiveProvider,
+    cwd: activeCwd,
+    workspaceId: activeWorkspaceId,
+    disableSlash: true,
+    capability,
+    text: activeTab.draft,
+    persistText: (draft) =>
+      updateTab(activeTab.id, (tab) => ({ ...tab, draft, error: tab.error ? '' : tab.error })),
+    onCloseMenus: () => setOpenPopover('none'),
+    t,
+  });
 
   const canSend =
     Boolean(targetHostId) &&
@@ -456,6 +464,10 @@ export function QuickComposeView({
             )
           : undefined;
 
+      const msgContext = buildComposerMessageContext({
+        citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+        workspaceMentions: pickers.workspaceMentions,
+      });
       if (activeSession.provider === 'agy') {
         const convId =
           activeSession.conversationId ??
@@ -464,6 +476,7 @@ export function QuickComposeView({
         const result = await api.agySend(hostId, convId, tabSnapshot.draft, {
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
+          ...(msgContext ? { context: msgContext } : {}),
         });
         if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
       } else {
@@ -472,9 +485,11 @@ export function QuickComposeView({
           images: uploadedImages,
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
+          ...(msgContext ? { context: msgContext } : {}),
         });
         if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
       }
+      pickers.resetPickers();
       updateTab(tabId, { draft: '', attachments: [] });
       messageRef.current?.focus();
     } catch (cause) {
@@ -551,6 +566,7 @@ export function QuickComposeView({
 
   const onMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (pickers.handleTextareaKeyDown(event)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
       event.preventDefault();
       tabState.addTab();
@@ -578,15 +594,11 @@ export function QuickComposeView({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (openPopover !== 'none') {
-        setOpenPopover('none');
-      } else if (historyOpen) {
-        setHistoryOpen(false);
-      } else if (expanded) {
-        setExpandedState(false);
-      } else {
-        hide();
-      }
+      if (pickers.hasOpenPicker) pickers.closePickers();
+      else if (openPopover !== 'none') setOpenPopover('none');
+      else if (historyOpen) setHistoryOpen(false);
+      else if (expanded) setExpandedState(false);
+      else hide();
     }
   };
 
@@ -681,94 +693,40 @@ export function QuickComposeView({
       ) : null}
 
       <QuickWindowComposerBar
-        userId={user?.id ?? ''}
-        mode={activeTab.mode}
-        targetHostId={targetHostId}
-        selectedProject={activeTab.project}
-        selectedProvider={activeTab.provider}
-        effectiveProvider={effectiveProvider}
-        selectedProfileId={activeTab.profileId}
-        selectedModel={activeTab.model}
-        selectedEffort={activeTab.effort}
-        models={availableModels}
-        hostModels={codexHostModels}
-        capabilities={hostCapabilities}
-        profiles={profiles}
-        hosts={hosts}
-        logicalProjects={logicalProjects}
-        workspaces={workspaces}
-        recentDirectories={recentDirectories}
-        bootstrapLoading={bootstrapLoading}
-        activeTemplates={activeTemplates}
-        hasSelectedSession={Boolean(activeTab.session)}
-        expanded={expanded}
-        historyOpen={historyOpen}
-        openPopover={openPopover}
-        message={activeTab.draft}
-        attachments={activeTab.attachments}
-        capturing={capturing}
-        capability={capability}
-        capabilitySettledHost={capabilitySettledHost}
-        capabilityLoading={capabilityLoading}
-        canSend={canSend && !bootstrapError}
-        sending={activeTab.sending}
-        warning={activeTab.warning || globalWarning}
+        userId={user?.id ?? ''} mode={activeTab.mode} targetHostId={targetHostId}
+        selectedProject={activeTab.project} selectedProvider={activeTab.provider}
+        effectiveProvider={effectiveProvider} selectedProfileId={activeTab.profileId}
+        selectedModel={activeTab.model} selectedEffort={activeTab.effort}
+        models={availableModels} hostModels={codexHostModels}
+        modelsByProvider={hostModelsByProvider} pickers={pickers}
+        capabilities={hostCapabilities} profiles={profiles} hosts={hosts}
+        logicalProjects={logicalProjects} workspaces={workspaces}
+        recentDirectories={recentDirectories} bootstrapLoading={bootstrapLoading}
+        activeTemplates={activeTemplates} hasSelectedSession={Boolean(activeTab.session)}
+        expanded={expanded} historyOpen={historyOpen} openPopover={openPopover}
+        message={activeTab.draft} attachments={activeTab.attachments} capturing={capturing}
+        capability={capability} capabilitySettledHost={capabilitySettledHost}
+        capabilityLoading={capabilityLoading} canSend={canSend && !bootstrapError}
+        sending={activeTab.sending} warning={activeTab.warning || globalWarning}
         error={activeTab.error || (bootstrapError ? '' : globalError)}
-        voice={voice}
-        duplex={duplex}
-        messageRef={messageRef}
+        voice={voice} duplex={duplex} messageRef={messageRef}
         onOpenPopoverChange={setOpenPopover}
-        onSelectTemporary={() =>
-          tabState.resetTabForNewChat(activeTab.id, { mode: 'temporary' })
-        }
-        onSelectProject={(projectRef) =>
-          tabState.resetTabForNewChat(activeTab.id, {
-            mode: 'project',
-            project: projectRef,
-          })
-        }
-        onSelectProvider={(provider) =>
-          updateTab(activeTab.id, {
-            provider,
-            profileId: '',
-            model: '',
-            effort: '',
-          })
-        }
+        onSelectTemporary={() => tabState.resetTabForNewChat(activeTab.id, { mode: 'temporary' })}
+        onSelectProject={(projectRef) => tabState.resetTabForNewChat(activeTab.id, { mode: 'project', project: projectRef })}
+        onSelectProvider={(provider) => updateTab(activeTab.id, { provider, profileId: '', model: '', effort: '' })}
         onSelectProfileId={(profileId) => updateTab(activeTab.id, { profileId })}
-        onSelectModel={(model, defaultEffort) =>
-          updateTab(activeTab.id, (tab) => ({
-            ...tab,
-            model,
-            effort: defaultEffort ?? tab.effort,
-          }))
-        }
-        onSelectProviderModel={(provider, model, defaultEffort) =>
-          updateTab(activeTab.id, {
-            provider,
-            profileId: '',
-            model,
-            effort: defaultEffort ?? '',
-          })
-        }
+        onSelectModel={(model, defaultEffort) => updateTab(activeTab.id, (tab) => ({ ...tab, model, effort: defaultEffort ?? tab.effort }))}
+        onSelectProviderModel={(provider, model, defaultEffort) => updateTab(activeTab.id, { provider, profileId: '', model, effort: defaultEffort ?? '' })}
         onResetModel={() => updateTab(activeTab.id, { model: '', effort: '' })}
         onChangeEffort={(effort) => updateTab(activeTab.id, { effort })}
         onResetEffort={() => updateTab(activeTab.id, { effort: '' })}
-        onMessageChange={(draft) =>
-          updateTab(activeTab.id, (tab) => ({
-            ...tab,
-            draft,
-            error: tab.error ? '' : tab.error,
-          }))
-        }
+        onMessageChange={(draft, caret) => {
+          updateTab(activeTab.id, (tab) => ({ ...tab, draft, error: tab.error ? '' : tab.error }));
+          if (typeof caret === 'number') pickers.syncPicker(draft, caret);
+        }}
         onMessageKeyDown={onMessageKeyDown}
         onCaptureScreen={() => void handleCaptureScreen()}
-        onRemoveAttachment={(id) =>
-          updateTab(activeTab.id, (tab) => ({
-            ...tab,
-            attachments: tab.attachments.filter((item) => item.id !== id),
-          }))
-        }
+        onRemoveAttachment={(id) => updateTab(activeTab.id, (tab) => ({ ...tab, attachments: tab.attachments.filter((item) => item.id !== id) }))}
         onSend={() => void send()}
       />
 

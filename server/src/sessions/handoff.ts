@@ -27,6 +27,7 @@ import {
   collectGroupTurnSegments,
   type HandoffTurnSegment,
 } from "./handoffFullContext.js";
+import { resolveOutboundMentionContext } from "../mentions/injectWorkspaceMentions.js";
 import { isPaseoSessionId } from "./localPaseoSessions.js";
 import type { TranscriptTurn } from "./types.js";
 
@@ -81,6 +82,7 @@ export interface ExecuteCrossAgentHandoffOptions {
   mode?: string | null;
   permission?: string | null;
   cwd?: string | null;
+  context?: Record<string, unknown>;
   deps?: HandoffDependencies;
 }
 
@@ -158,6 +160,14 @@ export async function executeCrossAgentHandoff(
   const readContext = deps.readSourceContext ?? readSourceSessionContext;
   const sourceContext = await readContext(userId, host, sourceSessionId, currentProvider);
   const effectiveCwd = options.cwd?.trim() || sourceContext.cwd || null;
+  const mentionCtx = await resolveOutboundMentionContext({
+    userId,
+    host,
+    cwd: effectiveCwd,
+    body: options.context ? { context: options.context, text: trimmedText } : { text: trimmedText },
+    userText: trimmedText,
+  });
+  const effectivePrompt = mentionCtx.textWithContext;
   const gitDiffStat = deps.collectGitDiffStat
     ? await deps.collectGitDiffStat(effectiveCwd)
     : await collectFullGitDiffStat(effectiveCwd, host.config);
@@ -195,7 +205,7 @@ export async function executeCrossAgentHandoff(
     recentTurns: sourceContext.turns,
     turnSegments,
     cwd: effectiveCwd,
-    userPrompt: trimmedText,
+    userPrompt: effectivePrompt,
     gitDiffStat,
     groupId: existingGroup.groupId,
   });

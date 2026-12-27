@@ -11,17 +11,42 @@ import {
 } from '../../lib/cliModelCatalog';
 import type { HostProviderCapability } from '../../lib/api';
 
+export function useHostModelCatalog(hostId: string | null) {
+  const [modelsByHost, setModelsByHost] = useState<Record<string, ModelInfo[]>>({});
+  const [modelsByProviderByHost, setModelsByProviderByHost] = useState<Record<string, Partial<Record<ProviderId, ModelInfo[]>>>>({});
+  useEffect(() => {
+    if (!hostId || modelsByHost[hostId]) return;
+    let active = true;
+    void api.models(hostId)
+      .then(({ models, modelsByProvider }) => {
+        if (!active) return;
+        setModelsByHost((prev) => ({ ...prev, [hostId]: models }));
+        if (modelsByProvider) setModelsByProviderByHost((prev) => ({ ...prev, [hostId]: modelsByProvider }));
+      })
+      .catch(() => {
+        if (active) setModelsByHost((prev) => ({ ...prev, [hostId]: [] }));
+      });
+    return () => { active = false; };
+  }, [hostId, modelsByHost]);
+  return {
+    codexHostModels: hostId ? modelsByHost[hostId] ?? [] : [],
+    modelsByProvider: hostId ? modelsByProviderByHost[hostId] : undefined,
+  };
+}
+
 export function buildComposerProviderGroups({
   hostId,
   currentProvider,
   capabilitiesByProvider,
   codexHostModels,
+  modelsByProvider,
   disabledReason,
 }: {
   hostId: string | null;
   currentProvider: ProviderId;
   capabilitiesByProvider: Record<string, HostProviderCapability>;
   codexHostModels: readonly ModelInfo[];
+  modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>;
   disabledReason: string;
 }): ComposerModelProviderGroup[] {
   return CLI_PROVIDER_ORDER.map((id) => {
@@ -33,7 +58,7 @@ export function buildComposerProviderGroups({
       label: CLI_PROVIDER_LABELS[id],
       enabled: !unavailable,
       reason: unavailable ? disabledReason : null,
-      models: modelsForProvider(id, codexHostModels),
+      models: modelsForProvider(id, codexHostModels, modelsByProvider),
     };
   });
 }
@@ -69,6 +94,7 @@ export interface ComposerMenusHandle {
   agyMode: AgyMode | '';
   models: ModelInfo[];
   codexHostModels: ModelInfo[];
+  modelsByProvider: Partial<Record<ProviderId, ModelInfo[]>>;
   modelOverride: string;
   effortOverride: string;
   resolvedModelId: string;
@@ -119,6 +145,7 @@ export function useComposerMenus({
   const [permission, setPermission] = useState<Permission>('default');
   const [agyMode, setAgyMode] = useState<AgyMode | ''>('');
   const [codexHostModels, setCodexHostModels] = useState<ModelInfo[]>([]);
+  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderId, ModelInfo[]>>>({});
   const [modelOverride, setModelOverride] = useState('');
   const [effortOverride, setEffortOverride] = useState('');
   const [menu, setMenu] = useState<ComposerMenuKind>('none');
@@ -148,16 +175,21 @@ export function useComposerMenus({
   useEffect(() => {
     if (!hostId) {
       setCodexHostModels([]);
+      setModelsByProvider({});
       return;
     }
     let mounted = true;
     void api
       .models(hostId)
       .then((result) => {
-        if (mounted) setCodexHostModels(result.models);
+        if (!mounted) return;
+        setCodexHostModels(result.models);
+        setModelsByProvider(result.modelsByProvider ?? {});
       })
       .catch(() => {
-        if (mounted) setCodexHostModels([]);
+        if (!mounted) return;
+        setCodexHostModels([]);
+        setModelsByProvider({});
       });
     return () => {
       mounted = false;
@@ -165,8 +197,8 @@ export function useComposerMenus({
   }, [hostId]);
 
   const models = useMemo(
-    () => modelsForProvider(activeProvider, codexHostModels),
-    [activeProvider, codexHostModels],
+    () => modelsForProvider(activeProvider, codexHostModels, modelsByProvider),
+    [activeProvider, codexHostModels, modelsByProvider],
   );
   const resolved = useMemo(
     () =>
@@ -176,8 +208,9 @@ export function useComposerMenus({
         sessionModel,
         configuredModel,
         hostModels: codexHostModels,
+        modelsByProvider,
       }),
-    [activeProvider, modelOverride, sessionModel, configuredModel, codexHostModels],
+    [activeProvider, modelOverride, sessionModel, configuredModel, codexHostModels, modelsByProvider],
   );
   const displayModel = resolved.displayName;
   const resolvedEffort = resolveConcreteEffort({
@@ -218,6 +251,7 @@ export function useComposerMenus({
     agyMode,
     models,
     codexHostModels,
+    modelsByProvider,
     modelOverride,
     effortOverride,
     resolvedModelId: resolved.id,

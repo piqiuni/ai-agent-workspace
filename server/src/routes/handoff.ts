@@ -9,6 +9,7 @@ import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { AcpProviderError } from "../providers/acp.js";
 import { LocalAgyResumeError } from "../providers/agy/localResume.js";
 import { LocalClaudeResumeError } from "../providers/claude/localResume.js";
+import { MentionRequestError } from "../mentions.js";
 import { executeCrossAgentHandoff, HandoffError } from "../sessions/handoff.js";
 import { TurnLeaseBusyError } from "../sessions/turnLease.js";
 import { loadUnifiedTurnLinkTimeline } from "../sessions/unifiedTimeline.js";
@@ -34,7 +35,7 @@ function respondHandoffError(error: unknown, res: Response): void {
     res.status(error.status).json(error.toHttpBody());
     return;
   }
-  if (error instanceof HandoffError) {
+  if (error instanceof HandoffError || error instanceof MentionRequestError) {
     res.status(error.status).json({ error: error.message, code: error.code });
     return;
   }
@@ -111,6 +112,10 @@ handoffRouter.post(
       return;
     }
     try {
+      const contextObj =
+        body.context && typeof body.context === "object" && !Array.isArray(body.context)
+          ? (body.context as Record<string, unknown>)
+          : undefined;
       const result = await executeCrossAgentHandoff({
         userId: context.userId,
         host: context.host,
@@ -122,6 +127,7 @@ handoffRouter.post(
         mode: typeof body.mode === "string" ? body.mode : null,
         permission: typeof body.permission === "string" ? body.permission : null,
         cwd: typeof body.cwd === "string" ? body.cwd : null,
+        context: contextObj,
       });
       res.json(result);
     } catch (error) {

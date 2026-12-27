@@ -40,6 +40,7 @@ import {
 } from "./projection.js";
 import {
   applyConfigOptions,
+  applyModels,
   isAcpModelOption,
   isAcpThinkingOption,
 } from "./commands.js";
@@ -233,6 +234,7 @@ export async function createAcpSession(
       idleReleaseTimer: null,
     };
     applyConfigOptions(state, result?.configOptions);
+    applyModels(state, result?.models);
     detachEarly();
     detachEarly = () => {};
     attachSession(state);
@@ -337,6 +339,7 @@ export async function forkAcpSession(
       idleReleaseTimer: null,
     };
     applyConfigOptions(state, result?.configOptions);
+    applyModels(state, result?.models);
     attachSession(state);
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
     return state;
@@ -429,6 +432,7 @@ export async function forkAcpSession(
       idleReleaseTimer: null,
     };
     applyConfigOptions(state, result?.configOptions);
+    applyModels(state, result?.models);
     detachEarly();
     detachEarly = () => {};
     attachSession(state);

@@ -194,6 +194,11 @@ export interface SessionResponse {
   usage?: SessionUsage | null;
 }
 
+export interface WorkspaceMentionInput {
+  path: string;
+  kind: 'file' | 'dir';
+}
+
 export interface SendMessageInput {
   text: string;
   images?: MediaRef[];
@@ -203,6 +208,7 @@ export interface SendMessageInput {
   permission?: 'default' | 'readonly' | 'workspace' | 'full';
   context?: {
     citationSnapshotIds?: string[];
+    workspaceMentions?: WorkspaceMentionInput[];
     projectSelection?: { projectId: string; selectionId: string };
   };
 }
@@ -246,6 +252,7 @@ export interface FileHit {
   path: string;
   root: string;
   name: string;
+  kind?: 'file' | 'dir';
 }
 
 export interface HostFileEntry {

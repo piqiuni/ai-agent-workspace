@@ -100,34 +100,33 @@ export const RECOMMENDED_CLI_MODELS: Record<RecapCliProvider, readonly CliModelO
     },
   ],
   agy: [
-    {
-      id: 'claude-sonnet-4-6',
-      displayName: 'claude-sonnet-4-6',
-      description: null,
-      isDefault: true,
-      source: 'recommended',
-    },
-    {
-      id: 'claude-opus-4-6',
-      displayName: 'claude-opus-4-6',
-      description: null,
-      isDefault: false,
-      source: 'recommended',
-    },
-    {
-      id: 'gemini-2.5-pro',
-      displayName: 'gemini-2.5-pro',
-      description: null,
-      isDefault: false,
-      source: 'recommended',
-    },
-    {
-      id: 'gpt-5',
-      displayName: 'gpt-5',
-      description: null,
-      isDefault: false,
-      source: 'recommended',
-    },
+    { id: 'gemini-4-neon-high', displayName: 'Gemini Neon (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-neon-xhigh', displayName: 'Gemini Neon (XHigh)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-neon-medium', displayName: 'Gemini Neon (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-neon-low', displayName: 'Gemini Neon (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-carbon-medium', displayName: 'Gemini Carbon (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-carbon-high', displayName: 'Gemini Carbon (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-carbon-low', displayName: 'Gemini Carbon (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-helium-high', displayName: 'Gemini Helium (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-helium-xhigh', displayName: 'Gemini Helium (XHigh)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-helium-medium', displayName: 'Gemini Helium (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-helium-low', displayName: 'Gemini Helium (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-hydrogen-high', displayName: 'Gemini Hydrogen (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-hydrogen-xhigh', displayName: 'Gemini Hydrogen (XHigh)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini Hydrogen (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-4-hydrogen-low', displayName: 'Gemini Hydrogen (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-pro-orchestrator', displayName: 'Orchestrator (Carbon)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-opus-5-5-low', displayName: 'Claude Opus 5.5 (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-opus-5-5-medium', displayName: 'Claude Opus 5.5 (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-opus-5-5-high', displayName: 'Claude Opus 5.5 (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-sonnet-5-5-low', displayName: 'Claude Sonnet 5.5 (Low)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-sonnet-5-5-medium', displayName: 'Claude Sonnet 5.5 (Medium)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-sonnet-5-5-high', displayName: 'Claude Sonnet 5.5 (High)', description: null, isDefault: false, source: 'recommended' },
+    { id: 'claude-sonnet-4-6', displayName: 'claude-sonnet-4-6', description: null, isDefault: true, source: 'recommended' },
+    { id: 'claude-opus-4-6', displayName: 'claude-opus-4-6', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gemini-2.5-pro', displayName: 'gemini-2.5-pro', description: null, isDefault: false, source: 'recommended' },
+    { id: 'gpt-5', displayName: 'gpt-5', description: null, isDefault: false, source: 'recommended' },
   ],
 };
 
@@ -151,6 +150,7 @@ export function resolveCliModelCatalog(
     hostId?: string | null;
     providerCapabilities?: readonly HostProviderCapability[];
     hostModels?: readonly ModelInfo[];
+    modelsByProvider?: Partial<Record<RecapCliProvider, readonly ModelInfo[]>>;
   } = {},
 ): CliProviderModelCatalog {
   const capabilities = params.providerCapabilities ?? [];
@@ -166,8 +166,14 @@ export function resolveCliModelCatalog(
   const seen = new Set<string>();
   const options: CliModelOption[] = [];
 
-  if (provider === 'codex' && params.hostModels && params.hostModels.length > 0) {
-    for (const model of params.hostModels) {
+  const liveModels =
+    params.modelsByProvider?.[provider] && params.modelsByProvider[provider]!.length > 0
+      ? params.modelsByProvider[provider]
+      : provider === 'codex'
+        ? params.hostModels
+        : undefined;
+  if (liveModels && liveModels.length > 0) {
+    for (const model of liveModels) {
       const id = model.id?.trim();
       if (!id || seen.has(id)) continue;
       seen.add(id);

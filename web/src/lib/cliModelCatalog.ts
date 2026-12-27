@@ -89,6 +89,190 @@ export const BUILT_IN_CLI_MODELS: Record<ProviderId, readonly ModelInfo[]> = {
   ],
   agy: [
     {
+      id: 'gemini-4-neon-high',
+      displayName: 'Gemini Neon (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-neon-xhigh',
+      displayName: 'Gemini Neon (XHigh)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'xhigh',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-neon-medium',
+      displayName: 'Gemini Neon (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-neon-low',
+      displayName: 'Gemini Neon (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-carbon-medium',
+      displayName: 'Gemini Carbon (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-carbon-high',
+      displayName: 'Gemini Carbon (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-carbon-low',
+      displayName: 'Gemini Carbon (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-helium-high',
+      displayName: 'Gemini Helium (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-helium-xhigh',
+      displayName: 'Gemini Helium (XHigh)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'xhigh',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-helium-medium',
+      displayName: 'Gemini Helium (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-helium-low',
+      displayName: 'Gemini Helium (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-hydrogen-high',
+      displayName: 'Gemini Hydrogen (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-hydrogen-xhigh',
+      displayName: 'Gemini Hydrogen (XHigh)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'xhigh',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-hydrogen-medium',
+      displayName: 'Gemini Hydrogen (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-4-hydrogen-low',
+      displayName: 'Gemini Hydrogen (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-pro-orchestrator-neon',
+      displayName: 'Orchestrator (Neon)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'gemini-pro-orchestrator',
+      displayName: 'Orchestrator (Carbon)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-opus-5-5-low',
+      displayName: 'Claude Opus 5.5 (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-opus-5-5-medium',
+      displayName: 'Claude Opus 5.5 (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-opus-5-5-high',
+      displayName: 'Claude Opus 5.5 (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-sonnet-5-5-low',
+      displayName: 'Claude Sonnet 5.5 (Low)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'low',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-sonnet-5-5-medium',
+      displayName: 'Claude Sonnet 5.5 (Medium)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'medium',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
+      id: 'claude-sonnet-5-5-high',
+      displayName: 'Claude Sonnet 5.5 (High)',
+      description: null,
+      isDefault: false,
+      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+    {
       id: 'claude-sonnet-4-6',
       displayName: 'claude-sonnet-4-6',
       description: null,
@@ -137,13 +321,19 @@ function findModelEntry(models: readonly ModelInfo[], candidate: string): ModelI
 }
 
 /**
- * Returns selectable models for a CLI provider. Codex prefers host-reported
- * models and falls back to built-in presets when the host has not reported any.
+ * Returns selectable models for a CLI provider. Prefers live host-reported
+ * `modelsByProvider[provider]` when non-empty; falls back to legacy Codex
+ * `hostModels` or built-in presets.
  */
 export function modelsForProvider(
   provider: ProviderId,
   hostModels?: readonly ModelInfo[],
+  modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>,
 ): ModelInfo[] {
+  const providerLive = modelsByProvider?.[provider];
+  if (providerLive && providerLive.length > 0) {
+    return [...providerLive];
+  }
   if (provider === 'codex') {
     return hostModels && hostModels.length > 0
       ? [...hostModels]
@@ -158,6 +348,7 @@ export interface ResolveConcreteModelInput {
   sessionModel?: string | null;
   configuredModel?: string | null;
   hostModels?: readonly ModelInfo[];
+  modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>;
 }
 
 export interface ResolvedConcreteModel {
@@ -169,7 +360,7 @@ export interface ResolvedConcreteModel {
 
 /**
  * Resolves a concrete, display-ready model identifier for any CLI provider:
- * modelOverride -> sessionModel -> configuredModel -> hostModels isDefault -> built-in default.
+ * modelOverride -> sessionModel -> configuredModel -> live isDefault -> built-in default.
  */
 export function resolveConcreteModel({
   provider,
@@ -177,8 +368,9 @@ export function resolveConcreteModel({
   sessionModel,
   configuredModel,
   hostModels,
+  modelsByProvider,
 }: ResolveConcreteModelInput): ResolvedConcreteModel {
-  const models = modelsForProvider(provider, hostModels);
+  const models = modelsForProvider(provider, hostModels, modelsByProvider);
   const overrideId = cleanModelId(modelOverride);
   if (overrideId) {
     const entry = findModelEntry(models, overrideId);
@@ -317,6 +509,8 @@ export function resolveContextCapacity(
 
 export function formatEffortPillLabel(level: string): string {
   switch (level.toLowerCase()) {
+    case 'none':
+      return 'None';
     case 'low':
       return 'Low';
     case 'medium':

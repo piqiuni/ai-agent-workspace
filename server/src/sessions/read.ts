@@ -117,8 +117,24 @@ export async function listSessions(
   return { sessions, nextCursor: result?.nextCursor ?? null };
 }
 
-/** File mentions for the composer. The app-server owns the workspace index, so
- * this works for ssh and agent hosts without a second copy of the repo here. */
+function workspaceEntryScore(rel: string, name: string, qLower: string): number {
+  if (!qLower) return 10;
+  const nameLower = name.toLowerCase();
+  const relLower = rel.toLowerCase();
+  if (nameLower === qLower) return 0;
+  if (nameLower.startsWith(qLower)) return 1;
+  if (nameLower.includes(qLower)) return 2;
+  if (relLower.includes(qLower)) return 3;
+  let qi = 0;
+  for (let i = 0; i < nameLower.length && qi < qLower.length; i += 1) {
+    if (nameLower[i] === qLower[qi]) qi += 1;
+  }
+  if (qi === qLower.length) return 4;
+  return 99;
+}
+
+/** File and parent-folder mentions for the composer. The app-server owns the
+ * workspace index, so this works for ssh and agent hosts without a second copy. */
 export async function searchFiles(
   connection: HostConnection,
   roots: string[],
@@ -127,25 +143,50 @@ export async function searchFiles(
 ): Promise<FileHit[]> {
   const cleaned = roots.filter(Boolean);
   if (cleaned.length === 0) return [];
+  const boundedLimit = Math.min(Math.max(limit, 1), 100);
   const result = await connection.request<{ files?: unknown[] }>(
     "fuzzyFileSearch",
-    { query, roots: cleaned, limit: Math.min(Math.max(limit, 1), 100) },
+    { query, roots: cleaned, limit: boundedLimit },
     12_000,
   );
-  const hits: FileHit[] = [];
+  const qLower = query.trim().toLowerCase();
+  const fileHits: FileHit[] = [];
+  const dirMap = new Map<string, FileHit>();
   for (const entry of result.files ?? []) {
     const record = (entry ?? {}) as Record<string, unknown>;
-    const path = typeof record.path === "string" ? record.path : "";
-    if (!path) continue;
-    if (/(^|\/)\.git(\/|$)/.test(path) || /(^|\/)node_modules(\/|$)/.test(path)) continue;
-    hits.push({
-      path,
-      root: typeof record.root === "string" ? record.root : cleaned[0]!,
-      name: typeof record.file_name === "string" ? record.file_name : path.split("/").pop() ?? path,
-    });
-    if (hits.length >= limit) break;
+    const rawPath = typeof record.path === "string" ? record.path : "";
+    if (!rawPath) continue;
+    const normalized = rawPath.replace(/\\/g, "/");
+    if (/(^|\/)\.git(\/|$)/.test(normalized) || /(^|\/)node_modules(\/|$)/.test(normalized)) continue;
+    const root = typeof record.root === "string" ? record.root : cleaned[0]!;
+    const name = typeof record.file_name === "string"
+      ? record.file_name
+      : normalized.split("/").pop() ?? normalized;
+    fileHits.push({ path: normalized, root, name, kind: "file" });
+
+    const parts = normalized.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i += 1) {
+      const dirRel = parts.slice(0, i).join("/");
+      const dirName = parts[i - 1]!;
+      const key = `${root}\0${dirRel}`;
+      if (dirMap.has(key)) continue;
+      if (!qLower || workspaceEntryScore(dirRel, dirName, qLower) < 99) {
+        dirMap.set(key, { path: dirRel, root, name: dirName, kind: "dir" });
+      }
+    }
   }
-  return hits;
+  const combined = [...dirMap.values(), ...fileHits];
+  combined.sort((a, b) => {
+    const sa = workspaceEntryScore(a.path, a.name, qLower);
+    const sb = workspaceEntryScore(b.path, b.name, qLower);
+    if (sa !== sb) return sa - sb;
+    const da = a.path.split("/").length;
+    const db = b.path.split("/").length;
+    if (da !== db) return da - db;
+    if (!qLower && a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+    return a.path.localeCompare(b.path);
+  });
+  return combined.slice(0, boundedLimit);
 }
 
 const MAX_LOCAL_ROLLOUT_WALK_DEPTH = 4;

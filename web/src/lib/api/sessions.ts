@@ -243,8 +243,16 @@ export const sessionsApi = {
     );
   },
 
-  async models(hostId: string): Promise<{ models: ModelInfo[]; warning?: string | null }> {
-    return request<{ models: ModelInfo[]; warning?: string | null }>(
+  async models(hostId: string): Promise<{
+    models: ModelInfo[];
+    modelsByProvider?: Partial<Record<ProviderId, ModelInfo[]>>;
+    warning?: string | null;
+  }> {
+    return request<{
+      models: ModelInfo[];
+      modelsByProvider?: Partial<Record<ProviderId, ModelInfo[]>>;
+      warning?: string | null;
+    }>(
       `/hosts/${encodeURIComponent(hostId)}/models`,
     );
   },
