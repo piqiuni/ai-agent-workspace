@@ -8,37 +8,50 @@
    which pushed HostBadge beneath the folder icon and displaced the title. */
 .rail .ws-rail-card__top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px;
   min-width: 0;
 }
 
 .rail .ws-rail-card__identity {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px 6px;
+  overflow: hidden;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
 }
 
 .rail .ws-rail-card__name {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rail .ws-rail-card__host-badge {
-  flex: 0 0 auto;
+  flex: none;
   max-width: 120px;
 }
 
 .rail .ws-rail-card__branch {
   grid-column: auto;
-  flex: 0 1 auto;
-  max-width: 84px;
+  flex: 0 1 72px;
+  min-width: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail .ws-rail-card__indicators {
+  flex: none;
+  flex-wrap: nowrap;
 }
 
 .rail .ws-rail-card__meta {
@@ -46,7 +59,9 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px;
+  min-width: 0;
 }
 
 .rail .ws-rail-card__tabs-count {
@@ -591,15 +606,25 @@ textarea::placeholder {
 }
 
 .rail .ws-rail-card__meta {
-  flex-wrap: wrap;
-  row-gap: 2px;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 6px;
+  overflow: hidden;
 }
 
 .rail .ws-rail-card__path {
+  flex: 1 1 0%;
+  min-width: 0;
   direction: ltr;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail .ws-rail-card__counts {
+  flex: none;
+  flex-wrap: nowrap;
   white-space: nowrap;
 }
 

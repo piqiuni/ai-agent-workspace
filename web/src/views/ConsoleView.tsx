@@ -331,7 +331,7 @@ export function ConsoleView({
     openDraftSession: draft.openDraftSession,
     onBeforeLaunch: () => setHostDialog(null),
   });
-  const selectLiveSession = (hostId: string, sessionId: string) => { draft.clearDraftSession(); selectSession(hostId, sessionId); };
+  const selectLiveSession = (hostId: string, sessionId: string, workspaceKey?: string | null) => { draft.clearDraftSession(); selectSession(hostId, sessionId, workspaceKey); };
   const openChatSource = useChatSourceNavigation({ sessions: tabSessionsByHost, hostId: selectedHostId, sessionId: selectedSessionId, provider,
     onUnavailable: useCallback(() => setError(t('pm.collect.sourceUnavailable')), [t]), onOpen: (hostId, indexed) => { draft.clearDraftSession(); ensureChatActivity(); selection.selectVerifiedSession(hostId, indexed); } });
   useQuickWindowBridge((hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); });
@@ -374,7 +374,7 @@ export function ConsoleView({
   const handleSelectTab = (id: string) => { if (!draft.isDraftTabId(id)) { draft.clearDraftSession(); missingProbe.probeOrSelectTab(id); } };
   const workspaceMode = useWorkspaceChatMode({
     userId: user.id, mode: effectiveChatMode, hosts: visibleHosts, sessionsByHost: tabSessionsByHost,
-    sessionsLoaded, confirmedMissingKeys: missingProbe.confirmedMissingKeys, hostNodes: paseo.hostNodes,
+    sessionsLoaded, confirmedMissingKeys: missingProbe.confirmedMissingKeys, hostNodes: paseo.hostNodes, taskWorkspaces: taskWs.taskWorkspaces,
     workspaceTabs, selectedHostId, selectedSessionId, setSelectedHostId, setSelectedSessionId, setSession,
     setDrawerOpen, setArtifactOpen, selectSession: selectLiveSession, closeWorkspaceTab: handleCloseTab,
   });
@@ -625,7 +625,7 @@ export function ConsoleView({
         activeSessionKey: selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
         secondaryTabId: splitPane.secondaryTabId,
         onSelectWorkspace: (node) => { draft.clearDraftSession(); workspaceMode.selectWorkspace(node); missingProbe.clearMissingNotice(); },
-        onSelectSession: (node, item) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectWorkspace(node); workspaceMode.openSession(node.hostId, item.id); },
+        onSelectSession: (node, item) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectWorkspace(node); workspaceMode.openSession(node.hostId, item.id, node.workspaceKey); },
         onSelectTaskWorkspace: (tw) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectTaskWorkspace(tw); },
         onNewSessionForTaskWorkspace: (tw) => { workspaceMode.selectTaskWorkspace(tw); draft.openDraftSession(null, { hostId: tw.hostId, cwd: tw.worktreePath || tw.projectCwd }); },
         onCreateTaskWorkspace: taskWs.openCreateDialog, onRenameTaskWorkspace: taskWs.openRenameDialog,

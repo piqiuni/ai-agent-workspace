@@ -16,6 +16,7 @@ import {
   type LocalPaseoSessionSummary,
 } from "./localPaseoSessions.js";
 import { isWithinRootPath, nonEmptyStr, parseEpochMs } from "./localSessionUtils.js";
+import { diagnosticWorkspacePathIdentityKey } from "../workspacePathIdentity.js";
 
 const MAX_PASEO_WORKSPACES_JSON_BYTES = 4 * 1024 * 1024;
 const PASEO_TASK_WS_PREFIX = "paseo:";
@@ -24,6 +25,17 @@ const SAFE_PASEO_WS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 export interface PaseoTaskWorkspaceSyncSummary {
   importedTaskWorkspaces: number;
   linkedTaskSessions: number;
+}
+
+export interface PaseoTaskWorkspaceSnapshot {
+  workspaces: readonly Record<string, unknown>[];
+  agents: readonly LocalPaseoSessionSummary[];
+}
+
+export interface SyncPaseoTaskWorkspaceOptions {
+  /** When set, only sync task workspaces whose projectCwd matches an already-managed path. */
+  allowedProjectCwds?: readonly string[];
+  verifyExistsOnDisk?: boolean;
 }
 
 function isArchivedField(value: unknown): boolean {
@@ -94,32 +106,51 @@ export function canonicalSessionIdForPaseoAgent(
   return { sessionId: `paseo:${agent.agentId}`, provider };
 }
 
-export function taskWorkspaceIdForPaseo(paseoWorkspaceId: string): string {
+export function taskWorkspaceIdForPaseo(
+  paseoWorkspaceId: string,
+  host?: Pick<HostRow, "id" | "config"> | null,
+): string {
+  if (host && host.config.kind === "ssh") {
+    return `${PASEO_TASK_WS_PREFIX}${host.id}:${paseoWorkspaceId}`;
+  }
   return `${PASEO_TASK_WS_PREFIX}${paseoWorkspaceId}`;
 }
 
 /**
- * Strictly read-only, non-destructive synchronization from local Paseo
- * `~/.paseo/projects/workspaces.json` and `~/.paseo/agents/*\/*.json` into
- * Sovrel's `task_workspaces` and `task_workspace_sessions` tables.
+ * Strictly read-only, non-destructive synchronization from a Paseo snapshot
+ * (either local disk or pre-fetched remote SSH data) into Sovrel's
+ * `task_workspaces` and `task_workspace_sessions` tables.
  *
- * Uses deterministic `paseo:<workspaceId>` IDs with `INSERT OR IGNORE` so user
- * edits (renames, tags, archive changes) in Sovrel are never overwritten.
+ * Uses `paseo:<workspaceId>` for local hosts and `paseo:<hostId>:<workspaceId>`
+ * for SSH hosts so IDs never collide across machines.
  */
-export function syncLocalPaseoTaskWorkspaces(
+export function syncPaseoTaskWorkspacesFromSnapshot(
   userId: string,
   host: HostRow,
-  options: { paseoDir?: string; verifyExistsOnDisk?: boolean } = {},
+  snapshot: PaseoTaskWorkspaceSnapshot,
+  options: SyncPaseoTaskWorkspaceOptions = {},
 ): PaseoTaskWorkspaceSyncSummary {
-  if (host.config.kind !== "local") {
+  ensureTaskWorkspacesSchema();
+  const rawWorkspaces = snapshot.workspaces;
+  const agents = snapshot.agents;
+  const verifyExists = host.config.kind === "local" && (options.verifyExistsOnDisk ?? false);
+  const allowedKeys =
+    options.allowedProjectCwds !== undefined
+      ? new Set(
+          options.allowedProjectCwds.map((cwd) =>
+            diagnosticWorkspacePathIdentityKey(host.id, cwd, host.config),
+          ),
+        )
+      : null;
+
+  if (allowedKeys && allowedKeys.size === 0) {
     return { importedTaskWorkspaces: 0, linkedTaskSessions: 0 };
   }
 
-  ensureTaskWorkspacesSchema();
-  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
-  const rawWorkspaces = readPaseoWorkspacesJson(paseoDir);
-  const agents = listAllLocalPaseoSessions({ paseoDir, includeArchived: true });
-  const verifyExists = options.verifyExistsOnDisk ?? false;
+  const isAllowedProjectCwd = (projectCwd: string): boolean => {
+    if (!allowedKeys) return true;
+    return allowedKeys.has(diagnosticWorkspacePathIdentityKey(host.id, projectCwd, host.config));
+  };
 
   const isValidDir = (cwd: string | null): cwd is string => {
     if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) return false;
@@ -154,6 +185,10 @@ export function syncLocalPaseoTaskWorkspaces(
       const mainRepoRoot = nonEmptyStr(raw.mainRepoRoot);
       const worktreeRoot = nonEmptyStr(raw.worktreeRoot);
       const projectCwd = mainRepoRoot && isValidDir(mainRepoRoot) ? mainRepoRoot : cwd;
+      if (!isAllowedProjectCwd(projectCwd)) {
+        knownWsIds.add(paseoWsId);
+        continue;
+      }
       const worktreePath =
         worktreeRoot && isValidDir(worktreeRoot)
           ? worktreeRoot
@@ -182,7 +217,7 @@ export function syncLocalPaseoTaskWorkspaces(
         String(raw.status ?? "").trim().toLowerCase() === "archived" ||
         allBoundArchived;
       const pinned = isArchivedField(raw.pinnedAt);
-      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
+      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId, host);
       knownWsIds.add(paseoWsId);
 
       const inserted = insertTaskWorkspaceIfMissing({
@@ -223,7 +258,8 @@ export function syncLocalPaseoTaskWorkspaces(
       if (knownWsIds.has(paseoWsId)) continue;
       const activeOrFirst = boundAgents.find((entry) => !entry.archived) ?? boundAgents[0];
       if (!activeOrFirst || !isValidDir(activeOrFirst.cwd)) continue;
-      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
+      if (!isAllowedProjectCwd(activeOrFirst.cwd)) continue;
+      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId, host);
       const allArchived = boundAgents.every(
         (entry) => entry.archived === true || isArchivedField(entry.archivedAt),
       );
@@ -264,4 +300,31 @@ export function syncLocalPaseoTaskWorkspaces(
   };
 
   return db.isTransaction ? runSync() : inImmediateTransaction(runSync);
+}
+
+/**
+ * Strictly read-only, non-destructive synchronization from local Paseo
+ * `~/.paseo/projects/workspaces.json` and `~/.paseo/agents/*\/*.json` into
+ * Sovrel's `task_workspaces` and `task_workspace_sessions` tables.
+ */
+export function syncLocalPaseoTaskWorkspaces(
+  userId: string,
+  host: HostRow,
+  options: { paseoDir?: string; verifyExistsOnDisk?: boolean; allowedProjectCwds?: readonly string[] } = {},
+): PaseoTaskWorkspaceSyncSummary {
+  if (host.config.kind !== "local") {
+    return { importedTaskWorkspaces: 0, linkedTaskSessions: 0 };
+  }
+  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
+  const workspaces = readPaseoWorkspacesJson(paseoDir);
+  const agents = listAllLocalPaseoSessions({ paseoDir, includeArchived: true });
+  return syncPaseoTaskWorkspacesFromSnapshot(
+    userId,
+    host,
+    { workspaces, agents },
+    {
+      verifyExistsOnDisk: options.verifyExistsOnDisk,
+      allowedProjectCwds: options.allowedProjectCwds,
+    },
+  );
 }

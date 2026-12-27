@@ -165,6 +165,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px;
   min-width: 0;
 }
@@ -172,6 +174,8 @@
 .ws-rail-card__identity {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
@@ -187,6 +191,7 @@
 }
 
 .ws-rail-card__name {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -266,6 +271,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px;
   min-width: 0;
   color: var(--faint);
@@ -273,7 +280,7 @@
 }
 
 .ws-rail-card__path {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -285,6 +292,7 @@
 .ws-rail-card__counts {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
   flex: none;
   font-family: var(--mono-font);

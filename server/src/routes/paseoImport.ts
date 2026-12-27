@@ -2,7 +2,11 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getHost } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
-import { importLocalPaseoForHost } from "../sessions/paseoImport.js";
+import {
+  importLocalPaseoForHost,
+  importPaseoSnapshotForHost,
+} from "../sessions/paseoImport.js";
+import { fetchRemotePaseoSnapshot } from "../sessions/remotePaseoSessions.js";
 import { invalidateSessionListCache } from "./sessions.js";
 import { withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 
@@ -24,15 +28,26 @@ paseoImportRouter.post("/:id/import-paseo", requireUser, async (req: Request, re
     res.status(409).json(disabledHostPayload());
     return;
   }
-  if (host.config.kind !== "local") {
+  if (host.config.kind !== "local" && host.config.kind !== "ssh") {
     res.status(409).json({
-      error: "Paseo import is only supported for local hosts",
+      error: "Paseo import is only supported for local and ssh hosts",
       code: "conflict",
     });
     return;
   }
 
   try {
+    if (host.config.kind === "ssh") {
+      const snapshot = await fetchRemotePaseoSnapshot(host.config, { fresh: true });
+      await withTaskWorkspaceFence(() => {
+        const result = importPaseoSnapshotForHost(user.id, host, snapshot, {
+          verifyExistsOnDisk: false,
+        });
+        invalidateSessionListCache(user.id, host.id);
+        res.json(result);
+      });
+      return;
+    }
     await withTaskWorkspaceFence(() => {
       const result = importLocalPaseoForHost(user.id, host);
       invalidateSessionListCache(user.id, host.id);

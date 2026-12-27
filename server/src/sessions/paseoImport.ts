@@ -18,15 +18,29 @@ import { conversationIdentityKey } from "../contracts.js";
 import {
   listAllLocalPaseoSessions,
   resolveLocalPaseoDir,
+  type LocalPaseoSessionSummary,
 } from "./localPaseoSessions.js";
 import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { ensureLocalWorkspaceMappingVerified } from "../hostPathScope.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
 import { sanitizeTitleOrNull } from "./titleSanitize.js";
-import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
+import { syncPaseoTaskWorkspacesFromSnapshot } from "./paseoTaskWorkspaceSync.js";
+import {
+  fetchRemotePaseoSnapshot,
+  type RemoteRunnerFn,
+} from "./remotePaseoSessions.js";
 import { workspacePathIdentityKey } from "../workspacePathIdentity.js";
 
-export { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
+export {
+  syncLocalPaseoTaskWorkspaces,
+  syncPaseoTaskWorkspacesFromSnapshot,
+} from "./paseoTaskWorkspaceSync.js";
+
+export interface PaseoImportSnapshot {
+  projects: readonly Record<string, unknown>[];
+  workspaces: readonly Record<string, unknown>[];
+  agents: readonly LocalPaseoSessionSummary[];
+}
 
 const MAX_PASEO_PROJECTS_JSON_BYTES = 4 * 1024 * 1024;
 
@@ -130,19 +144,17 @@ function folderBasename(cwd: string): string {
 }
 
 /**
- * Strictly read-only migration from local `~/.paseo/agents/*\/*.json`,
- * `~/.paseo/projects/projects.json`, and `~/.paseo/projects/workspaces.json`
- * into Sovrel's workspaces & conversation custom titles. Never writes or
- * modifies any file inside `~/.paseo`.
+ * Strictly read-only migration from a Paseo snapshot (local disk or pre-fetched
+ * remote SSH data) into Sovrel's workspaces & conversation custom titles.
  */
-export function importLocalPaseoForHost(
+export function importPaseoSnapshotForHost(
   userId: string,
   host: HostRow,
-  options: { paseoDir?: string; verifyExistsOnDisk?: boolean } = {},
+  snapshot: PaseoImportSnapshot,
+  options: { verifyExistsOnDisk?: boolean } = {},
 ): PaseoImportSummary {
-  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
-  const agents = listAllLocalPaseoSessions({ paseoDir });
-  const verifyExists = options.verifyExistsOnDisk ?? true;
+  const agents = snapshot.agents.filter((agent) => !agent.archived && !agent.archivedAt);
+  const verifyExists = host.config.kind === "local" && (options.verifyExistsOnDisk ?? true);
 
   const candidateCwds = new Map<string, PaseoWorkspaceCandidate>();
   const addCandidate = (
@@ -168,24 +180,25 @@ export function importLocalPaseoForHost(
     }
   };
 
-  // 1. Read-only parse ~/.paseo/projects/projects.json & workspaces.json (excluding archived entries).
-  const rawProjects = readPaseoJsonRecords(paseoDir, path.join("projects", "projects.json"));
+  // 1. Parse projects.json & workspaces.json (excluding archived entries).
   const archivedProjectIds = new Set<string>();
   const projectNameById = new Map<string, string>();
-  for (const proj of rawProjects) {
+  for (const proj of snapshot.projects) {
     const projectId = nonEmptyStr(proj.projectId ?? proj.id);
     if (isArchivedField(proj.archivedAt)) {
       if (projectId) archivedProjectIds.add(projectId);
       continue;
     }
     const rootPath = nonEmptyStr(proj.rootPath ?? proj.cwd ?? proj.path);
-    const displayName = nonEmptyStr(proj.customName) ?? nonEmptyStr(proj.displayName) ?? nonEmptyStr(proj.name);
+    const displayName =
+      nonEmptyStr(proj.customName) ??
+      nonEmptyStr(proj.displayName) ??
+      nonEmptyStr(proj.name);
     if (projectId && displayName) projectNameById.set(projectId, displayName);
     if (rootPath) addCandidate(rootPath, displayName, null);
   }
 
-  const rawWorkspaces = readPaseoJsonRecords(paseoDir, path.join("projects", "workspaces.json"));
-  for (const ws of rawWorkspaces) {
+  for (const ws of snapshot.workspaces) {
     if (isArchivedField(ws.archivedAt)) continue;
     const projectId = nonEmptyStr(ws.projectId);
     if (projectId && archivedProjectIds.has(projectId)) continue;
@@ -324,10 +337,12 @@ export function importLocalPaseoForHost(
       syncedTitles += 1;
     }
 
-    const taskSync = syncLocalPaseoTaskWorkspaces(userId, host, {
-      paseoDir,
-      verifyExistsOnDisk: verifyExists,
-    });
+    const taskSync = syncPaseoTaskWorkspacesFromSnapshot(
+      userId,
+      host,
+      { workspaces: snapshot.workspaces, agents: snapshot.agents },
+      { verifyExistsOnDisk: verifyExists },
+    );
 
     return {
       ok: true,
@@ -342,4 +357,43 @@ export function importLocalPaseoForHost(
       workspaces: added,
     };
   });
+}
+
+/**
+ * Strictly read-only migration from local `~/.paseo/agents/*\/*.json`,
+ * `~/.paseo/projects/projects.json`, and `~/.paseo/projects/workspaces.json`
+ * into Sovrel's workspaces & conversation custom titles. Never writes or
+ * modifies any file inside `~/.paseo`.
+ */
+export function importLocalPaseoForHost(
+  userId: string,
+  host: HostRow,
+  options: { paseoDir?: string; verifyExistsOnDisk?: boolean } = {},
+): PaseoImportSummary {
+  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
+  const projects = readPaseoJsonRecords(paseoDir, path.join("projects", "projects.json"));
+  const workspaces = readPaseoJsonRecords(paseoDir, path.join("projects", "workspaces.json"));
+  const agents = listAllLocalPaseoSessions({ paseoDir, includeArchived: true });
+  return importPaseoSnapshotForHost(
+    userId,
+    host,
+    { projects, workspaces, agents },
+    { verifyExistsOnDisk: options.verifyExistsOnDisk ?? true },
+  );
+}
+
+/**
+ * Strictly read-only migration from an SSH host's `~/.paseo` snapshot.
+ */
+export async function importRemotePaseoForHost(
+  userId: string,
+  host: HostRow,
+  options: { runRemoteAsync?: RemoteRunnerFn; timeoutMs?: number } = {},
+): Promise<PaseoImportSummary> {
+  const snapshot = await fetchRemotePaseoSnapshot(host.config, {
+    fresh: true,
+    timeoutMs: options.timeoutMs,
+    runRemoteAsync: options.runRemoteAsync,
+  });
+  return importPaseoSnapshotForHost(userId, host, snapshot, { verifyExistsOnDisk: false });
 }

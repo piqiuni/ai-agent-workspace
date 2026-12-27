@@ -17,6 +17,7 @@ import {
   resolveEffectiveSessionProvider,
   sessionProviderFor,
 } from '../../lib/sessionStream';
+import { parseTaskWorkspaceKey } from '../../lib/workspaceContextMenu';
 import { sessionKey } from './sessionEvents';
 
 export function inferSessionProvider(sessionId: string): ProviderId {
@@ -106,8 +107,12 @@ export interface ConsoleSelection {
   selectedClaude: boolean;
   selectedIndexedSession: SessionSummary | null;
   selectedForkOrigin: SessionSummary['forkOrigin'] | undefined;
-  selectSession: (hostId: string, sessionId: string) => void;
-  selectVerifiedSession: (hostId: string, summary: SessionSummary) => void;
+  selectSession: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  selectVerifiedSession: (
+    hostId: string,
+    summary: SessionSummary,
+    workspaceKey?: string | null,
+  ) => void;
   selectForkSource: (source: {
     sourceProviderId: string;
     sourceHostId: string;
@@ -218,7 +223,12 @@ export function useConsoleSelection({
   const selectedForkOrigin =
     selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
 
-  const selectSession = (hostId: string, sessionId: string, verified?: SessionSummary) => {
+  const applySelectSession = (
+    hostId: string,
+    sessionId: string,
+    verified?: SessionSummary,
+    explicitWorkspaceKey?: string | null,
+  ) => {
     const indexed =
       verified ?? tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ??
       null;
@@ -237,13 +247,23 @@ export function useConsoleSelection({
     if (hostId === selectedHostId && sessionId === selectedSessionId && error) {
       onRetryStream();
     }
-    const workspaceKey = indexed
-      ? resolveWorkspaceKey?.(hostId, indexed)
-      : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, null);
+    const activeTaskKey = parseTaskWorkspaceKey(activeWorkspaceKey);
+    const workspaceKey =
+      explicitWorkspaceKey ||
+      (activeTaskKey?.hostId === hostId ? activeWorkspaceKey : undefined) ||
+      (indexed
+        ? resolveWorkspaceKey?.(hostId, indexed)
+        : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, null));
     openAgent(hostId, sessionId, workspaceKey);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
   };
+
+  const selectSession = (
+    hostId: string,
+    sessionId: string,
+    explicitWorkspaceKey?: string | null,
+  ) => applySelectSession(hostId, sessionId, undefined, explicitWorkspaceKey);
 
   const selectForkSource = (source: {
     sourceProviderId: string;
@@ -304,9 +324,13 @@ export function useConsoleSelection({
     setDrawerOpen(false);
     setArtifactOpen(false);
     setTerminalHandoff(null);
-    const workspaceKey = summary.cwd
-      ? resolveWorkspaceKey?.(hostId, summary)
-      : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, summary);
+    const activeTaskKey = parseTaskWorkspaceKey(activeWorkspaceKey);
+    const workspaceKey =
+      activeTaskKey?.hostId === hostId
+        ? activeWorkspaceKey
+        : summary.cwd
+          ? resolveWorkspaceKey?.(hostId, summary)
+          : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, summary);
     if (previousSessionId && previousSessionId !== targetId && rebindAgent) {
       rebindAgent(hostId, previousSessionId, targetId, workspaceKey);
     } else {
@@ -330,7 +354,8 @@ export function useConsoleSelection({
     selectedIndexedSession,
     selectedForkOrigin,
     selectSession,
-    selectVerifiedSession: (hostId, summary) => selectSession(hostId, summary.id, summary),
+    selectVerifiedSession: (hostId, summary, explicitWorkspaceKey) =>
+      applySelectSession(hostId, summary.id, summary, explicitWorkspaceKey),
     selectForkSource,
     handleForkCreated,
     handleHandoffComplete,
