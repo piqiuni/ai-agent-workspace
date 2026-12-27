@@ -194,9 +194,12 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
         </div>
 
         <div className="agent-speed-panel__wave">
-          <div className="agent-speed-section__title">
-            <Activity size={11} aria-hidden="true" />
-            <span>{t('usage.speed.waveformTitle')}</span>
+          <div className="agent-speed-panel__wave-head">
+            <div className="agent-speed-section__title">
+              <Activity size={11} aria-hidden="true" />
+              <span>{t('usage.speed.waveformTitle')}</span>
+            </div>
+            <span className="agent-speed-panel__wave-peak">{`${formatSpeedTps(sparkMax)} tok/s`}</span>
           </div>
           <svg
             className="agent-speed-panel__svg"

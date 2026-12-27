@@ -521,7 +521,7 @@ export function SchedulesView({
                   <div className="schedule-card__identity">
                     <div className="schedule-card__badges">
                       <span className={`provider-pill provider-pill--${item.provider}`}>
-                        {item.provider}
+                        {PROVIDER_TAB_LABEL[item.provider]}
                       </span>
                       <span className="schedules-badge schedules-badge--source">
                         {item.source === 'codex-import'
@@ -530,7 +530,15 @@ export function SchedulesView({
                       </span>
                       {item.lastStatus ? (
                         <span className={`schedules-status schedules-status--${item.lastStatus}`}>
-                          {item.lastStatus}
+                          {item.lastStatus === 'succeeded'
+                            ? t('schedules.status.succeeded')
+                            : item.lastStatus === 'running'
+                              ? t('schedules.status.running')
+                              : item.lastStatus === 'failed'
+                                ? t('schedules.status.failed')
+                                : item.lastStatus === 'queued'
+                                  ? t('schedules.status.queued')
+                                  : item.lastStatus}
                         </span>
                       ) : null}
                     </div>
@@ -561,8 +569,17 @@ export function SchedulesView({
                     </span>
                   ) : null}
                   <span>
-                    {t('schedules.meta.spec')}: <code>{item.scheduleKind.toUpperCase()}: {item.scheduleExpr.replace(/^RRULE:/i, '')}</code> (
-                    {item.timezone})
+                    {t('schedules.meta.spec')}:{' '}
+                    <code>
+                      {item.scheduleKind === 'interval'
+                        ? t('schedules.kind.interval')
+                        : item.scheduleKind === 'rrule'
+                          ? t('schedules.kind.rrule')
+                          : 'Cron'}
+                      {' · '}
+                      {item.scheduleExpr.replace(/^RRULE:/i, '')}
+                    </code>{' '}
+                    ({item.timezone})
                   </span>
                   <span>
                     {t('schedules.meta.nextRun')}:{' '}

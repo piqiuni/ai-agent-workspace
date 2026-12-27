@@ -348,6 +348,16 @@
 }
 
 .schedule-card__actions .button { min-height: 30px; }
+.schedule-card__actions .button--accent {
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: none;
+}
+.schedule-card__actions .button--accent:hover:not(:disabled) {
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
 
 .schedule-card__delete {
   margin-left: auto;

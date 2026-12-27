@@ -101,6 +101,16 @@
 .global-top-bar__window-controls:empty { display: none; }
 .global-top-bar .window-controls { margin-left: 2px; margin-right: 0; }
 
+/* Hide redundant desktop canvas header on views that render their own full page header */
+@media (min-width: 768px) {
+  .activity-shell__canvas[data-activity-canvas="plan"] > .activity-canvas-header,
+  .activity-shell__canvas[data-activity-canvas="image-studio"] > .activity-canvas-header,
+  .activity-shell__canvas[data-activity-canvas="schedules"] > .activity-canvas-header,
+  .activity-shell__canvas[data-activity-canvas="recap"] > .activity-canvas-header {
+    display: none;
+  }
+}
+
 /* Workspace row below GlobalTopBar: [48px ActivityBar | Main Stage] */
 .activity-shell__workspace {
   display: grid; grid-template-columns: 48px minmax(0, 1fr);
@@ -302,7 +312,9 @@
   border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); flex: none;
 }
 .canvas-row__main { display: flex; flex-direction: column; gap: 3px; flex: 1 1 200px; min-width: 0; }
-.canvas-row__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.canvas-row__head { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; }
+.canvas-row__head .canvas-row__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-row__head .canvas-chip { flex: none; }
 .canvas-row__title { color: var(--text); font-size: var(--fs-sm); font-weight: 500; max-width: 100%; }
 .canvas-row__meta { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
 .canvas-row__aside { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }

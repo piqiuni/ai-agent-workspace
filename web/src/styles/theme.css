@@ -204,16 +204,16 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --topbar-bg: #e7ebf2;
-  --activity-bar-bg: #ebeef5;
-  --bg: #f6f8fb;
-  --rail: #edf1f7;
+  --topbar-bg: #f1f4f9;
+  --activity-bar-bg: #f3f5fa;
+  --bg: #f8f9fc;
+  --rail: #f4f6fa;
   --raised: #ffffff;
-  --hover: #e4eaf3;
+  --hover: #e8edf5;
   --surface: #ffffff;
-  --surface-recessed: #e8edf4;
+  --surface-recessed: #eef2f7;
   --surface-raised: #ffffff;
-  --surface-hover: #e8edf5;
+  --surface-hover: #eaeff6;
   --surface-selected: #e7f1fd;
   --surface-selected-hover: #dceafa;
   --surface-elevated: #ffffff;
@@ -221,9 +221,9 @@
   --surface-code-head: #eaeef5;
   --surface-user-bubble: #eef4fc;
   --on-accent: #ffffff;
-  --line-subtle: rgba(15, 23, 42, 0.08);
-  --line: rgba(15, 23, 42, 0.11);
-  --line-strong: rgba(15, 23, 42, 0.18);
+  --line-subtle: rgba(15, 23, 42, 0.065);
+  --line: rgba(15, 23, 42, 0.095);
+  --line-strong: rgba(15, 23, 42, 0.16);
   --line-accent: #1f6fd0;
   --accent-line: rgba(8, 145, 178, 0.4);
   --text: #141923;
