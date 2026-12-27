@@ -44,7 +44,7 @@ test('#191 sidebar width defaults to 340px with 260-560px clamp and tighter inde
   assert.match(paseoCss, /\.paseo-workspaces\s*\{[^}]*margin-left:\s*6px/);
 
   const taskWsCss = fs.readFileSync(path.join(stylesDir, 'components/53-task-workspaces.css'), 'utf8');
-  assert.match(taskWsCss, /\.task-ws-list\s*\{[^}]*margin-left:\s*6px/);
+  assert.match(taskWsCss, /\.task-ws-list\s*\{[^}]*margin-left:\s*13px/);
 });
 
 test('#191 THEME_SKINS includes emerald-forest, rose-pine, and tokyo-night in both dark and light modes', () => {

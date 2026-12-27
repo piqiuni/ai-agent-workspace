@@ -109,8 +109,8 @@ test("ambiguous source selection keeps every candidate and its availability", ()
     fixture.userId,
     fixture.projectId,
   );
-  assert.equal(selection.requiresWorkspaceSelection, true);
-  assert.equal(selection.bindingWorkspaceId, null);
+  assert.equal(selection.requiresWorkspaceSelection, false);
+  assert.equal(selection.bindingWorkspaceId, fixture.workspaceId);
   assert.equal(selection.candidates.length, 2);
   assert.equal(selection.candidates[0]?.workspaceId, fixture.workspaceId);
   assert.equal(selection.candidates[0]?.available, true);

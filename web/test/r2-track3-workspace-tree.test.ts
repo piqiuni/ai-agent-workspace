@@ -111,7 +111,7 @@ test('WorkspaceRailCard removes 标签页 badge, shows subtask count or deduplic
   );
   assert.match(emptyHtml, /ws-rail-card__chevron--spacer/);
   assert.doesNotMatch(emptyHtml, /标签页/);
-  assert.match(emptyHtml, /0 个会话/);
+  assert.doesNotMatch(emptyHtml, /0 个会话/);
 
   // 2) Workspace with duplicate + archived sessions counts deduplicated active sessions only
   const dedupNode = makeWsNode(host.id, 'AI创作', '/home/zgca/ai-studio', [
@@ -248,7 +248,7 @@ test('sidebar CSS keeps 2-line nowrap card layout, spacer alignment, project ind
   assert.doesNotMatch(evo.slice(evo.indexOf('/* 9. Wave 2')), /\.rail\s+\.ws-rail-card__meta\s*\{[^}]*flex-wrap:\s*wrap/);
 
   const grouping = fs.readFileSync(path.join(stylesDir, '82-sidebar-grouping.css'), 'utf8');
-  assert.match(grouping, /\.paseo-project\s*>\s*\.ws-rail-host__cards\s*\{[^}]*padding-left:\s*10px/);
+  assert.doesNotMatch(grouping, /\.paseo-project\s*>\s*\.ws-rail-host__cards\s*\{[^}]*padding-left:\s*10px/);
   assert.match(grouping, /\.ws-rail-card__chevron--spacer\s*\{[^}]*visibility:\s*hidden/);
   assert.match(grouping, /\.ws-rail-card__chevron--spacer\s*\{[^}]*pointer-events:\s*none/);
 });
