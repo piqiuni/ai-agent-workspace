@@ -435,7 +435,7 @@ export function ImageStudioGallery({
           </p>
           <button
             type="button"
-            className={`button button--small ${filtersActive ? 'button--ghost' : 'button--accent'}`}
+            className="button button--small button--ghost"
             onClick={
               filtersActive
                 ? onClearFilters

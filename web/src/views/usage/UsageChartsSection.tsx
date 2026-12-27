@@ -92,25 +92,33 @@ export function UsageChartsSection({
           <div className="usage-kpi-card__value">
             {formatUsd(byCost.totalKnownUsd)}
           </div>
-          <div className="usage-kpi-card__tags">
+          <div className="usage-kpi-card__cost-rows">
             {byCost.nativeUsd > 0 ? (
-              <span className="canvas-chip canvas-chip--ok">
-                {t('usage.kpi.costNative', { amount: formatUsd(byCost.nativeUsd) })}
-              </span>
+              <div className="usage-kpi-card__cost-row">
+                <span className="usage-kpi-card__cost-dot usage-kpi-card__cost-dot--ok" aria-hidden="true" />
+                <span className="usage-kpi-card__cost-label">
+                  {t('usage.kpi.costNative', { amount: '' }).trim()}
+                </span>
+                <span className="usage-kpi-card__cost-val">{formatUsd(byCost.nativeUsd)}</span>
+              </div>
             ) : null}
             {byCost.estimatedApiUsd > 0 ? (
-              <span className="canvas-chip canvas-chip--accent">
-                {t('usage.kpi.costApiEst', {
-                  amount: formatUsd(byCost.estimatedApiUsd),
-                })}
-              </span>
+              <div className="usage-kpi-card__cost-row">
+                <span className="usage-kpi-card__cost-dot usage-kpi-card__cost-dot--accent" aria-hidden="true" />
+                <span className="usage-kpi-card__cost-label">
+                  {t('usage.kpi.costApiEst', { amount: '' }).trim()}
+                </span>
+                <span className="usage-kpi-card__cost-val">{formatUsd(byCost.estimatedApiUsd)}</span>
+              </div>
             ) : null}
             {byCost.estimatedSubscriptionUsd > 0 ? (
-              <span className="canvas-chip">
-                {t('usage.kpi.costSubEst', {
-                  amount: formatUsd(byCost.estimatedSubscriptionUsd),
-                })}
-              </span>
+              <div className="usage-kpi-card__cost-row">
+                <span className="usage-kpi-card__cost-dot usage-kpi-card__cost-dot--muted" aria-hidden="true" />
+                <span className="usage-kpi-card__cost-label">
+                  {t('usage.kpi.costSubEst', { amount: '' }).trim()}
+                </span>
+                <span className="usage-kpi-card__cost-val">{formatUsd(byCost.estimatedSubscriptionUsd)}</span>
+              </div>
             ) : null}
           </div>
           {byCost.unpricedSessions > 0 ? (

@@ -260,21 +260,24 @@ export function ImageStudioTemplates({
             onClick={() => onCategoryChange('')}
           >
             {t('imageStudio.templates.allCategories')}
-            <span>{searchTotal}</span>
+            {searchTotal > 0 ? <span>{searchTotal}</span> : null}
           </button>
-          {Array.from(categoryNames).map(([category, label]) => (
-            <button
-              key={category}
-              type="button"
-              className="image-studio-chip"
-              aria-pressed={activeCategory === category}
-              data-image-studio-category={category}
-              onClick={() => onCategoryChange(category)}
-            >
-              {label}
-              <span>{countFor(categories, category)}</span>
-            </button>
-          ))}
+          {Array.from(categoryNames).map(([category, label]) => {
+            const catCount = countFor(categories, category);
+            return (
+              <button
+                key={category}
+                type="button"
+                className="image-studio-chip"
+                aria-pressed={activeCategory === category}
+                data-image-studio-category={category}
+                onClick={() => onCategoryChange(category)}
+              >
+                {label}
+                {catCount > 0 ? <span>{catCount}</span> : null}
+              </button>
+            );
+          })}
         </div>
       </div>
     </section>

@@ -268,11 +268,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 10px;
-  color: var(--warn-text);
-  background: var(--warn-surface);
-  border: 1px solid var(--warn-border);
-  background: var(--warn-surface);
-  border: 1px solid var(--warn-border);
+  color: var(--muted);
+  background: var(--surface-recessed);
+  border: 1px solid var(--line-subtle);
 }
 
 .image-studio-error {

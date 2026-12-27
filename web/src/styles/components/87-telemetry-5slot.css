@@ -146,15 +146,29 @@
 }
 
 .nodes-clean-gpu-row__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.nodes-clean-gpu-row__vram {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--faint);
-  font-family: var(--mono-font);
-  font-size: var(--fs-xs);
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
+}
+
+.nodes-clean-gpu-row__temp {
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
 }
 
 .nodes-pairing-tabs {

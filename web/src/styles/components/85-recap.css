@@ -598,33 +598,27 @@
 }
 
 .recap-empty-card {
-  display: flex; flex-direction: column; gap: 14px;
-  width: 100%; max-width: 640px; margin: 12px auto 0; padding: 24px 26px;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  width: 100%; max-width: 520px; margin: 40px auto 0; padding: 36px 32px;
   border: 1px solid var(--line-subtle, var(--line)); border-radius: var(--radius-lg);
-  background: var(--surface); text-align: left;
+  background: var(--surface); box-shadow: var(--shadow-card); text-align: center;
 }
-.recap-empty-card__head { display: flex; flex-direction: column; gap: 6px; }
-.recap-empty-card__head p { margin: 0; line-height: 1.5; }
-.recap-empty-card__title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.recap-empty-card__date { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; font-weight: 500; }
-.recap-empty-card__coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.recap-empty-card__emblem {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle, var(--line)); background: var(--surface-recessed);
+  color: var(--muted);
+}
+.recap-empty-card__head { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.recap-empty-card__head p { margin: 0; max-width: 420px; line-height: 1.55; }
+.recap-empty-card__coverage { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
 .recap-empty-card__chip {
-  display: inline-flex; align-items: center; padding: 2px 8px;
+  display: inline-flex; align-items: center; padding: 2px 9px;
   border-radius: var(--radius-pill); border: 1px solid var(--line-subtle, var(--line));
   background: var(--surface-recessed); color: var(--muted); font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
-.recap-empty-card__previews {
-  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
-  border-radius: var(--radius); border: 1px solid var(--line-subtle, var(--line));
-  background: var(--surface-recessed);
-}
-.recap-empty-preview { display: flex; flex-direction: column; gap: 6px; }
-.recap-empty-preview__label { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; }
-.recap-empty-preview__line { display: block; height: 6px; border-radius: var(--radius-pill); background: var(--line); opacity: 0.65; }
-.recap-empty-preview__line--wide { width: 82%; }
-.recap-empty-preview__line--mid { width: 56%; }
-.recap-empty-preview__line--short { width: 38%; }
-.recap-empty-card__actions { display: flex; align-items: center; justify-content: flex-start; padding-top: 2px; }
+.recap-empty-card__actions { display: flex; align-items: center; justify-content: center; padding-top: 6px; }
 
 .recap-schedule-section {
   display: flex;

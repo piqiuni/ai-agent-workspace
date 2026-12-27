@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Download, RefreshCw, Settings2 } from 'lucide-react';
+import { Calendar, Copy, Download, RefreshCw, Settings2 } from 'lucide-react';
 import type { Host, LogicalProject } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
@@ -648,13 +648,10 @@ export function RecapView({
             />
           ) : (
             <section className="recap-empty-card" data-recap-empty-state="true">
+              <div className="recap-empty-card__emblem" aria-hidden="true">
+                <Calendar size={20} />
+              </div>
               <div className="recap-empty-card__head">
-                <div className="recap-empty-card__title-row">
-                  <span className="recap-empty-card__date">{selectedKey}</span>
-                  <span className="recap-scope-badge recap-scope-badge--excluded">
-                    {statusLabel('missing')}
-                  </span>
-                </div>
                 <h3 className="recap-card-title">{t('recap.view.emptyStateTitle')}</h3>
                 <p className="recap-scope-muted">{emptyStateBody}</p>
               </div>
@@ -675,22 +672,6 @@ export function RecapView({
                     {t('recap.scope.noHosts')}
                   </span>
                 )}
-              </div>
-
-              <div className="recap-empty-card__previews" aria-hidden="true">
-                <div className="recap-empty-preview">
-                  <span className="recap-empty-preview__label">{t('recap.doc.generatedHeading')}</span>
-                  <span className="recap-empty-preview__line recap-empty-preview__line--wide" />
-                  <span className="recap-empty-preview__line recap-empty-preview__line--mid" />
-                </div>
-                <div className="recap-empty-preview">
-                  <span className="recap-empty-preview__label">{t('recap.doc.coverageHeading')}</span>
-                  <span className="recap-empty-preview__line recap-empty-preview__line--mid" />
-                </div>
-                <div className="recap-empty-preview">
-                  <span className="recap-empty-preview__label">{t('recap.doc.notesHeading')}</span>
-                  <span className="recap-empty-preview__line recap-empty-preview__line--short" />
-                </div>
               </div>
 
               <div className="recap-empty-card__actions">

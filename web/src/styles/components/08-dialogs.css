@@ -634,7 +634,12 @@
   color: var(--ok);
 }
 
-.telemetry-status--stale,
+.telemetry-status--stale {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
 .telemetry-status--offline,
 .telemetry-status--error {
   border-color: var(--danger-border-strong);

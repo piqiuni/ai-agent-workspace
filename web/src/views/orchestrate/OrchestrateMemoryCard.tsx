@@ -94,7 +94,7 @@ export function OrchestrateMemoryCard({
         <div className="orchestrate-memory-empty" data-testid="orchestrate-memory-empty">
           <p className="canvas-note">{t('shell.orchestrate.memory.empty')}</p>
           <p className="canvas-note">{t('shell.orchestrate.memory.emptyGuide')}</p>
-          {memoryDiag ? (
+          {memoryDiag && (memoryDiag.errors > 0 || memoryDiag.skippedUnverified > 0) ? (
             <p className="canvas-note" data-testid="orchestrate-memory-diag">
               {t('shell.orchestrate.memory.diagSummary', memoryDiag)}
             </p>

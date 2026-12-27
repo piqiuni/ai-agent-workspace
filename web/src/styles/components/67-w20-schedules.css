@@ -72,8 +72,19 @@
   font-size: var(--fs-xs);
 }
 
+.schedules-toolbar .segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
 .schedules-toolbar .segment {
   white-space: nowrap;
+  border-radius: var(--radius-sm);
 }
 
 .schedules-error {
@@ -504,15 +515,17 @@
 }
 .schedules-starter-grid .canvas-list {
   gap: 0;
-  border-top: 1px solid var(--line-subtle);
-  border-bottom: 1px solid var(--line-subtle);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
 }
 .schedules-tpl-row {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 10px;
+  padding: 12px 14px;
   border: 0;
   border-bottom: 1px solid var(--line-subtle);
   border-radius: 0;

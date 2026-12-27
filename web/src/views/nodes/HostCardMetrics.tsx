@@ -158,7 +158,7 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
           ]
             .filter(Boolean)
             .join(' · ');
-          const metaParts = [card.vramLabel, card.thermalsLabel].filter(Boolean);
+          const vramCompact = card.vramLabel ? card.vramLabel.replace(/\s*\/\s*/g, '/') : '';
           return (
             <div
               key={card.key}
@@ -181,10 +181,13 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
                   />
                 ) : null}
               </div>
-              {metaParts.length > 0 ? (
-                <span className="nodes-clean-gpu-row__meta" title={metaParts.join(' · ')}>
-                  {metaParts.join(' · ')}
-                </span>
+              {vramCompact || card.thermalsLabel ? (
+                <div className="nodes-clean-gpu-row__meta" title={[card.vramLabel, card.thermalsLabel].filter(Boolean).join(' · ')}>
+                  <span className="nodes-clean-gpu-row__vram">{vramCompact}</span>
+                  {card.thermalsLabel ? (
+                    <span className="nodes-clean-gpu-row__temp">{card.thermalsLabel}</span>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           );

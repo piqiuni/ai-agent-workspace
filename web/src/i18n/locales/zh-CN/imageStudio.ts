@@ -33,7 +33,7 @@ export const imageStudio = {
   'imageStudio.composer.provider': '协议',
   'imageStudio.composer.model': '模型',
   'imageStudio.composer.prompt': '提示词',
-  'imageStudio.composer.promptPlaceholder': '描述主体、风格、光影、构图与细节…（Ctrl+Enter 生成）',
+  'imageStudio.composer.promptPlaceholder': '描述主体、风格、光影与细节（Ctrl+Enter）',
   'imageStudio.composer.negativePrompt': '反向提示词',
   'imageStudio.composer.negativePlaceholder': '排除不需要的元素，例如：模糊、文字水印、畸变…',
   'imageStudio.composer.size': '尺寸',
