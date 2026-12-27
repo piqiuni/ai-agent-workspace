@@ -46,8 +46,14 @@ export function preloadConsoleDialogs(): Promise<void> {
   ]).then(() => undefined);
 }
 
+function preloadIdleDialogs(): Promise<void> {
+  return preloadLazyPanel('dialog:host', loadHostDialog).then(() => undefined, () => undefined);
+}
+
 /** Schedules idle prewarming of heavy dialog chunks using requestIdleCallback. */
 export function scheduleIdleDialogPreload(fallbackDelayMs = 1500): () => void {
+  // Only the light HostDialog chunk is prewarmed on idle; Settings and the
+  // project settings chunks load on first click to keep idle JS heap lean.
   if (typeof window === 'undefined') return () => {};
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -55,14 +61,14 @@ export function scheduleIdleDialogPreload(fallbackDelayMs = 1500): () => void {
   };
   if (typeof win.requestIdleCallback === 'function') {
     const id = win.requestIdleCallback(() => {
-      void preloadConsoleDialogs();
+      void preloadIdleDialogs();
     }, { timeout: fallbackDelayMs + 1000 });
     return () => {
       win.cancelIdleCallback?.(id);
     };
   }
   const timer = window.setTimeout(() => {
-    void preloadConsoleDialogs();
+    void preloadIdleDialogs();
   }, fallbackDelayMs);
   return () => {
     window.clearTimeout(timer);

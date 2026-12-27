@@ -6,6 +6,11 @@ import { listHosts, type HostConfig, type HostRow } from "../db/hosts.js";
 import { observedConnectionFor } from "../hub.js";
 import { sshArgs } from "../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../rpc/remotePathBootstrap.js";
+import {
+  buildPowerShellStdinSshRawCommand,
+  buildWindowsPythonStdinPayload,
+  getCachedSshShellPlatform,
+} from "../rpc/windowsSsh.js";
 import { isHostOnlineForAutoVerify } from "../workspaceAutoVerify.js";
 import { resolveLocalAgyBrainDir } from "./collectorAgy.js";
 import { resolveLocalCodexHome } from "./collectorCodex.js";
@@ -33,6 +38,17 @@ export function buildRemotePythonStdinCommand(_config: HostConfig, args: string[
   const pyExec = "sh -c 'if command -v python3 >/dev/null 2>&1; then exec python3 -u - \"$@\"; else exec python -u - \"$@\"; fi'";
   const cmd = args.length > 0 ? `${pyExec} _ ${args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(" ")}` : pyExec;
   return wrapRemoteShellCommand(`${buildCondaPathPrefix()} ${cmd}`);
+}
+
+/** Command + stdin payload for the remote tail process (POSIX sh vs Windows PowerShell/python). */
+export function buildRemoteTailLaunch(config: HostConfig): { command: string; stdin: string } {
+  if (config.kind === "ssh" && getCachedSshShellPlatform(config) === "win32") {
+    return {
+      command: buildPowerShellStdinSshRawCommand(),
+      stdin: buildWindowsPythonStdinPayload(buildRemoteSpeedTailScript(config)),
+    };
+  }
+  return { command: buildRemotePythonStdinCommand(config), stdin: buildRemoteSpeedTailScript(config) };
 }
 
 interface LocalTailCursor {
@@ -411,7 +427,8 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
     const entry: RemoteTailEntry = existing ?? { key, userId, host, child: null, carry: "", retryAfter: 0, stopped: false };
     entry.stopped = false; entry.carry = ""; remoteTails.set(key, entry);
     let child: ChildProcess;
-    try { child = spawnSshFn("ssh", [...sshArgs(host.config, 10), buildRemotePythonStdinCommand(host.config)]); }
+    const launch = buildRemoteTailLaunch(host.config);
+    try { child = spawnSshFn("ssh", [...sshArgs(host.config, 10), launch.command]); }
     catch { entry.retryAfter = now + SSH_RETRY_BACKOFF_MS; return; }
     entry.child = child;
     child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -446,7 +463,7 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
     });
     child.once("error", () => { if (entry.child === child) entry.child = null; entry.retryAfter = nowFn() + SSH_RETRY_BACKOFF_MS; });
     child.once("close", () => { if (entry.child === child) entry.child = null; if (!entry.stopped) entry.retryAfter = nowFn() + SSH_RETRY_BACKOFF_MS; });
-    try { child.stdin?.end(buildRemoteSpeedTailScript(host.config), "utf8"); } catch { /* exited */ }
+    try { child.stdin?.end(launch.stdin, "utf8"); } catch { /* exited */ }
   };
 
   const processLocalFile = (userId: string, host: HostRow, file: DiscoveredLocalFile, now: number, isLocked: boolean): void => {

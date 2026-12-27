@@ -188,6 +188,44 @@ export function upsertStorageDirLedgerBatch(
   }
 }
 
+/**
+ * Keep only the `maxEntries` heaviest directories (bytes DESC, updated_at DESC)
+ * for a host. Returns the number of rows deleted; never throws.
+ */
+export function pruneStorageDirLedger(
+  userId: string,
+  hostId: string,
+  maxEntries = 3000,
+  database: DatabaseSync = defaultDb,
+): number {
+  try {
+    ensureDeviceStorageSchema(database);
+    const cap = Math.max(0, Math.floor(maxEntries));
+    const count = Number(
+      (
+        database
+          .prepare("SELECT COUNT(*) AS n FROM device_storage_dir_ledger WHERE user_id = ? AND host_id = ?")
+          .get(userId, hostId) as { n: number }
+      ).n,
+    );
+    if (count <= cap) return 0;
+    const result = database
+      .prepare(
+        `DELETE FROM device_storage_dir_ledger
+         WHERE user_id = ? AND host_id = ? AND dir_path NOT IN (
+           SELECT dir_path FROM device_storage_dir_ledger
+           WHERE user_id = ? AND host_id = ?
+           ORDER BY bytes DESC, updated_at DESC, dir_path ASC
+           LIMIT ?
+         )`,
+      )
+      .run(userId, hostId, userId, hostId, cap);
+    return Number(result.changes);
+  } catch {
+    return 0;
+  }
+}
+
 export function clearStorageDirLedger(
   userId: string,
   hostId: string,

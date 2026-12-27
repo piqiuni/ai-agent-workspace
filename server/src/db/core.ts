@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, env } from "../env.js";
@@ -9,6 +10,41 @@ export const db = new DatabaseSync(path.join(env.dataDir, "hub.db"));
 db.exec(
   "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;",
 );
+
+/** Bound WAL file / page cache growth. Safe to run on any connection. */
+export function applyMemoryPragmas(database: DatabaseSync): void {
+  database.exec("PRAGMA journal_size_limit = 4194304; PRAGMA cache_size = -16384;");
+}
+applyMemoryPragmas(db);
+
+const WAL_TRUNCATE_THRESHOLD_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Lightweight WAL checkpoint. PASSIVE never blocks writers; TRUNCATE only when
+ * the WAL file is already above 8 MB. Returns the mode used, or null on failure.
+ */
+export function checkpointDatabaseWal(
+  database: DatabaseSync = db,
+  walPath: string | null = path.join(env.dataDir, "hub.db-wal"),
+): "PASSIVE" | "TRUNCATE" | null {
+  try {
+    let mode: "PASSIVE" | "TRUNCATE" = "PASSIVE";
+    try {
+      if (walPath && fs.statSync(walPath).size > WAL_TRUNCATE_THRESHOLD_BYTES) mode = "TRUNCATE";
+    } catch {
+      /* no WAL file yet */
+    }
+    database.exec(`PRAGMA wal_checkpoint(${mode})`);
+    return mode;
+  } catch (error) {
+    logDbDiagnostic("wal_checkpoint_light", dbDiagnosticCode(error));
+    return null;
+  }
+}
+
+checkpointDatabaseWal();
+const walMaintenanceTimer = setInterval(() => checkpointDatabaseWal(), 15 * 60 * 1000);
+walMaintenanceTimer.unref();
 
 /** Best-effort WAL checkpoint for clean shutdown; never throws if locked or closed. */
 export function checkpointDatabase(): void {

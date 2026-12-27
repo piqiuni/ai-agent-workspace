@@ -173,8 +173,8 @@ export default function App() {
         sameShortcut(left.quickComposeShortcut, right.quickComposeShortcut)
       );
     };
-    const timer = window.setInterval(() => {
-      if (checkingStatus) return;
+    const poll = () => {
+      if (document.hidden || checkingStatus) return;
       checkingStatus = true;
       void withTimeout(
         desktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
@@ -192,8 +192,16 @@ export default function App() {
         .finally(() => {
           checkingStatus = false;
         });
-    }, 5_000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(poll, 5_000);
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [gatewayStatus?.phase]);
 
   useEffect(() => {

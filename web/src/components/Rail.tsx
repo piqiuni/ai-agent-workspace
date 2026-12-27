@@ -9,10 +9,11 @@ import {
   resolveSessionKeyboardAction,
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
-import { NativeHostSessionList, visibleNativeHostSessions } from './rail/NativeHostSessionList';
+import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
-import { COLLAPSED_HOSTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
+import { PaseoHostTree } from './rail/PaseoHostTree';
+import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
 import { desktopBridge } from '../lib/desktop';
@@ -225,6 +226,7 @@ export function Rail({
     if (selectedHostId && selectedSessionId) next.delete(selectedHostId);
     return next;
   });
+  const emptyUnmanaged = useMemo(() => new Set<string>(), []);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const lastRevealedSessionRef = useRef<string | null>(
@@ -244,16 +246,38 @@ export function Rail({
     });
   }, [selectedHostId, selectedSessionId]);
 
-  const emptySet = useMemo(() => new Set<string>(), []);
-  useRailReveal({
+  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() =>
+    loadCollapsedSet(EXPANDED_WORKSPACES_KEY),
+  );
+  const ensureWorkspaceExpanded = (workspaceKey: string) =>
+    setExpandedWorkspaces((current) => {
+      if (current.has(workspaceKey)) return current;
+      const next = new Set(current).add(workspaceKey);
+      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
+      return next;
+    });
+  const selectedSessionWorkspaceKey = useMemo(() => {
+    if (!selectedHostId || !selectedSessionId) return null;
+    for (const hostNode of hostNodes) {
+      if (hostNode.host.id !== selectedHostId) continue;
+      for (const ws of [...hostNode.workspaces, ...hostNode.unmanaged]) {
+        if (ws.sessions.some((s) => s.id === selectedSessionId)) return ws.workspaceKey;
+      }
+    }
+    return null;
+  }, [hostNodes, selectedHostId, selectedSessionId]);
+  useEffect(() => {
+    if (selectedSessionWorkspaceKey) ensureWorkspaceExpanded(selectedSessionWorkspaceKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSessionWorkspaceKey]);  useRailReveal({
     asideRef,
     selectedWorkspaceKey,
     selectedHostId,
     selectedSessionId,
     hostNodes,
     sessionsByHost,
-    expandedWorkspaces: emptySet,
-    ensureExpanded: () => {},
+    expandedWorkspaces,
+    ensureExpanded: ensureWorkspaceExpanded,
   });
 
   const filterCount =
@@ -578,30 +602,45 @@ export function Rail({
             />
           )
         ) : (
-          <NativeHostSessionList
-            hosts={visibleHosts}
-            sessionsByHost={sessionsByHost}
-            workspaces={workspaces}
+          <PaseoHostTree
+            hostNodes={hostNodes}
             logicalProjects={logicalProjects}
+            workspaces={workspaces}
+            taskWorkspaces={[]}
+            showSubtasks={false}
+            flattenUnmanaged={true}
+            hideAddWorkspace={true}
+            selectedWorkspaceKey={selectedWorkspaceKey}
             archivedView={archivedView}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}
             unread={unread}
             collapsedHosts={collapsedHosts}
+            expandedUnmanaged={emptyUnmanaged}
+            expandedWorkspaces={expandedWorkspaces}
             hostWarnings={hostWarnings}
             onToggleHost={(hostId) => {
               const next = toggled(collapsedHosts, hostId);
               setCollapsedHosts(next);
               saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
             }}
-            onRetryHost={onRetryHost}
-            onRetryAllWarnings={onRetrySessions}
-            onNewSessionForHost={(host) => {
-              if (onNewSessionForHost) onNewSessionForHost(host);
-              else onNewSession();
+            onToggleUnmanaged={() => {}}
+            onToggleWorkspace={(key) => {
+              const next = toggled(expandedWorkspaces, key);
+              setExpandedWorkspaces(next);
+              saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
             }}
+            onSelectWorkspace={(node) => onSelectWorkspace?.(node)}
             onSelectSession={onSelectSession}
             onOpenSessionInNewTab={onOpenSessionInNewTab}
+            onAddWorkspace={() => {}}
+            onNewSessionForWorkspace={handleNewSessionForWorkspace}
+            onManageWorkspace={onManageWorkspace}
+            onToggleWorkspacePin={onToggleWorkspacePin}
+            onRequestArchiveWorkspace={onRequestArchiveWorkspace}
+            onOpenSettings={onOpenProjectSettings ?? onOpenSettings}
+            onRetryHost={onRetryHost}
+            onRetryAllWarnings={onRetrySessions}
           />
         )}
 

@@ -23,6 +23,7 @@ import {
   recordOf,
 } from "./localSessionUtils.js";
 import { TOOL_OUTPUT_LIMIT } from "./toolItems.js";
+import { isPythonMissingResult, runRemotePython } from "../rpc/windowsSsh.js";
 import { sanitizeTitleOrNull } from "./titleSanitize.js";
 import type {
   SessionReadResult,
@@ -76,10 +77,7 @@ function sshCacheKey(config: HostConfig): string {
 }
 
 function isPythonMissing(result: RemoteAsyncResult): boolean {
-  return (
-    result.code === 127 ||
-    /python3.*not found|command not found/i.test(result.stderr)
-  );
+  return isPythonMissingResult(result);
 }
 
 const REMOTE_PASEO_DISCOVER_SCRIPT = String.raw`
@@ -412,13 +410,12 @@ export async function fetchRemotePaseoSnapshot(
   }
 
   const runner = options.runRemoteAsync ?? runRemoteAsync;
-  const result = await runner(
+  const result = await runRemotePython(
     config,
-    ["python3", "-c", REMOTE_PASEO_DISCOVER_SCRIPT, config.homePath || ""],
-    options.timeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS,
-    10,
-    options.signal,
-    { stdoutLimitBytes: REMOTE_DISCOVER_STDOUT_LIMIT },
+    runner,
+    REMOTE_PASEO_DISCOVER_SCRIPT,
+    [config.homePath || ""],
+    { timeoutMs: options.timeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS, signal: options.signal, limits: { stdoutLimitBytes: REMOTE_DISCOVER_STDOUT_LIMIT } },
   );
   options.signal?.throwIfAborted();
   if (!result.ok) {
@@ -533,22 +530,15 @@ export async function readRemotePaseoSessionTranscript(
   if (config.kind !== "ssh") return null;
   const agentId = barePaseoId(rawSessionId);
   const runner = options.runRemoteAsync ?? runRemoteAsync;
-  const result = await runner(
+  const result = await runRemotePython(
     config,
-    [
-      "python3",
-      "-c",
-      REMOTE_PASEO_READ_SCRIPT,
-      agentId,
-      String(MAX_TIMELINE_ROWS),
-      String(MAX_TIMELINE_TEXT_ROWS),
-    ],
-    options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
-    10,
-    options.signal,
+    runner,
+    REMOTE_PASEO_READ_SCRIPT,
+    [agentId, String(MAX_TIMELINE_ROWS), String(MAX_TIMELINE_TEXT_ROWS)],
     {
-      stdoutLimitBytes: REMOTE_TRANSCRIPT_STDOUT_LIMIT,
-      failOnStdoutOverflow: true,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
+      signal: options.signal,
+      limits: { stdoutLimitBytes: REMOTE_TRANSCRIPT_STDOUT_LIMIT, failOnStdoutOverflow: true },
     },
   );
   options.signal?.throwIfAborted();

@@ -83,6 +83,11 @@ export interface PaseoHostTreeProps {
   hostWarnings?: readonly SessionIndexHostWarning[];
   onRetryHost?: (hostId: string) => void;
   onRetryAllWarnings?: () => void;
+  /** false hides TaskWorkspaceList sub-tasks (View 1 two-tier mode). Default true. */
+  showSubtasks?: boolean;
+  /** true renders unmanaged folders with sessions as sibling folder rows (no wrapper). Default false. */
+  flattenUnmanaged?: boolean;
+  hideAddWorkspace?: boolean;
 }
 
 export function visibleWorkspaceSessions(
@@ -363,6 +368,9 @@ export function PaseoHostTree({
   onRequestArchiveWorkspace,
   onOpenSettings,
   hostWarnings = [], onRetryHost, onRetryAllWarnings,
+  showSubtasks = true,
+  flattenUnmanaged = false,
+  hideAddWorkspace = false,
 }: PaseoHostTreeProps) {
   const { t } = useT();
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
@@ -435,10 +443,10 @@ export function PaseoHostTree({
 
   const taskMatch = useMemo(
     () =>
-      taskWorkspaces.length > 0
+      showSubtasks && taskWorkspaces.length > 0
         ? matchTaskWorkspacesToHostNodes(taskWorkspaces, hostNodes, workspaces, sessionIndex)
         : null,
-    [taskWorkspaces, hostNodes, workspaces, sessionIndex],
+    [showSubtasks, taskWorkspaces, hostNodes, workspaces, sessionIndex],
   );
 
   const renderWorkspaceNode = (
@@ -577,6 +585,15 @@ export function PaseoHostTree({
           (dir) => !isUnmanagedDirHidden(hiddenUnmanaged, host.id, dir.cwd),
         );
         const hiddenHostUnmanagedCount = unmanaged.length - visibleUnmanaged.length;
+        const flatUnmanaged = flattenUnmanaged
+          ? visibleUnmanaged.filter(
+              (dir) => visibleWorkspaceSessions(dir.sessions, archivedView).length > 0,
+            )
+          : [];
+        const flatRows = flattenUnmanaged
+          ? sortWorkspaceNodesWithPins([...activeWorkspaces, ...flatUnmanaged])
+          : activeWorkspaces;
+        const unmanagedKeys = new Set(flatUnmanaged.map((dir) => dir.workspaceKey));
 
         return (
           <section
@@ -603,26 +620,28 @@ export function PaseoHostTree({
                 <span className="paseo-host__name">{host.name}</span>
               </button>
               {hostWarning ? <HostWarningPopover warning={hostWarning} onRetryHost={onRetryHost} onRetryAll={onRetryAllWarnings} placement="right" /> : null}
-              <IconButton
+              {hideAddWorkspace ? null : <IconButton
                 className="paseo-host__add"
                 icon={FolderPlus}
                 iconSize={13}
                 label={t('rail.host.addWorkspace', { name: host.name })}
                 onClick={() => onAddWorkspace(host)}
-              />
+              />}
             </div>
 
             {!hostCollapsed ? (
               <div className="paseo-workspaces" role="group">
-                {activeWorkspaces.length === 0 &&
-                visibleUnmanaged.length === 0 &&
-                hiddenHostUnmanagedCount === 0 ? (
+                {flatRows.length === 0 &&
+                (flattenUnmanaged || (visibleUnmanaged.length === 0 &&
+                hiddenHostUnmanagedCount === 0)) ? (
                   <div className="paseo-host__empty">
                     {t('rail.host.noWorkspaces')}
                   </div>
                 ) : null}
 
-                {activeWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host, false))}
+                {flatRows.map((ws) =>
+                  renderWorkspaceNode(ws, unmanagedKeys.has(ws.workspaceKey), host, false),
+                )}
 
                 {taskMatch
                   ? [...taskMatch.orphansByProjectKey.entries()]
@@ -652,7 +671,7 @@ export function PaseoHostTree({
                       })
                   : null}
 
-                {visibleUnmanaged.length > 0 || hiddenHostUnmanagedCount > 0 ? (
+                {!flattenUnmanaged && (visibleUnmanaged.length > 0 || hiddenHostUnmanagedCount > 0) ? (
                   <div className="paseo-unmanaged" data-unmanaged-host={host.id}>
                     {visibleUnmanaged.length > 0 ? (
                       <>

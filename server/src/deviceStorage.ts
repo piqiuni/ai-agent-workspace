@@ -7,6 +7,7 @@ import {
   deletePersistedStorageReport,
   getPersistedStorageReport,
   loadStorageDirLedger,
+  pruneStorageDirLedger,
   upsertPersistedStorageReport,
   upsertStorageDirLedgerBatch,
   type StorageDirLedgerEntry,
@@ -364,6 +365,7 @@ export function scanLocalDeviceStorage(
   if (useLedger && ledgerOptions?.persistLedger !== false && allLedgerUpdates.length > 0) {
     try {
       upsertStorageDirLedgerBatch(host.userId, host.id, allLedgerUpdates, ledgerOptions?.database);
+      pruneStorageDirLedger(host.userId, host.id, 3000, ledgerOptions?.database);
     } catch {
       /* ledger persistence is best-effort */
     }

@@ -3,6 +3,13 @@ import type { HostConfig, HostRow } from "../db/hosts.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { parseCodexRateLimits } from "../rollout.js";
 import { remoteCommand, sshArgs } from "../rpc/ssh.js";
+import {
+  buildPowerShellStdinSshArgs,
+  buildWindowsPythonStdinPayload,
+  getCachedSshShellPlatform,
+  looksLikeWindowsShellFailure,
+  setCachedSshShellPlatform,
+} from "../rpc/windowsSsh.js";
 import { wrapRemoteShellCommand } from "../rpc/remotePathBootstrap.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
 import { buildCondaPathPrefix } from "./liveHostSpeedTailScript.js";
@@ -57,11 +64,15 @@ export async function runRemoteInputAsync(
     };
   }
   const boundedTimeout = Math.min(Math.max(timeoutMs, 1_000), REMOTE_USAGE_TIMEOUT_MS);
+  const rawWindows = config.kind === "ssh" && command[0] === "powershell.exe";
   const spec =
     config.kind === "ssh"
       ? {
           command: "ssh",
-          args: [...sshArgs(config, 10), wrapRemoteShellCommand(remoteCommand(config, command))],
+          args: [
+            ...sshArgs(config, 10),
+            rawWindows ? command.join(" ") : wrapRemoteShellCommand(remoteCommand(config, command)),
+          ],
         }
       : { command: command[0]!, args: command.slice(1) };
 
@@ -178,13 +189,33 @@ export async function collectRemoteSshUsage(
   const agyHome = "~/.gemini/antigravity-cli/brain";
   const scriptPayload = buildRemoteUsageSyncScript(codexCursors, claudeCursors, agyCursors);
   const shCommand = `${buildCondaPathPrefix()} if command -v python3 >/dev/null 2>&1; then exec python3 -u - "$@"; else exec python -u - "$@"; fi`;
-  const result = await runner(
-    host.config,
-    ["sh", "-c", shCommand, "_", codexHome, claudeHome, agyHome],
-    scriptPayload,
-    Math.min(timeoutMs, REMOTE_USAGE_TIMEOUT_MS),
-    signal,
-  );
+  const boundedMs = Math.min(timeoutMs, REMOTE_USAGE_TIMEOUT_MS);
+  const runWindows = (): Promise<RemoteExecInputResult> =>
+    runner(
+      host.config,
+      buildPowerShellStdinSshArgs(),
+      buildWindowsPythonStdinPayload(scriptPayload, [codexHome, claudeHome, agyHome]),
+      boundedMs,
+      signal,
+    );
+  const platform = host.config.kind === "ssh" ? getCachedSshShellPlatform(host.config) : null;
+  let result =
+    platform === "win32"
+      ? await runWindows()
+      : await runner(
+          host.config,
+          ["sh", "-c", shCommand, "_", codexHome, claudeHome, agyHome],
+          scriptPayload,
+          boundedMs,
+          signal,
+        );
+  if (host.config.kind === "ssh" && platform === null) {
+    if (result.ok) setCachedSshShellPlatform(host.config, "posix");
+    else if (looksLikeWindowsShellFailure(result)) {
+      setCachedSshShellPlatform(host.config, "win32");
+      result = await runWindows();
+    }
+  }
 
   if (!result.ok) {
     const warning: UsageSyncWarning = {

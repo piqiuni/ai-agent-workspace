@@ -202,3 +202,89 @@ export async function runWindowsPowerShellRemote(
   }
   return result;
 }
+
+/** Python prelude + PowerShell wrapper so a Python program runs on Windows OpenSSH without quoting. */
+export function buildWindowsPythonPowerShellScript(pySource: string, args: string[] = []): string {
+  const argv = JSON.stringify(["-", ...args.map(String)]).replace(
+    /[\u007f-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  const body = `import sys as __sv_sys\n__sv_sys.argv = ${argv}\n${pySource}`;
+  const b64 = Buffer.from(body, "utf8").toString("base64");
+  return [
+    "$ProgressPreference='SilentlyContinue'",
+    "$env:PYTHONUTF8='1';$env:PYTHONIOENCODING='utf-8'",
+    "try{[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)}catch{}",
+    "$tmp=Join-Path ([IO.Path]::GetTempPath()) ('sovrel-'+[Guid]::NewGuid().ToString('N')+'.py')",
+    "$code=127",
+    "try{",
+    `[IO.File]::WriteAllBytes($tmp,[Convert]::FromBase64String('${b64}'))`,
+    "$ran=$false",
+    "foreach($c in @(@('python'),@('py','-3'),@('python3'))){",
+    "if(-not(Get-Command $c[0] -ErrorAction SilentlyContinue)){continue}",
+    "$r=@();if($c.Length -gt 1){$r=@($c[1..($c.Length-1)])}",
+    "& $c[0] @r -c 'import sys' 2>$null|Out-Null",
+    "if($LASTEXITCODE -ne 0){continue}",
+    "& $c[0] @r -u $tmp;$code=$LASTEXITCODE;$ran=$true;break}",
+    "if(-not $ran){[Console]::Error.WriteLine('python not found');$code=127}",
+    "}finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}",
+    "exit $code",
+  ].join("\n");
+}
+
+export function buildWindowsPythonStdinPayload(pySource: string, args: string[] = []): string {
+  return `${Buffer.from(buildWindowsPythonPowerShellScript(pySource, args), "utf8").toString("base64")}\n`;
+}
+
+export function isPythonMissingResult(result: RemoteAsyncResult): boolean {
+  return result.code === 127 || /python3?.*not found|command not found/i.test(result.stderr || "");
+}
+
+type PythonRunner = (
+  config: HostConfig,
+  command: string[],
+  timeoutMs?: number,
+  connectTimeoutSeconds?: number,
+  signal?: AbortSignal,
+  limits?: RemoteAsyncLimits,
+) => Promise<RemoteAsyncResult>;
+
+/**
+ * Run a Python program on an SSH host: POSIX `python3 -c` first, or Windows
+ * PowerShell (`python`/`py -3`) when the host is cached/detected as win32.
+ */
+export async function runRemotePython(
+  config: HostConfig,
+  runner: PythonRunner,
+  pySource: string,
+  args: string[],
+  options: { timeoutMs: number; connectTimeoutSeconds?: number; signal?: AbortSignal; limits?: RemoteAsyncLimits },
+): Promise<RemoteAsyncResult> {
+  const connect = options.connectTimeoutSeconds ?? 10;
+  const runWin = async (): Promise<RemoteAsyncResult> =>
+    runWindowsPowerShellRemote(config, buildWindowsPythonPowerShellScript(pySource, args), {
+      timeoutMs: options.timeoutMs,
+      connectTimeoutSeconds: connect,
+      signal: options.signal,
+      limits: options.limits,
+      runner: runner as WindowsSshRunner,
+    });
+  const platform = getCachedSshShellPlatform(config);
+  if (config.kind === "ssh" && platform === "win32") return runWin();
+  const result = await runner(
+    config,
+    ["python3", "-c", pySource, ...args],
+    options.timeoutMs,
+    connect,
+    options.signal,
+    options.limits,
+  );
+  if (config.kind === "ssh" && platform === null) {
+    if (result.ok) setCachedSshShellPlatform(config, "posix");
+    else if (looksLikeWindowsShellFailure(result)) {
+      setCachedSshShellPlatform(config, "win32");
+      return runWin();
+    }
+  }
+  return result;
+}

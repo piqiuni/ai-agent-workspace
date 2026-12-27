@@ -6,6 +6,7 @@ import {
   type RemoteAsyncLimits,
   type RemoteAsyncResult,
 } from "../rpc/host-remote-exec.js";
+import { isPythonMissingResult, runRemotePython } from "../rpc/windowsSsh.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import {
   applyLocalAgyTranscriptLine,
@@ -51,6 +52,24 @@ export function clearRemoteAgyDiscoveryCache(): void {
   discoveryCache.clear();
 }
 
+export const AGY_DECODE_URI_PY = String.raw`
+def decode_uri(u):
+    if not isinstance(u, str):
+        return None
+    s = u.strip()
+    if s.startswith("file://"):
+        parsed = urllib.parse.urlparse(s)
+        p = urllib.parse.unquote(parsed.path)
+        if re.match(r"^/[A-Za-z]:([/\\]|$)", p):
+            p = p[1:]
+        elif parsed.netloc and parsed.netloc.lower() != "localhost":
+            p = "//" + parsed.netloc + p
+        return p or None
+    if s.startswith("/") or s.startswith("\\\\") or re.match(r"^[A-Za-z]:[/\\]", s):
+        return s
+    return None
+`;
+
 const REMOTE_AGY_DISCOVER_SCRIPT = String.raw`
 import json, os, re, sqlite3, sys, urllib.parse
 
@@ -90,15 +109,7 @@ def is_internal_transcript(fpath):
         return False
     return has_sub
 
-def decode_uri(u):
-    if not isinstance(u, str):
-        return None
-    s = u.strip()
-    if s.startswith("file://"):
-        p = urllib.parse.urlparse(s).path
-        return urllib.parse.unquote(p) or None
-    return s if s.startswith("/") else None
-
+${AGY_DECODE_URI_PY}
 limit = max(1, min(int(sys.argv[1] or "200"), 400))
 base = os.path.expanduser(os.environ.get("CODEX_HUB_AGY_APP_DATA_DIR") or "~/.gemini/antigravity-cli")
 brain = os.path.realpath(os.path.join(base, "brain"))
@@ -207,7 +218,8 @@ print(json.dumps({"sessions": items[:limit]}, ensure_ascii=False))
 `;
 
 const REMOTE_AGY_READ_SCRIPT = String.raw`
-import base64, json, os, sqlite3, sys, urllib.parse, zlib
+import base64, json, os, re, sqlite3, sys, urllib.parse, zlib
+${AGY_DECODE_URI_PY}
 
 cid = sys.argv[1]
 max_bytes = int(sys.argv[2])
@@ -275,11 +287,8 @@ if os.path.isfile(db_path):
                 try:
                     arr = json.loads(raw_uris)
                     for entry in (arr if isinstance(arr, list) else [raw_uris]):
-                        if isinstance(entry, str) and entry.startswith("file://"):
-                            cwd = urllib.parse.unquote(urllib.parse.urlparse(entry).path) or None
-                            break
-                        if isinstance(entry, str) and entry.startswith("/"):
-                            cwd = entry
+                        cwd = decode_uri(entry)
+                        if cwd:
                             break
                 except Exception:
                     pass
@@ -327,16 +336,16 @@ export async function discoverRemoteAgySessions(
     baseItems = cached.items;
   } else {
     const runner = options.runRemoteAsync ?? runRemoteAsync;
-    const result = await runner(
+    const result = await runRemotePython(
       config,
-      ["python3", "-c", REMOTE_AGY_DISCOVER_SCRIPT, String(limit)],
-      options.timeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
-      10,
-      options.signal,
+      runner,
+      REMOTE_AGY_DISCOVER_SCRIPT,
+      [String(limit)],
+      { timeoutMs: options.timeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS, signal: options.signal },
     );
     options.signal?.throwIfAborted();
     if (!result.ok) {
-      if (result.code === 127 || /python3.*not found|command not found/i.test(result.stderr)) {
+      if (isPythonMissingResult(result)) {
         return [];
       }
       throw new Error(result.timedOut ? "Remote AGY discovery timed out" : result.stderr.trim() || "Remote AGY discovery failed");
@@ -408,17 +417,14 @@ export async function readRemoteAgySessionTranscript(
   if (!SAFE_ID_RE.test(cid)) return null;
   const runner = options.runRemoteAsync ?? runRemoteAsync;
   const maxBytes = REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES;
-  const result = await runner(
-    config,
-    ["python3", "-c", REMOTE_AGY_READ_SCRIPT, cid, String(maxBytes)],
-    options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
-    10,
-    options.signal,
-    {
+  const result = await runRemotePython(config, runner, REMOTE_AGY_READ_SCRIPT, [cid, String(maxBytes)], {
+    timeoutMs: options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
+    signal: options.signal,
+    limits: {
       stdoutLimitBytes: REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES,
       failOnStdoutOverflow: true,
     },
-  );
+  });
   options.signal?.throwIfAborted();
   if (!result.ok || result.stdoutOverflow) {
     if (result.code === 127) return null;

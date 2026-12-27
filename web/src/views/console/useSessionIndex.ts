@@ -421,21 +421,89 @@ export function sessionIndexFilterKey(filters: SessionIndexFilters): string {
  * fill the gaps left by search/status/provider filters, and Hosts that left
  * the active set are dropped.
  */
+export const SESSION_PREVIEW_MAX_CHARS = 240;
+export const KNOWN_SESSIONS_PER_HOST_MAX = 1500;
+
+/** Bounds the in-memory preview; returns the same reference when unchanged. */
+export function trimSessionSummary(row: SessionSummary): SessionSummary {
+  const preview = row.preview;
+  if (typeof preview !== 'string' || preview.length <= SESSION_PREVIEW_MAX_CHARS) return row;
+  return { ...row, preview: preview.slice(0, SESSION_PREVIEW_MAX_CHARS) };
+}
+
+function sameSummary(a: SessionSummary, b: SessionSummary): boolean {
+  if (a === b) return true;
+  const ak = Object.keys(a) as (keyof SessionSummary)[];
+  if (ak.length !== Object.keys(b).length) return false;
+  for (const key of ak) {
+    const x = a[key];
+    const y = b[key];
+    if (x === y) continue;
+    if (typeof x !== 'object' || typeof y !== 'object' || !x || !y) return false;
+    if (JSON.stringify(x) !== JSON.stringify(y)) return false;
+  }
+  return true;
+}
+
+/**
+ * Trims previews and reuses previous row objects whose content is unchanged
+ * (structural sharing), so repeated index polls do not churn duplicate objects.
+ */
+export function shareSessionRows(
+  previous: readonly SessionSummary[] | undefined,
+  next: readonly SessionSummary[],
+): SessionSummary[] {
+  const old = new Map<string, SessionSummary>();
+  for (const row of previous ?? []) old.set(row.id, row);
+  return next.map((raw) => {
+    const row = trimSessionSummary(raw);
+    const prior = old.get(row.id);
+    return prior && sameSummary(prior, row) ? prior : row;
+  });
+}
+
+/** Per-host structural sharing for a whole index map. */
+export function shareSessionIndex(
+  previous: ReadonlyMap<string, SessionSummary[]>,
+  next: Map<string, SessionSummary[]>,
+): Map<string, SessionSummary[]> {
+  const out = new Map<string, SessionSummary[]>();
+  for (const [hostId, rows] of next) out.set(hostId, shareSessionRows(previous.get(hostId), rows));
+  return out;
+}
+
+/**
+ * Keeps a Host-scoped identity registry across filtered index responses.
+ * Incoming rows win for the same `${hostId}:${sessionId}` key, retained rows
+ * fill the gaps left by search/status/provider filters, and Hosts that left
+ * the active set are dropped. Retained-only rows are capped per Host (newest
+ * first); incoming and `pinnedIds` rows are never dropped.
+ */
 export function mergeKnownSessionIndex(
   previous: ReadonlyMap<string, SessionSummary[]>,
   incoming: ReadonlyMap<string, SessionSummary[]>,
   hostIds: readonly string[],
+  options: { maxPerHost?: number; pinnedIds?: ReadonlySet<string> } = {},
 ): Map<string, SessionSummary[]> {
+  const max = options.maxPerHost ?? KNOWN_SESSIONS_PER_HOST_MAX;
   const merged = new Map<string, SessionSummary[]>();
   for (const hostId of hostIds) {
-    const byId = new Map<string, SessionSummary>();
-    for (const row of previous.get(hostId) ?? []) byId.set(row.id, row);
-    for (const row of incoming.get(hostId) ?? []) byId.set(row.id, row);
-    if (byId.size > 0) merged.set(hostId, [...byId.values()]);
+    const inc = incoming.get(hostId) ?? [];
+    const incIds = new Set(inc.map((row) => row.id));
+    let kept = (previous.get(hostId) ?? []).filter((row) => !incIds.has(row.id));
+    const budget = Math.max(0, max - inc.length);
+    if (kept.length > budget) {
+      const pinned = kept.filter((row) => options.pinnedIds?.has(row.id));
+      const rest = kept
+        .filter((row) => !options.pinnedIds?.has(row.id))
+        .sort((a, b) => (normalizeTimestamp(b.updatedAt) ?? 0) - (normalizeTimestamp(a.updatedAt) ?? 0));
+      kept = [...pinned, ...rest.slice(0, Math.max(0, budget - pinned.length))];
+    }
+    const rows = [...kept, ...inc];
+    if (rows.length > 0) merged.set(hostId, rows);
   }
   return merged;
 }
-
 /** Search keeps the 220ms typing debounce; other filter changes repaint at once. */
 export function sessionIndexDebounceMs(search: string): number {
   return search ? 220 : 0;
@@ -478,7 +546,10 @@ export function buildSessionIndex(
     if (list) list.push(item);
   }
   return {
-    sessionsByHost: mergePartialSessionIndex(previousSessions, next, warnings, retainPrevious),
+    sessionsByHost: shareSessionIndex(
+      previousSessions,
+      mergePartialSessionIndex(previousSessions, next, warnings, retainPrevious),
+    ),
     warnings,
   };
 }

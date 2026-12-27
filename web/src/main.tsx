@@ -69,4 +69,4 @@ async function registerOfflineShell(): Promise<void> {
 }
 
 void mount(root);
-void registerOfflineShell();
+if (!isQuickWindow) void registerOfflineShell();
