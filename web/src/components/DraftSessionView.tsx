@@ -27,6 +27,8 @@ import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend
 import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
 import { HostStatusDot } from './HostStatusDot';
+import { ComposerContextIndicator } from './ComposerContextIndicator';
+import { resolveConcreteModel } from '../lib/cliModelCatalog';
 import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
 import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
@@ -424,6 +426,10 @@ function ScopedDraftSession({
 
   const displayCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const canUseWorktree = Boolean(!draft.lockWorkspace && selectedHost?.kind === 'local' && displayCwd);
+  const resolvedModel = useMemo(
+    () => resolveConcreteModel({ provider: draft.provider, modelOverride: draft.model, hostModels: models }),
+    [draft.provider, draft.model, models],
+  );
 
   return (
     <div className="draft-session" data-testid="draft-session-view">
@@ -627,6 +633,7 @@ function ScopedDraftSession({
                 ) : null}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}
               </span>
+              <ComposerContextIndicator usage={null} model={resolvedModel.id} provider={draft.provider} />
               <button type="button" className="icon-button icon-button--accent" disabled={!canSubmit} onClick={() => void handleSend()}
                 title={sending ? t('console.draft.sending') : t('console.draft.send')}
                 aria-label={sending ? t('console.draft.sending') : t('console.draft.send')}>

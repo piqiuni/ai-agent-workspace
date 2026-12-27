@@ -24,6 +24,7 @@ import {
 } from '../lib/pluginContributions';
 import { recordDeliveredInputForUser } from '../lib/inputReuse/store';
 import { resolveAgyConversationId } from '../lib/sessionStream';
+import { modelsForProvider } from '../lib/cliModelCatalog';
 import { quickWindowDesktop } from '../lib/quickWindowDesktop';
 import { useT } from '../i18n/store';
 import { useComposerVoicePtt } from '../components/composer/ComposerVoicePtt';
@@ -45,19 +46,6 @@ import { captureCurrentScreen } from './quickWindow/QuickWindowScreenCaptureChip
 import { useQuickWindowBootstrap } from './quickWindow/useQuickWindowBootstrap';
 import { useQuickWindowTabs } from './quickWindow/useQuickWindowTabs';
 import { QUICK_WINDOW_PROVIDER_ORDER } from './quickWindow/types';
-
-const FALLBACK_AGY_MODELS: ModelInfo[] = [
-  { id: 'claude-opus-4-6', displayName: 'claude-opus-4-6', description: null, isDefault: false, defaultReasoningEffort: 'high', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-sonnet-4-6', displayName: 'claude-sonnet-4-6', description: null, isDefault: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { id: 'gemini-2.5-pro', displayName: 'gemini-2.5-pro', description: null, isDefault: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { id: 'gpt-5', displayName: 'gpt-5', description: null, isDefault: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-];
-
-const FALLBACK_CLAUDE_MODELS: ModelInfo[] = [
-  { id: 'claude-sonnet-4-6', displayName: 'claude-sonnet-4-6', description: null, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'max'] },
-  { id: 'claude-opus-4-6', displayName: 'claude-opus-4-6', description: null, isDefault: false, defaultReasoningEffort: 'high', supportedReasoningEfforts: ['low', 'medium', 'high', 'max'] },
-  { id: 'claude-haiku-4-5', displayName: 'claude-haiku-4-5', description: null, isDefault: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'max'] },
-];
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -207,7 +195,7 @@ export function QuickComposeView({
   }, [hosts, activeTab.session?.provider, activeTab.provider, hostCapabilities, targetHostId]);
 
   useEffect(() => {
-    if (effectiveProvider !== 'codex' || !targetHostId || modelsByHost[targetHostId]) return;
+    if (!targetHostId || modelsByHost[targetHostId]) return;
     let active = true;
     void api.models(targetHostId)
       .then(({ models }) => {
@@ -219,13 +207,13 @@ export function QuickComposeView({
     return () => {
       active = false;
     };
-  }, [effectiveProvider, targetHostId, modelsByHost]);
+  }, [targetHostId, modelsByHost]);
 
-  const availableModels = useMemo<ModelInfo[]>(() => {
-    if (effectiveProvider === 'agy') return FALLBACK_AGY_MODELS;
-    if (effectiveProvider === 'claude-code') return FALLBACK_CLAUDE_MODELS;
-    return modelsByHost[targetHostId] ?? [];
-  }, [effectiveProvider, modelsByHost, targetHostId]);
+  const codexHostModels = modelsByHost[targetHostId] ?? [];
+  const availableModels = useMemo<ModelInfo[]>(
+    () => modelsForProvider(effectiveProvider ?? 'codex', codexHostModels),
+    [effectiveProvider, codexHostModels],
+  );
 
   const capability = useMemo(
     () =>
@@ -692,6 +680,8 @@ export function QuickComposeView({
         selectedModel={activeTab.model}
         selectedEffort={activeTab.effort}
         models={availableModels}
+        hostModels={codexHostModels}
+        capabilities={hostCapabilities}
         profiles={profiles}
         hosts={hosts}
         logicalProjects={logicalProjects}
@@ -738,6 +728,14 @@ export function QuickComposeView({
             model,
             effort: defaultEffort ?? tab.effort,
           }))
+        }
+        onSelectProviderModel={(provider, model, defaultEffort) =>
+          updateTab(activeTab.id, {
+            provider,
+            profileId: '',
+            model,
+            effort: defaultEffort ?? '',
+          })
         }
         onResetModel={() => updateTab(activeTab.id, { model: '', effort: '' })}
         onChangeEffort={(effort) => updateTab(activeTab.id, { effort })}

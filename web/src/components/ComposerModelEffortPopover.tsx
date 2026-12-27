@@ -2,9 +2,11 @@ import * as React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import type { ModelInfo, ProviderId } from '../lib/api';
+import { CLI_PROVIDER_LABELS, formatEffortPillLabel } from '../lib/cliModelCatalog';
 import { useT } from '../i18n/store';
+import { AgentProviderBadge } from './AgentProviderBadge';
 
-export const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'max'] as const;
 
 export function filterComposerModels(
   models: readonly ModelInfo[],
@@ -52,6 +54,8 @@ export function resolveEffortSliderIndex(
 }
 
 export interface ComposerModelEffortTriggerProps {
+  provider?: ProviderId;
+  isCrossAgent?: boolean;
   displayModel: string;
   displayEffort: string;
   open: boolean;
@@ -60,10 +64,12 @@ export interface ComposerModelEffortTriggerProps {
 }
 
 /**
- * Codex-style compact single capsule combining Model and Reasoning Effort
- * (e.g. `[gemini-4-neon-high · high ▾]`).
+ * Unified compact capsule combining CLI provider badge, concrete model name,
+ * and reasoning effort (e.g. `[Codex gpt-5.4 · high ▾]`).
  */
 export function ComposerModelEffortTrigger({
+  provider,
+  isCrossAgent = false,
   displayModel,
   displayEffort,
   open,
@@ -73,13 +79,20 @@ export function ComposerModelEffortTrigger({
   const { t } = useT();
   const effortLabel = displayEffort || '';
   const ariaEffort = effortLabel || t('composer.display.effortDefault');
+  const classes = [
+    'composer-chip',
+    'composer-chip--model',
+    'composer-chip--model-effort',
+    isCrossAgent ? 'is-handoff-armed' : '',
+    open ? 'is-active' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <button
       type="button"
-      className={`composer-chip composer-chip--model composer-chip--model-effort${
-        open ? ' is-active' : ''
-      }`}
+      className={classes}
       title={t('composer.modelEffort.ariaLabel', { model: displayModel, effort: ariaEffort })}
       aria-label={t('composer.modelEffort.ariaLabel', {
         model: displayModel,
@@ -89,9 +102,11 @@ export function ComposerModelEffortTrigger({
       aria-expanded={open}
       aria-controls="composer-menu-model-effort"
       data-testid="composer-model-effort-trigger"
+      data-active-provider={provider ?? undefined}
       disabled={disabled}
       onClick={onToggle}
     >
+      {provider ? <AgentProviderBadge provider={provider} compact /> : null}
       <span className="composer-chip-label">{displayModel}</span>
       {effortLabel ? (
         <>
@@ -106,6 +121,14 @@ export function ComposerModelEffortTrigger({
       )}
     </button>
   );
+}
+
+export interface ComposerModelProviderGroup {
+  provider: ProviderId;
+  label: string;
+  enabled: boolean;
+  reason?: string | null;
+  models: readonly ModelInfo[];
 }
 
 export interface ComposerModelEffortPopoverProps {
@@ -126,17 +149,22 @@ export interface ComposerModelEffortPopoverProps {
   onClose: () => void;
 }
 
-export interface ComposerModelProviderGroup {
-  provider: ProviderId;
-  label: string;
-  enabled: boolean;
-  reason?: string | null;
-  models: readonly ModelInfo[];
+function initialPreviewProvider(
+  groups: readonly ComposerModelProviderGroup[] | undefined,
+  activeProvider?: ProviderId,
+): ProviderId | null {
+  if (!groups || groups.length === 0) return activeProvider ?? null;
+  if (activeProvider && groups.some((group) => group.provider === activeProvider)) {
+    return activeProvider;
+  }
+  return groups.find((group) => group.enabled)?.provider ?? groups[0]!.provider;
 }
 
 /**
- * Unified Codex-style popover: top searchable model picker + bottom interactive
- * reasoning effort slider (`low` — `medium` — `high` — `xhigh` — `max`).
+ * Paseo-style 2-column master-detail model & effort popover:
+ * - Left CLI rail switches `previewProvider` locally without mutating active provider.
+ * - Right column displays optional search (>5 models), sleek single-line model rows,
+ *   and inline segmented effort pills. Clicking a model atomically commits and closes.
  */
 export function ComposerModelEffortPopover({
   open,
@@ -157,18 +185,38 @@ export function ComposerModelEffortPopover({
 }: ComposerModelEffortPopoverProps) {
   const { t } = useT();
   const [query, setQuery] = useState('');
+  const [previewProvider, setPreviewProvider] = useState<ProviderId | null>(() =>
+    initialPreviewProvider(providerGroups, activeProvider),
+  );
+  const [pendingEfforts, setPendingEfforts] = useState<Partial<Record<ProviderId, string>>>({});
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setPreviewProvider(initialPreviewProvider(providerGroups, activeProvider));
+      setQuery('');
+      setPendingEfforts({});
+    }
+    wasOpenRef.current = open;
+  }, [open, activeProvider, providerGroups]);
 
   React.useLayoutEffect(() => {
     const menu = popoverRef.current;
-    const anchor = menu?.offsetParent;
-    if (!open || !menu || !anchor) return;
+    if (!open || !menu) return;
+    if (menu.closest('.quick-window__popover-anchor')) {
+      menu.style.maxHeight = `${Math.max(180, Math.min(360, window.innerHeight - 96))}px`;
+      menu.removeAttribute('data-below');
+      return;
+    }
+    const anchor = menu.offsetParent;
+    if (!anchor) return;
     const position = () => {
       const bounds = anchor.getBoundingClientRect();
       const above = bounds.top - 14;
       const below = window.innerHeight - bounds.bottom - 14;
-      const flip = above < 240 && below > above;
-      menu.style.maxHeight = `${Math.min(420, Math.max(0, flip ? below : above))}px`;
+      const flip = above < 220 && below > above;
+      menu.style.maxHeight = `${Math.min(380, Math.max(120, flip ? below : above))}px`;
       menu.toggleAttribute('data-below', flip);
     };
     position();
@@ -184,10 +232,7 @@ export function ComposerModelEffortPopover({
   }, [open]);
 
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      return;
-    }
+    if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target && popoverRef.current?.contains(target)) return;
@@ -198,270 +243,317 @@ export function ComposerModelEffortPopover({
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [open, onClose]);
 
-  const filteredModels = useMemo(
-    () => filterComposerModels(models, query),
-    [models, query],
-  );
-  const filteredGroups = useMemo(() => {
-    if (!providerGroups) return [];
-    const needle = query.trim().toLowerCase();
-    return providerGroups.map((group) => ({
-      ...group,
-      models: filterComposerModels(
-        group.models,
-        needle &&
-          `${group.label} ${group.provider}`.toLowerCase().includes(needle)
-          ? ''
-          : query,
-      ),
-    })).filter((group) => !needle || group.models.length ||
-      `${group.label} ${group.provider}`.toLowerCase().includes(needle));
-  }, [providerGroups, query]);
+  const hasRail = Boolean(providerGroups && providerGroups.length > 0);
+  const activeGroup = useMemo(() => {
+    if (!providerGroups || providerGroups.length === 0) return null;
+    return (
+      providerGroups.find((group) => group.provider === previewProvider) ??
+      providerGroups.find((group) => group.provider === activeProvider) ??
+      providerGroups[0] ??
+      null
+    );
+  }, [providerGroups, previewProvider, activeProvider]);
 
-  const currentEffort = effortOverride || sessionEffort || '';
-  const levels = useMemo(
-    () => resolveEffortSliderLevels(effortOptions, currentEffort),
-    [effortOptions, currentEffort],
+  const isPreviewingActiveProvider =
+    !activeGroup || !activeProvider || activeGroup.provider === activeProvider;
+
+  const displayedModels = useMemo<readonly ModelInfo[]>(
+    () => (activeGroup ? activeGroup.models : models),
+    [activeGroup, models],
   );
-  const sliderIndex = resolveEffortSliderIndex(levels, currentEffort);
-  const activeEffortLabel = currentEffort || levels[sliderIndex] || t('composer.display.effortDefault');
+  const showSearch = displayedModels.length > 5;
+  const filteredModels = useMemo(
+    () => (showSearch ? filterComposerModels(displayedModels, query) : [...displayedModels]),
+    [displayedModels, query, showSearch],
+  );
+
   const activeModelId = modelOverride || sessionModel || '';
+  const previewMatchedModel = useMemo(() => {
+    if (isPreviewingActiveProvider) {
+      return (
+        displayedModels.find((entry) => entry.id === activeModelId) ??
+        displayedModels.find((entry) => entry.displayName === activeModelId) ??
+        displayedModels.find((entry) => entry.isDefault) ??
+        displayedModels[0] ??
+        null
+      );
+    }
+    return displayedModels.find((entry) => entry.isDefault) ?? displayedModels[0] ?? null;
+  }, [activeModelId, displayedModels, isPreviewingActiveProvider]);
+
+  const currentEffort = isPreviewingActiveProvider
+    ? effortOverride || sessionEffort || ''
+    : (activeGroup ? pendingEfforts[activeGroup.provider] : undefined) ??
+      previewMatchedModel?.defaultReasoningEffort ??
+      '';
+
+  const effectiveEffortOptions = useMemo(() => {
+    if (isPreviewingActiveProvider && effortOptions.length > 0) return effortOptions;
+    if (previewMatchedModel?.supportedReasoningEfforts?.length) {
+      return previewMatchedModel.supportedReasoningEfforts;
+    }
+    return effortOptions;
+  }, [effortOptions, isPreviewingActiveProvider, previewMatchedModel]);
+
+  const levels = useMemo(
+    () => resolveEffortSliderLevels(effectiveEffortOptions, currentEffort),
+    [effectiveEffortOptions, currentEffort],
+  );
+  const activeEffortIndex = resolveEffortSliderIndex(levels, currentEffort);
+  const activeEffortValue = currentEffort || levels[activeEffortIndex] || '';
 
   if (!open) return null;
+
+  const handleSelectCli = (provider: ProviderId) => {
+    setPreviewProvider(provider);
+    setQuery('');
+  };
+
+  const handleCommitModel = (entry: ModelInfo) => {
+    const targetProvider = activeGroup?.provider;
+    const pendingEffort =
+      targetProvider && !isPreviewingActiveProvider ? pendingEfforts[targetProvider] : undefined;
+    const resolvedEntry: ModelInfo = pendingEffort
+      ? { ...entry, defaultReasoningEffort: pendingEffort }
+      : entry;
+    if (targetProvider && onSelectProviderModel) {
+      onSelectProviderModel(targetProvider, resolvedEntry);
+    } else {
+      onSelectModel(resolvedEntry);
+    }
+    onClose();
+  };
+
+  const handleSelectEffort = (level: string) => {
+    if (!isPreviewingActiveProvider && activeGroup) {
+      setPendingEfforts((prev) => ({ ...prev, [activeGroup.provider]: level }));
+      return;
+    }
+    onChangeEffort(level);
+  };
+
+  const railTitle = activeGroup
+    ? activeGroup.label
+    : activeProvider
+      ? CLI_PROVIDER_LABELS[activeProvider]
+      : t('composer.modelEffort.modelsTitle');
 
   return (
     <div
       ref={popoverRef}
       id="composer-menu-model-effort"
-      className="composer-menu composer-model-effort-popover"
+      className={`composer-menu composer-model-effort-popover${hasRail ? ' has-cli-rail' : ''}`}
       role="dialog"
       aria-label={t('composer.modelEffort.triggerTitle')}
       data-testid="composer-model-effort-popover"
+      data-preview-provider={activeGroup?.provider ?? activeProvider ?? undefined}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          event.currentTarget.closest('.composer')?.querySelector<HTMLButtonElement>('.composer-chip--model-effort')?.focus();
+          event.currentTarget
+            .closest('.composer, .quick-compose__editor')
+            ?.querySelector<HTMLButtonElement>('.composer-chip--model-effort')
+            ?.focus();
           onClose();
-        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          const target = event.target as HTMLElement;
-          if (!target.matches('[role="option"], input[type="search"]')) return;
-          const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+          return;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const target = event.target as HTMLElement;
+        if (target.matches('[data-cli-preview]') && providerGroups) {
+          const tabs = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-cli-preview]:not(:disabled)'),
+          );
+          if (!tabs.length) return;
+          event.preventDefault();
+          const idx = tabs.findIndex((el) => el === target);
+          const nextIdx =
+            event.key === 'ArrowDown' ? (idx + 1) % tabs.length : idx <= 0 ? tabs.length - 1 : idx - 1;
+          const nextTab = tabs[nextIdx];
+          if (nextTab) {
+            const nextProvider = nextTab.getAttribute('data-cli-preview') as ProviderId | null;
+            if (nextProvider) handleSelectCli(nextProvider);
+            nextTab.focus();
+          }
+          return;
+        }
+        if (target.matches('[role="option"], input[type="search"]')) {
+          const rows = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)'),
+          );
           if (!rows.length) return;
           event.preventDefault();
-          const index = rows.findIndex((row) => row === target);
-          const next = event.key === 'ArrowDown' ? (index + 1) % rows.length :
-            index <= 0 ? rows.length - 1 : index - 1;
-          rows[next]?.focus();
+          const idx = rows.findIndex((row) => row === target);
+          const nextIdx =
+            event.key === 'ArrowDown' ? (idx + 1) % rows.length : idx <= 0 ? rows.length - 1 : idx - 1;
+          rows[nextIdx]?.focus();
         }
       }}
     >
-      <div className="composer-model-effort__section composer-model-effort__section--models">
-        <div className="composer-model-effort__head">
-          <span className="composer-model-effort__title">
-            {t('composer.modelEffort.modelsTitle')}
-          </span>
-          {modelOverride ? (
-            <button
-              type="button"
-              className="composer-model-effort__reset"
-              title={t('composer.menu.backToModel', {
-                name: sessionModel ?? t('composer.menu.appModel'),
-              })}
-              onClick={onResetModel}
-            >
-              <RotateCcw size={11} aria-hidden="true" />
-              <span>{t('composer.menu.useSessionModel')}</span>
-            </button>
-          ) : null}
-        </div>
-
-        {(providerGroups ? providerGroups.length > 0 : models.length > 0) ? (
-          <div className="composer-model-effort__search">
-            <Search size={12} aria-hidden="true" />
-            <input
-              type="search"
-              className="composer-model-effort__search-input"
-              data-testid="composer-model-filter"
-              value={query}
-              placeholder={t('composer.modelEffort.searchPlaceholder')}
-              aria-label={t('composer.modelEffort.searchAria')}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-        ) : null}
-
-        <div className="composer-model-effort__list" data-testid="composer-model-list" role="listbox">
-          {providerGroups && !filteredGroups.length ? (
-            <div className="composer-menu-empty">{t('composer.modelEffort.noMatch')}</div>
-          ) : providerGroups ? (
-            filteredGroups.map((group) => (
-              <div
-                key={group.provider}
-                className="composer-model-effort__group"
-                data-model-provider-group={group.provider}
-              >
-                <div className="composer-model-effort__group-head">
-                  <span>{group.label}</span>
-                  {!group.enabled && group.reason ? (
-                    <span className="composer-model-effort__group-reason">{group.reason}</span>
-                  ) : null}
-                </div>
-                {group.enabled && !group.models.length ? (
-                  <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
-                ) : group.enabled
-                  ? group.models.map((entry) => {
-                      const isSelected =
-                        (!activeProvider || activeProvider === group.provider) &&
-                        (activeModelId === entry.id || activeModelId === entry.displayName);
-                      return (
-                        <button
-                          key={`${group.provider}:${entry.id}`}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          data-model-option={entry.id}
-                          data-model-provider={group.provider}
-                          title={entry.displayName}
-                          className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
-                          onClick={() =>
-                            onSelectProviderModel
-                              ? onSelectProviderModel(group.provider, entry)
-                              : onSelectModel(entry)
-                          }
-                        >
-                          <span className="composer-model-effort__item-main">
-                            <span className="composer-model-effort__item-name">
-                              {entry.displayName}
-                            </span>
-                            {entry.id !== entry.displayName || entry.description ? (
-                              <span className="composer-model-effort__item-desc">
-                                {entry.id !== entry.displayName ? entry.id : entry.description}
-                              </span>
-                            ) : null}
-                          </span>
-                          {isSelected ? (
-                            <Check
-                              size={13}
-                              className="composer-model-effort__check"
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                        </button>
-                      );
-                    })
-                  : null}
-              </div>
-            ))
-          ) : models.length === 0 ? (
-            <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
-          ) : filteredModels.length === 0 ? (
-            <div className="composer-menu-empty">{t('composer.modelEffort.noMatch')}</div>
-          ) : (
-            filteredModels.map((entry) => {
-              const isSelected =
-                activeModelId === entry.id || activeModelId === entry.displayName;
+      <div className="composer-model-effort__layout">
+        {hasRail && providerGroups ? (
+          <nav
+            className="composer-model-effort__cli-rail"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label={t('composer.modelEffort.cliListAria')}
+            data-testid="composer-model-cli-rail"
+          >
+            {providerGroups.map((group) => {
+              const isPreviewed = activeGroup?.provider === group.provider;
+              const isCurrent = activeProvider === group.provider;
               return (
                 <button
-                  key={entry.id}
+                  key={group.provider}
                   type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  data-model-option={entry.id}
-                  title={entry.displayName}
-                  className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
-                  onClick={() => onSelectModel(entry)}
+                  role="tab"
+                  aria-selected={isPreviewed}
+                  data-cli-preview={group.provider}
+                  data-model-provider-group={group.provider}
+                  title={group.reason ? `${group.label} · ${group.reason}` : group.label}
+                  className={`composer-model-effort__cli-item${isPreviewed ? ' is-selected' : ''}${
+                    isCurrent ? ' is-current' : ''
+                  }`}
+                  onClick={() => handleSelectCli(group.provider)}
                 >
-                  <span className="composer-model-effort__item-main">
-                    <span className="composer-model-effort__item-name">
-                      {entry.displayName}
-                    </span>
-                    {entry.description ? (
-                      <span className="composer-model-effort__item-desc">
-                        {entry.description.slice(0, 84)}
-                      </span>
-                    ) : null}
-                  </span>
-                  {isSelected ? (
-                    <Check
-                      size={13}
-                      className="composer-model-effort__check"
-                      aria-hidden="true"
-                    />
+                  <span className="composer-model-effort__cli-name">{group.label}</span>
+                  {isCurrent ? (
+                    <span className="composer-model-effort__cli-dot" aria-hidden="true" />
                   ) : null}
-                </button>
-              );
-            })
-          )}
-        </div>
-      </div>
-
-      <div
-        className="composer-model-effort__section composer-model-effort__section--effort"
-        data-testid="composer-effort-section"
-      >
-        <div className="composer-model-effort__head">
-          <span className="composer-model-effort__title">
-            <SlidersHorizontal size={12} aria-hidden="true" />
-            <span>{t('composer.menu.effortTitle')}</span>
-          </span>
-          <span className="composer-model-effort__head-right">
-            <span
-              className="composer-model-effort__effort-pill"
-              data-testid="composer-effort-value"
-            >
-              {activeEffortLabel}
-            </span>
-            {effortOverride ? (
-              <button
-                type="button"
-                className="composer-model-effort__reset"
-                title={t('composer.menu.useEffort', {
-                  value: sessionEffort ?? t('composer.menu.appEffort'),
-                })}
-                onClick={onResetEffort}
-              >
-                <RotateCcw size={11} aria-hidden="true" />
-                <span>{t('composer.menu.followSession')}</span>
-              </button>
-            ) : null}
-          </span>
-        </div>
-
-        <div className="composer-effort-slider-wrap">
-          <input
-            type="range"
-            className="composer-effort-slider"
-            data-testid="composer-effort-slider"
-            min={0}
-            max={Math.max(0, levels.length - 1)}
-            step={1}
-            value={sliderIndex}
-            aria-label={t('composer.modelEffort.effortSliderAria')}
-            aria-valuetext={levels[sliderIndex] ?? activeEffortLabel}
-            onChange={(event) => {
-              const nextIndex = Number(event.target.value);
-              const nextLevel = levels[nextIndex];
-              if (nextLevel) onChangeEffort(nextLevel);
-            }}
-          />
-          <div className="composer-effort-ticks" data-testid="composer-effort-ticks">
-            {levels.map((level, index) => {
-              const active = index === sliderIndex && Boolean(currentEffort || index === sliderIndex);
-              const isSelected = (effortOverride || sessionEffort) === level;
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  className={`composer-effort-tick${isSelected ? ' is-selected' : active ? ' is-active' : ''}`}
-                  data-effort-level={level}
-                  aria-pressed={isSelected}
-                  onClick={() => onChangeEffort(level)}
-                >
-                  {level}
                 </button>
               );
             })}
+          </nav>
+        ) : null}
+
+        <div className="composer-model-effort__detail">
+          <div className="composer-model-effort__head">
+            <span className="composer-model-effort__title">{railTitle}</span>
+            {modelOverride && isPreviewingActiveProvider ? (
+              <button
+                type="button"
+                className="composer-model-effort__reset"
+                title={t('composer.menu.backToModel', {
+                  name: sessionModel ?? t('composer.menu.appModel'),
+                })}
+                onClick={onResetModel}
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                <span>{t('composer.menu.useSessionModel')}</span>
+              </button>
+            ) : null}
+          </div>
+
+          {showSearch ? (
+            <div className="composer-model-effort__search">
+              <Search size={12} aria-hidden="true" />
+              <input
+                type="search"
+                className="composer-model-effort__search-input"
+                data-testid="composer-model-filter"
+                value={query}
+                placeholder={t('composer.modelEffort.searchPlaceholder')}
+                aria-label={t('composer.modelEffort.searchAria')}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          ) : null}
+
+          <div
+            className="composer-model-effort__list"
+            data-testid="composer-model-list"
+            role="listbox"
+          >
+            {activeGroup && !activeGroup.enabled ? (
+              <div className="composer-menu-empty" data-testid="composer-model-cli-disabled">
+                {activeGroup.reason || t('composer.draftOptions.unknown')}
+              </div>
+            ) : displayedModels.length === 0 ? (
+              <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
+            ) : filteredModels.length === 0 ? (
+              <div className="composer-menu-empty">{t('composer.modelEffort.noMatch')}</div>
+            ) : (
+              filteredModels.map((entry) => {
+                const isSelected =
+                  isPreviewingActiveProvider &&
+                  (activeModelId === entry.id || activeModelId === entry.displayName);
+                return (
+                  <button
+                    key={`${activeGroup?.provider ?? activeProvider ?? 'model'}:${entry.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    data-model-option={entry.id}
+                    data-model-provider={activeGroup?.provider ?? activeProvider ?? undefined}
+                    title={entry.description ? `${entry.displayName} — ${entry.description}` : entry.displayName}
+                    className={`composer-model-effort__item${isSelected ? ' is-active' : ''}`}
+                    onClick={() => handleCommitModel(entry)}
+                  >
+                    <span className="composer-model-effort__item-name">{entry.displayName}</span>
+                    {entry.isDefault ? (
+                      <span className="composer-model-effort__default-pill">
+                        {t('composer.modelEffort.defaultBadge')}
+                      </span>
+                    ) : null}
+                    {isSelected ? (
+                      <Check
+                        size={13}
+                        className="composer-model-effort__check"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div
+            className="composer-model-effort__section--effort"
+            data-testid="composer-effort-section"
+          >
+            <div className="composer-model-effort__effort-head">
+              <span className="composer-model-effort__title">
+                <SlidersHorizontal size={11} aria-hidden="true" />
+                <span>{t('composer.menu.effortTitle')}</span>
+              </span>
+              {effortOverride && isPreviewingActiveProvider ? (
+                <button
+                  type="button"
+                  className="composer-model-effort__reset"
+                  title={t('composer.menu.useEffort', {
+                    value: sessionEffort ?? t('composer.menu.appEffort'),
+                  })}
+                  onClick={onResetEffort}
+                >
+                  <RotateCcw size={10} aria-hidden="true" />
+                  <span>{t('composer.menu.followSession')}</span>
+                </button>
+              ) : null}
+            </div>
+            <div
+              className="composer-effort-segments"
+              role="group"
+              aria-label={t('composer.modelEffort.effortGroupAria')}
+              data-testid="composer-effort-pills"
+            >
+              {levels.map((level) => {
+                const isSelected = activeEffortValue === level;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    className={`composer-effort-pill${isSelected ? ' is-active' : ''}`}
+                    data-effort-level={level}
+                    aria-pressed={isSelected}
+                    disabled={Boolean(activeGroup && !activeGroup.enabled)}
+                    onClick={() => handleSelectEffort(level)}
+                  >
+                    {formatEffortPillLabel(level)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

@@ -15,6 +15,13 @@ import {
   insertPromptTemplateIntoDraft,
   type ContributedPromptTemplate,
 } from '../../lib/pluginContributions';
+import {
+  CLI_PROVIDER_LABELS,
+  CLI_PROVIDER_ORDER,
+  modelsForProvider,
+  resolveConcreteModel,
+} from '../../lib/cliModelCatalog';
+import { providerSelection } from '../../lib/providerSelection';
 import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
@@ -22,6 +29,7 @@ import { ComposerInputHandoff } from '../../components/ComposerInputHandoff';
 import {
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
+  type ComposerModelProviderGroup,
 } from '../../components/ComposerModelEffortPopover';
 import {
   InputReusePopover,
@@ -66,6 +74,8 @@ export interface QuickWindowComposerBarProps {
   selectedModel: string;
   selectedEffort: string;
   models: readonly ModelInfo[];
+  hostModels?: readonly ModelInfo[];
+  capabilities?: readonly HostProviderCapability[];
   profiles: readonly ProfileV1[];
   hosts: readonly Host[];
   logicalProjects: readonly LogicalProject[];
@@ -93,6 +103,7 @@ export interface QuickWindowComposerBarProps {
   onSelectProvider: (provider: 'auto' | ProviderId) => void;
   onSelectProfileId: (profileId: string) => void;
   onSelectModel: (model: string, defaultEffort?: string | null) => void;
+  onSelectProviderModel?: (provider: ProviderId, model: string, defaultEffort?: string | null) => void;
   onResetModel: () => void;
   onChangeEffort: (effort: string) => void;
   onResetEffort: () => void;
@@ -114,6 +125,8 @@ export function QuickWindowComposerBar({
   selectedModel,
   selectedEffort,
   models,
+  hostModels,
+  capabilities = [],
   profiles,
   hosts,
   logicalProjects,
@@ -141,6 +154,7 @@ export function QuickWindowComposerBar({
   onSelectProvider,
   onSelectProfileId,
   onSelectModel,
+  onSelectProviderModel,
   onResetModel,
   onChangeEffort,
   onResetEffort,
@@ -185,24 +199,40 @@ export function QuickWindowComposerBar({
 
   const availableProfiles = profiles.filter((profile) => profile.providerId === effectiveProvider);
 
-  const selectedModelInfo = useMemo(
-    () => models.find((item) => item.id === selectedModel) ?? null,
-    [models, selectedModel],
+  const activeProviderForCatalog: ProviderId = effectiveProvider ?? 'codex';
+  const targetHost = useMemo(
+    () => hosts.find((h) => h.id === targetHostId) ?? null,
+    [hosts, targetHostId],
+  );
+  const providerGroups = useMemo<ComposerModelProviderGroup[]>(
+    () =>
+      CLI_PROVIDER_ORDER.map((id) => {
+        const selection = providerSelection(targetHost, id, capabilities);
+        const disabledForHost = targetHost ? !selection.selectable : false;
+        return {
+          provider: id,
+          label: CLI_PROVIDER_LABELS[id],
+          enabled: !disabledForHost,
+          reason: disabledForHost ? t('quickWindow.picker.providerDisabled') : null,
+          models: modelsForProvider(id, hostModels ?? (id === 'codex' ? models : [])),
+        };
+      }),
+    [targetHost, capabilities, hostModels, models, t],
+  );
+  const resolvedModel = useMemo(
+    () =>
+      resolveConcreteModel({
+        provider: activeProviderForCatalog,
+        modelOverride: selectedModel,
+        hostModels: hostModels ?? (activeProviderForCatalog === 'codex' ? models : []),
+      }),
+    [activeProviderForCatalog, selectedModel, hostModels, models],
   );
   const effortOptions = useMemo(
-    () => selectedModelInfo?.supportedReasoningEfforts ?? [],
-    [selectedModelInfo],
+    () => resolvedModel.entry?.supportedReasoningEfforts ?? [],
+    [resolvedModel],
   );
-  const defaultModelInfo = useMemo(
-    () => models.find((item) => item.isDefault) ?? models[0] ?? null,
-    [models],
-  );
-  const displayModel =
-    selectedModelInfo?.displayName ||
-    selectedModel ||
-    defaultModelInfo?.displayName ||
-    defaultModelInfo?.id ||
-    providerLabel;
+  const displayModel = resolvedModel.displayName;
   const captureSupported = effectiveProvider === 'codex';
 
   const placeholder =
@@ -239,12 +269,22 @@ export function QuickWindowComposerBar({
         <ComposerModelEffortPopover
           open={openPopover === 'model'}
           models={models}
-          activeProvider={effectiveProvider}
+          providerGroups={providerGroups}
+          activeProvider={effectiveProvider ?? activeProviderForCatalog}
           modelOverride={selectedModel}
+          sessionModel={resolvedModel.id}
           effortOverride={selectedEffort}
           effortOptions={effortOptions}
           onSelectModel={(entry) => {
             onSelectModel(entry.id, entry.defaultReasoningEffort);
+          }}
+          onSelectProviderModel={(provider, entry) => {
+            if (onSelectProviderModel) {
+              onSelectProviderModel(provider, entry.id, entry.defaultReasoningEffort);
+            } else {
+              if (provider !== effectiveProvider) onSelectProvider(provider);
+              onSelectModel(entry.id, entry.defaultReasoningEffort);
+            }
           }}
           onResetModel={onResetModel}
           onChangeEffort={onChangeEffort}
@@ -333,10 +373,11 @@ export function QuickWindowComposerBar({
           />
 
           <ComposerModelEffortTrigger
+            provider={effectiveProvider ?? activeProviderForCatalog}
             displayModel={displayModel}
             displayEffort={selectedEffort}
             open={openPopover === 'model'}
-            disabled={!effectiveProvider || sending}
+            disabled={sending}
             onToggle={() => togglePopover('model')}
           />
 

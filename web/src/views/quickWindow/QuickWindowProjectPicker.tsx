@@ -7,13 +7,8 @@ import type {
   QuickWindowMode,
   QuickWindowProjectRef,
 } from '../../lib/api';
-import { enabledHostProviderIds } from '../../lib/hostProviders';
 import { useT } from '../../i18n/store';
 import '../../i18n/quickWindowCatalogs';
-import {
-  QUICK_WINDOW_PROVIDER_LABELS,
-  QUICK_WINDOW_PROVIDER_ORDER,
-} from './types';
 
 export interface QuickWindowProjectPickerTriggerProps {
   mode: QuickWindowMode;
@@ -63,13 +58,13 @@ export interface QuickWindowProjectPickerPopoverProps {
   mode: QuickWindowMode;
   selectedHostId: string;
   selectedProject: QuickWindowProjectRef | null;
-  selectedProvider: 'auto' | ProviderId;
+  selectedProvider?: 'auto' | ProviderId;
   hosts: readonly Host[];
   logicalProjects: readonly LogicalProject[];
   onClose: () => void;
   onSelectTemporary: () => void;
   onSelectProject: (ref: QuickWindowProjectRef) => void;
-  onSelectProvider: (provider: 'auto' | ProviderId) => void;
+  onSelectProvider?: (provider: 'auto' | ProviderId) => void;
 }
 
 export function QuickWindowProjectPickerPopover({
@@ -77,20 +72,16 @@ export function QuickWindowProjectPickerPopover({
   mode,
   selectedHostId,
   selectedProject,
-  selectedProvider,
   hosts,
   logicalProjects,
   onClose,
   onSelectTemporary,
   onSelectProject,
-  onSelectProvider,
 }: QuickWindowProjectPickerPopoverProps) {
   const { t } = useT();
   if (!open) return null;
 
   const hostNames = new Map(hosts.map((host) => [host.id, host.name]));
-  const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
-  const enabledProviders = enabledHostProviderIds(selectedHost);
 
   return (
     <div
@@ -162,46 +153,6 @@ export function QuickWindowProjectPickerPopover({
           })}
         </div>
       ) : null}
-
-      <div className="quick-window__picker-section">
-        <div className="quick-window__picker-label">
-          {t('quickWindow.picker.providerHeading')}
-        </div>
-        <div className="quick-window__provider-chips">
-          <button
-            type="button"
-            className={`quick-window__chip${
-              selectedProvider === 'auto' ? ' quick-window__chip--active' : ''
-            }`}
-            onClick={() => onSelectProvider('auto')}
-          >
-            Auto
-          </button>
-          {QUICK_WINDOW_PROVIDER_ORDER.map((provider) => {
-            const enabled = enabledProviders.includes(provider);
-            return (
-              <button
-                key={provider}
-                type="button"
-                className={`quick-window__chip${
-                  selectedProvider === provider ? ' quick-window__chip--active' : ''
-                }`}
-                data-qw-pick-provider={provider}
-                disabled={!enabled}
-                title={enabled ? undefined : t('quickWindow.picker.providerDisabled')}
-                onClick={() => onSelectProvider(provider)}
-              >
-                {QUICK_WINDOW_PROVIDER_LABELS[provider]}
-              </button>
-            );
-          })}
-        </div>
-        {QUICK_WINDOW_PROVIDER_ORDER.some((provider) => !enabledProviders.includes(provider)) ? (
-          <span className="quick-window__picker-sub">
-            {t('quickWindow.picker.providerDisabled')}
-          </span>
-        ) : null}
-      </div>
     </div>
   );
 }

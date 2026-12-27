@@ -387,7 +387,7 @@
 
 .quick-compose .quick-compose__toolbar .composer-chip--model {
   margin-left: 0;
-  max-width: 170px;
+  max-width: 240px;
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -687,7 +687,12 @@
 }
 
 .quick-compose .quick-window__popover-anchor > * {
-  max-height: min(214px, calc(100dvh - 196px));
+  max-height: min(360px, calc(100dvh - 96px));
+}
+.quick-compose .quick-window__popover-anchor > .composer-model-effort-popover {
+  width: min(376px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
 }
 .quick-window__picker {
   padding: 6px;
@@ -714,9 +719,6 @@
 .quick-window__picker-sub { font-size: 11px; line-height: 1.25; }
 .quick-window__picker-item--active { border-color: transparent; background: var(--surface-selected); }
 .quick-window__picker-check { flex: none; color: var(--accent-strong); }
-.quick-window__provider-chips { padding: 0 10px 2px; gap: 6px; }
-.quick-window__chip { border: 1px solid var(--line); background: transparent; color: var(--text-soft); padding: 2px 9px; }
-.quick-window__chip--active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 
 .quick-window__attachment-chip {
   border-color: var(--line-subtle);

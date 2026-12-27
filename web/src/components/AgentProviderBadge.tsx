@@ -1,3 +1,4 @@
+import * as React from 'react';
 import type { SessionSummary } from '../lib/api';
 
 export type AgentBadgeProviderId = 'codex' | 'agy' | 'claude-code' | 'paseo';

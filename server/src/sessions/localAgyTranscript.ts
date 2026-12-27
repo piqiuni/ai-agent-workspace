@@ -37,6 +37,23 @@ import {
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
 
+/**
+ * Fallback context window size (tokens) for AGY conversations when the local
+ * transcript does not record an explicit `model_context_window`.
+ */
+export function inferAgyContextWindow(model: string | null | undefined): number {
+  const normalized = (model ?? "").trim().toLowerCase();
+  if (normalized.includes("gemini")) return 1_000_000;
+  if (normalized.includes("claude")) {
+    return /\b1m\b|\[1m\]|-1m\b/i.test(normalized) ? 1_000_000 : 200_000;
+  }
+  if (normalized.includes("gpt-4.1")) return 1_047_576;
+  if (normalized.includes("gpt-5")) return 272_000;
+  if (/(?:^|[/:])(?:o3|o4-mini)(?:[-/:]|$)/.test(normalized)) return 200_000;
+  if (normalized.includes("deepseek")) return 128_000;
+  return 200_000;
+}
+
 export { MAX_AGY_FULL_TRANSCRIPT_BYTES };
 export const MAX_AGY_MESSAGE_CHARS = Math.max(MAX_LOCAL_TEXT_CHARS, 256 * 1024);
 export const AGY_TRANSCRIPT_FILENAMES = ["transcript_full.jsonl", "transcript.jsonl"] as const;
@@ -536,7 +553,7 @@ export function buildLocalAgyReadResult(
   const usage: SessionUsage | null = state.tokenUsage.totalTokens > 0 ? {
     used: state.lastTurnInput,
     peakUsed: state.peakInput,
-    size: null,
+    size: inferAgyContextWindow(summary.model),
     totalTokens: state.tokenUsage.totalTokens,
     steps: state.toolSteps,
     sampledAt: summary.updatedAt,

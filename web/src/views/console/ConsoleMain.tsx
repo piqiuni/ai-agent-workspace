@@ -775,6 +775,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
           activeTurnId={activeTurnId}
           sessionModel={effectiveSession?.model ?? null}
           sessionEffort={effectiveSession?.reasoningEffort ?? null}
+          usage={acpUsage}
           cwd={effectiveSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
           onHandoffComplete={(result) => {

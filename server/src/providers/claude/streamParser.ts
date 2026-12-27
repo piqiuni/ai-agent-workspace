@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { localClaudeHome, projectsPath } from "../../claude/shared.js";
+import { inferClaudeContextWindow } from "../../claude/usage.js";
 import { findLocalPaseoAgentForUnderlying } from "../../sessions/localPaseoSessions.js";
 import { isPaseoAgentActivelyRunning } from "../../sessions/paseoMerge.js";
 import type { SessionUsage, TranscriptTurn } from "../../sessions/types.js";
@@ -53,7 +54,7 @@ function extractUsage(rawUsage: Record<string, unknown> | null, model?: string |
   return {
     used: contextUsed > 0 ? contextUsed : null,
     peakUsed: contextUsed > 0 ? contextUsed : null,
-    size: null,
+    size: inferClaudeContextWindow(model),
     totalTokens,
     steps: 0,
     inputTokens,

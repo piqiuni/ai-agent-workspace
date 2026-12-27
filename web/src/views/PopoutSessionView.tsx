@@ -259,6 +259,7 @@ export function PopoutSessionView({
             activeTurnId={activeTurnId}
             sessionModel={session?.model ?? null}
             sessionEffort={session?.reasoningEffort ?? null}
+            usage={acpUsage}
             cwd={session?.cwd ?? null}
             onHandoffComplete={(result) => {
               setActiveSessionId(result.targetSessionId);

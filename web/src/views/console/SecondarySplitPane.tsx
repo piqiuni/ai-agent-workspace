@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from 'react';
 import {
+  type AcpUsage,
   type AgySwarmSnapshot,
   type AgySwarmSummary,
   type AgySwarmUpdateEvent,
@@ -26,7 +27,9 @@ import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { SessionOpenProgress } from '../../lib/sessionOpenLifecycle';
 import type { WorkspaceTab } from '../../lib/workspaceTabs';
 import { LazyPanel } from '../../components/LazyPanel';
+import { ComposerContextIndicator } from '../../components/ComposerContextIndicator';
 import { Transcript } from '../../components/Transcript';
+import { resolveConcreteModel } from '../../lib/cliModelCatalog';
 import { useT } from '../../i18n/store';
 import { useSessionActions } from './useSessionActions';
 import { useSessionStream } from './useSessionStream';
@@ -76,6 +79,7 @@ export interface SecondarySplitSessionState {
   store: TranscriptStore;
   structure: TurnView[];
   approvals: ApprovalEvent[];
+  acpUsage: AcpUsage | null;
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
@@ -190,6 +194,7 @@ export function useSecondarySplitSession({
     store,
     structure: stream.structure,
     approvals: stream.approvals,
+    acpUsage: stream.acpUsage,
     swarmEvent: stream.swarmEvent,
     swarmSnapshot: stream.swarmSnapshot,
     sessionLoading: stream.sessionLoading,
@@ -317,26 +322,45 @@ export function SecondarySplitPane({
     );
   }
 
+  const secondaryProvider = secondary.selectedClaude
+    ? 'claude-code'
+    : secondary.sessionId?.startsWith('agy:') || secondary.session?.provider === 'agy'
+      ? 'agy'
+      : 'codex';
+  const secondaryModel = resolveConcreteModel({
+    provider: secondaryProvider,
+    sessionModel: secondary.session?.model ?? null,
+  });
+
   return (
-    <Transcript
-      sessionId={secondary.sessionId}
-      structure={secondary.structure}
-      store={secondary.store}
-      approvals={secondary.approvals}
-      approvalBusyId={secondary.approvalBusyId}
-      onApprovalDecision={(approval, decision) =>
-        void secondary.decideApproval(approval, decision)
-      }
-      showActivity={showActivity && !secondary.selectedClaude}
-      onOpenFile={openLocalFile}
-      onOpenMedia={openMedia}
-      onOpenSwarm={onOpenSwarm}
-      hasServerOlder={secondary.hasServerOlder}
-      loadingOlderHistory={secondary.loadingOlderHistory}
-      onLoadServerHistory={() => {
-        void secondary.loadFullHistory();
-      }}
-    />
+    <>
+      <Transcript
+        sessionId={secondary.sessionId}
+        structure={secondary.structure}
+        store={secondary.store}
+        approvals={secondary.approvals}
+        approvalBusyId={secondary.approvalBusyId}
+        onApprovalDecision={(approval, decision) =>
+          void secondary.decideApproval(approval, decision)
+        }
+        showActivity={showActivity && !secondary.selectedClaude}
+        onOpenFile={openLocalFile}
+        onOpenMedia={openMedia}
+        onOpenSwarm={onOpenSwarm}
+        hasServerOlder={secondary.hasServerOlder}
+        loadingOlderHistory={secondary.loadingOlderHistory}
+        onLoadServerHistory={() => {
+          void secondary.loadFullHistory();
+        }}
+      />
+      <div className="split-pane__context-bar">
+        <ComposerContextIndicator
+          usage={secondary.acpUsage}
+          model={secondaryModel.id}
+          provider={secondaryProvider}
+        />
+      </div>
+    </>
   );
 }
 
