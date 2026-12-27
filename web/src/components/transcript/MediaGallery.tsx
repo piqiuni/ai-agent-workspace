@@ -60,16 +60,26 @@ export function MediaGallery({
   media,
   onOpen,
   eager = false,
+  viewerIndex: controlledViewerIndex,
+  onViewerIndexChange,
 }: {
   media: MediaRef[];
   onOpen?: (media: MediaRef) => void;
   eager?: boolean;
+  viewerIndex?: number | null;
+  onViewerIndexChange?: (index: number | null) => void;
 }) {
   const { t } = useT();
   const [failed, setFailed] = useState<Map<string, MediaErrorDiagnosis | null>>(
     () => new Map(),
   );
-  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [internalViewerIndex, setInternalViewerIndex] = useState<number | null>(null);
+  const isControlled = controlledViewerIndex !== undefined;
+  const viewerIndex = isControlled ? controlledViewerIndex : internalViewerIndex;
+  const setViewerIndex = (next: number | null) => {
+    if (!isControlled) setInternalViewerIndex(next);
+    onViewerIndexChange?.(next);
+  };
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -102,7 +112,9 @@ export function MediaGallery({
 
   const closeViewer = () => {
     setViewerIndex(null);
-    lastTrigger.current?.focus();
+    const trigger = lastTrigger.current;
+    lastTrigger.current = null;
+    trigger?.focus();
   };
 
   return (

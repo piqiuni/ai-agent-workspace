@@ -349,6 +349,7 @@ export const console = {
   'console.item.audio': 'Audio',
   'console.item.attachedImage': 'Attached image',
   'console.item.openImage': 'Open image',
+  'console.item.openImageRef': 'Preview image #{index}: {name}',
   'console.item.previewImage': 'Preview image',
   'console.item.closeViewer': 'Close viewer',
   'console.item.previousImage': 'Previous image',

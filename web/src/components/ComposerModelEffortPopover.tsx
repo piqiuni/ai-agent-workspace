@@ -205,7 +205,10 @@ export function ComposerModelEffortPopover({
     const menu = popoverRef.current;
     if (!open || !menu) return;
     if (menu.closest('.quick-window__popover-anchor')) {
-      menu.style.maxHeight = `${Math.max(180, Math.min(360, window.innerHeight - 96))}px`;
+      const rawAvail = window.innerHeight - 96;
+      const availPx = Math.max(220, Math.min(340, Math.floor(rawAvail)));
+      menu.style.maxHeight = `${Math.max(180, Math.min(360, rawAvail))}px`;
+      menu.style.setProperty('--composer-popover-avail', `${availPx}px`);
       menu.removeAttribute('data-below');
       return;
     }
@@ -216,7 +219,10 @@ export function ComposerModelEffortPopover({
       const above = bounds.top - 14;
       const below = window.innerHeight - bounds.bottom - 14;
       const flip = above < 220 && below > above;
-      menu.style.maxHeight = `${Math.min(380, Math.max(120, flip ? below : above))}px`;
+      const space = flip ? below : above;
+      const availPx = Math.max(220, Math.min(340, Math.floor(space)));
+      menu.style.maxHeight = `${Math.min(380, Math.max(120, space))}px`;
+      menu.style.setProperty('--composer-popover-avail', `${availPx}px`);
       menu.toggleAttribute('data-below', flip);
     };
     position();
@@ -261,7 +267,7 @@ export function ComposerModelEffortPopover({
     () => (activeGroup ? activeGroup.models : models),
     [activeGroup, models],
   );
-  const showSearch = displayedModels.length > 5;
+  const showSearch = hasRail || displayedModels.length > 5;
   const filteredModels = useMemo(
     () => (showSearch ? filterComposerModels(displayedModels, query) : [...displayedModels]),
     [displayedModels, query, showSearch],

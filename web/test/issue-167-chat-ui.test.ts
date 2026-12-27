@@ -507,7 +507,8 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
     const usedVars = [
       ...new Set([...clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)].map((m) => m[1])),
     ];
-    const undefinedVars = usedVars.filter((name) => !definedVars.has(name));
+    const runtimeVars = new Set(['--composer-popover-avail']);
+    const undefinedVars = usedVars.filter((name) => !definedVars.has(name) && !runtimeVars.has(name));
     assert.deepEqual(undefinedVars, [], `${rel}: undefined CSS variables`);
   }
 });

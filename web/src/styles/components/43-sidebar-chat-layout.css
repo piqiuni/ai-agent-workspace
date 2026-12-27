@@ -473,20 +473,20 @@
   font-family: var(--mono-font);
 }
 
-/* 5. Local File Path Markdown Pill */
+/* 5. Local File Path Markdown Pill & Inline Image Reference Chips */
 .md-file-link.md-file-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  padding: 1px 8px;
+  padding: 1px 6px;
   margin: 0 2px;
-  border: 1px solid var(--accent-border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: var(--surface-raised);
+  color: var(--text-soft);
   font-family: var(--ui-font);
-  font-size: 0.9em;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   text-decoration: none;
@@ -496,8 +496,8 @@
 
 .md-file-link.md-file-pill:hover,
 .md-file-link.md-file-pill:focus-visible {
-  border-color: var(--accent);
-  background: var(--surface-selected);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
   color: var(--accent-strong);
   text-decoration: none;
 }
@@ -513,6 +513,62 @@
 }
 
 .md-file-pill__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-media-ref-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.md-media-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(100%, 220px);
+  padding: 1px 7px;
+  margin: 0 2px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--ui-font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+.md-media-ref-strip .md-media-ref-chip {
+  margin: 0;
+}
+
+.md-media-ref-chip:hover,
+.md-media-ref-chip:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
+
+.md-media-ref-chip__icon,
+.md-media-ref-chip__num {
+  flex: none;
+}
+
+.md-media-ref-chip__num {
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.md-media-ref-chip__label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

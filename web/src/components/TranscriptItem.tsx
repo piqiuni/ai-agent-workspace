@@ -147,7 +147,12 @@ function UserMessage({
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const messageText = item.text ?? '';
+  const media = useMemo(() => collectMedia(item), [item]);
+  useEffect(() => {
+    setLightboxIndex(null);
+  }, [item.id]);
 
   const copyMessage = async () => {
     if (!messageText) return;
@@ -171,14 +176,21 @@ function UserMessage({
         <div className="item-author">{t('console.item.you')}</div>
         <div className="user-content">
           {item.text ? (
-            <Markdown source={item.text} onOpenFile={onOpenFile} />
+            <Markdown
+              source={item.text}
+              onOpenFile={onOpenFile}
+              media={media}
+              onOpenMediaIndex={setLightboxIndex}
+            />
           ) : (
             <span className="muted">{t('console.item.emptyMessage')}</span>
           )}
           <MediaGallery
-            media={collectMedia(item)}
+            media={media}
             onOpen={onOpenMedia}
             eager={eagerMedia}
+            viewerIndex={lightboxIndex}
+            onViewerIndexChange={setLightboxIndex}
           />
         </div>
         {messageText ? (
@@ -230,7 +242,11 @@ function AgentMessage({
 }) {
   const { t } = useT();
   const text = item.text ?? '';
-  const media = collectMedia(item);
+  const media = useMemo(() => collectMedia(item), [item]);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  useEffect(() => {
+    setLightboxIndex(null);
+  }, [item.id]);
   return (
     <div
       className="item-row item-row--agent"
@@ -244,11 +260,22 @@ function AgentMessage({
         </div>
         <div className="agent-message__content">
           {text ? (
-            <Markdown source={text} onOpenFile={onOpenFile} />
+            <Markdown
+              source={text}
+              onOpenFile={onOpenFile}
+              media={media}
+              onOpenMediaIndex={setLightboxIndex}
+            />
           ) : (
             <span className="muted">{t('console.item.working')}</span>
           )}
-          <MediaGallery media={media} onOpen={onOpenMedia} eager={eagerMedia} />
+          <MediaGallery
+            media={media}
+            onOpen={onOpenMedia}
+            eager={eagerMedia}
+            viewerIndex={lightboxIndex}
+            onViewerIndexChange={setLightboxIndex}
+          />
         </div>
       </div>
     </div>

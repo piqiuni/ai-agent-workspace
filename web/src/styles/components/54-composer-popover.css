@@ -39,6 +39,11 @@
   box-shadow: var(--shadow-menu-float);
 }
 
+.composer-model-effort-popover.has-cli-rail {
+  height: min(320px, var(--composer-popover-avail, 56dvh));
+  min-height: min(240px, var(--composer-popover-avail, 56dvh));
+}
+
 .composer-model-effort-popover[data-below] {
   bottom: auto;
   top: calc(100% + 6px);
@@ -48,6 +53,7 @@
   display: flex;
   align-items: stretch;
   flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -116,6 +122,7 @@
 .composer-model-effort__detail {
   flex: 1 1 auto;
   min-width: 220px;
+  height: 100%;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -129,7 +136,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 8px 10px 4px;
+  min-height: 28px;
+  padding: 6px 10px 4px;
 }
 
 .composer-model-effort__effort-head {
@@ -137,6 +145,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-height: 22px;
 }
 
 .composer-model-effort__title {
@@ -158,6 +167,7 @@
   background: transparent;
   color: var(--muted);
   font-size: 11px;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -210,6 +220,13 @@
   overflow-y: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
+}
+
+.composer-model-effort-popover.has-cli-rail .composer-model-effort__list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
 }
 
 .composer-model-effort__item {
