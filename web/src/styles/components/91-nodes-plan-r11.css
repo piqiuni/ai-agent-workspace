@@ -1,0 +1,109 @@
+/* Round 11a: Nodes skeletons/grid + Plan onboarding, compact navigation, muted zero KPIs. Tokens only. */
+
+/* ---- Nodes: responsive host grid (same column width for every card) ---- */
+.activity-canvas-body .nodes-host-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  align-items: stretch;
+}
+.activity-canvas-body .nodes-host-grid > .nodes-host-card {
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  justify-self: stretch;
+}
+
+/* ---- Nodes: compact skeleton rows before the first telemetry sample ---- */
+.nodes-skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+}
+.nodes-skeleton-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 20px;
+}
+.nodes-skeleton-row__label {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.nodes-skeleton-row__bar {
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  animation: nodes-skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes nodes-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.nodes-clean-freshness--action {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+.nodes-clean-freshness--action:hover { border-color: var(--line-strong); }
+.nodes-clean-freshness--action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .nodes-skeleton-row__bar { animation: none; }
+}
+
+/* ---- Plan: compact selector row + scrollable tab bar ---- */
+.plan-workbench__navigation,
+.plan-workbench__navigation label,
+.plan-workbench__navigation button,
+.plan-workbench__navigation select {
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+}
+.plan-workbench__navigation label { color: var(--muted); }
+.plan-workbench__navigation select { color: var(--text); }
+.plan-subtabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+}
+.plan-subtab {
+  padding: 5px 9px;
+  font-size: var(--fs-sm);
+  scroll-snap-align: start;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .plan-subtabs { flex-wrap: nowrap; overflow-x: auto; }
+}
+
+/* ---- Plan: onboarding empty state + compact inline error ---- */
+.plan-onboarding {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
+  margin: 24px auto;
+  padding: 24px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  text-align: center;
+}
+.plan-onboarding__icon { color: var(--muted); }
+.plan-onboarding h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.plan-onboarding p { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.plan-onboarding__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.plan-alert--inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+}
+
+/* ---- Plan: de-emphasise zero KPI tiles ---- */
+.plan-kpi__tile--zero .plan-kpi__tile-value { color: var(--muted); font-weight: 400; }
+.plan-kpi__tile--zero.is-active { border-color: var(--line); background: var(--surface); box-shadow: none; }

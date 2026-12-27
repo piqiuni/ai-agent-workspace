@@ -380,4 +380,11 @@ export const usage = {
   'usage.quota.agyUnifiedTitle': '全部模型配额',
   'usage.quota.manageAccounts': '切换 / 管理账号',
   'usage.quota.activeAccount': '当前账号',
+  'usage.errorState.title': '暂时无法显示用量数据',
+  'usage.errorState.hint.network': '无法连接到服务器，请检查网络后重试。',
+  'usage.errorState.hint.auth': '登录状态可能已过期，请重新登录后重试。',
+  'usage.errorState.hint.server': '服务器准备用量数据时出了点问题，请稍后重试。',
+  'usage.errorState.hint.unknown': '显示用量数据时出现问题，请重试。',
+  'usage.errorState.retry': '重试',
+  'usage.errorState.details': '技术详情',
 } as const;

@@ -17,6 +17,7 @@ import {
   readTurn,
 } from '../console/sessionEvents';
 import { useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
 import '../../i18n/quickWindowCatalogs';
 
 function normalizeItemType(type: string): string {
@@ -78,6 +79,7 @@ export interface QuickWindowTranscriptProps {
   store: TranscriptStore;
   structure: TurnView[];
   onInterrupt: () => void;
+  onPickPrompt?: (prompt: string) => void;
 }
 
 export function QuickWindowTranscript({
@@ -87,6 +89,7 @@ export function QuickWindowTranscript({
   store,
   structure,
   onInterrupt,
+  onPickPrompt,
 }: QuickWindowTranscriptProps) {
   const { t } = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -227,12 +230,28 @@ export function QuickWindowTranscript({
         <div className="quick-window__transcript-empty">
           <div className="quick-window__empty-emblem" aria-hidden="true">
             {loadingTranscript ? (
-              <LoaderCircle className="quick-compose__spinner" size={16} strokeWidth={1.6} />
+              <LoaderCircle className="quick-compose__spinner" size={28} strokeWidth={1.5} />
             ) : (
-              <Sparkles size={16} strokeWidth={1.6} />
+              <Sparkles size={28} strokeWidth={1.5} />
             )}
           </div>
+          <strong className="quick-window__empty-title">{t('quickWindow.transcript.emptyTitle')}</strong>
           <span className="quick-window__empty-text">{t('quickWindow.transcript.empty')}</span>
+          {onPickPrompt && !loadingTranscript && !session ? (
+            <div className="quick-window__suggestions" role="list" data-qw-suggestions="true">
+              {(['explain', 'summarize', 'brainstorm'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="listitem"
+                  className="quick-window__suggestion-chip"
+                  onClick={() => onPickPrompt(t(`quickWindow.transcript.suggest.${key}.prompt` as MessageKey))}
+                >
+                  {t(`quickWindow.transcript.suggest.${key}` as MessageKey)}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : (
         structure.map((turn) => (

@@ -494,6 +494,14 @@ export function useSessionStream({
                 ),
             );
           }
+          if (turnStatus && !isRunningStatus(turnStatus)) {
+            // Terminal turn: clear the running clock + send indicator even if
+            // the trailing `status` event never arrives (cancel / drop).
+            setRunningStarts((current) =>
+              current.get(key) == null ? current : new Map(current).set(key, null),
+            );
+            dispatchSendActivity(false, hostId, sessionId);
+          }
           if (indexedBaseline && turnStatus) {
             const activityAt =
               normalizeTimestamp(turn?.completedAt) ??

@@ -63,6 +63,7 @@ export function QuickWindowHeader({
   return (
     <header className="quick-compose__header" data-tauri-drag-region="">
       <div className="quick-window__header-left" data-tauri-drag-region="false">
+        <div className="quick-window__header-group" role="group" aria-label={t('quickWindow.header.groupSession')}>
         <button
           type="button"
           className={`icon-button quick-window__header-icon${historyOpen ? ' quick-window__pill--active' : ''}`}
@@ -85,7 +86,8 @@ export function QuickWindowHeader({
         >
           <Plus size={14} strokeWidth={1.6} aria-hidden="true" />
         </button>
-
+        </div>
+        <span className="quick-window__header-sep" aria-hidden="true" />
         <span
           className="quick-window__header-badge"
           data-qw-header-badge="true"
@@ -111,6 +113,7 @@ export function QuickWindowHeader({
       />
 
       <div className="quick-window__header-right" data-tauri-drag-region="false">
+        <div className="quick-window__header-group" role="group" aria-label={t('quickWindow.header.groupWindow')}>
         <button
           type="button"
           className="icon-button"
@@ -153,7 +156,8 @@ export function QuickWindowHeader({
         >
           <ExternalLink size={14} strokeWidth={1.6} aria-hidden="true" />
         </button>
-
+        </div>
+        <span className="quick-window__header-sep" aria-hidden="true" />
         <button
           className="icon-button"
           type="button"

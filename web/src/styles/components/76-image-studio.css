@@ -764,3 +764,25 @@
 .image-studio-template-modal-thumb { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line-subtle); border-radius: var(--radius-sm); background: var(--surface-recessed); }
 .image-studio-template-modal-thumb img { width: 80px; height: 60px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .image-studio-template-modal-thumb > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--fs-xs); color: var(--text-soft); }
+
+/* R11b: scrollable parameter column, tokenised selects, card elevation */
+.image-studio-body { grid-template-rows: minmax(0, 1fr); }
+.image-studio-composer { height: 100%; padding-bottom: 0; overflow-y: auto; overscroll-behavior: contain; }
+.image-studio-composer-actions { padding-bottom: 12px; box-shadow: var(--shadow-card-hover); }
+.image-studio-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.image-studio-field select option { background: var(--surface-raised); color: var(--text); }
+.image-studio-template-card { border: 1px solid var(--line); }
+.image-studio-template-card:hover { transform: translateY(-1px); }
+@media (max-width: 860px) {
+  .image-studio-composer { height: auto; }
+  .image-studio-composer-actions { position: static; box-shadow: none; }
+}

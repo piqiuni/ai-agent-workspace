@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { normalizeSpeedSnapshot } from './usagePayload';
 import { api, type UsageSpeedSnapshot } from '../../lib/api';
 import {
   publishSharedSpeedSnapshot,
@@ -13,14 +14,15 @@ export function useAgentSpeedStream(options: {
   refreshSec: number;
 }) {
   const { initialSpeed = null, autoLoad = true, refreshSec } = options;
-  const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
+  const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(() => normalizeSpeedSnapshot(initialSpeed));
   const [refreshing, setRefreshing] = useState(false);
   const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
   activeRef.current = (speed?.activeConcurrency ?? 0) > 0;
 
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
-      const next = await api.usageSpeed(signal ? { signal } : undefined);
+      const next = normalizeSpeedSnapshot(await api.usageSpeed(signal ? { signal } : undefined));
+      if (!next) return;
       setSpeed(next);
       publishSharedSpeedSnapshot(next);
     } catch {
@@ -63,7 +65,7 @@ export function useAgentSpeedStream(options: {
     void refreshAndSchedule();
     const unsubscribe = subscribeSharedSpeedStream({
       onSnapshot: (snapshot) => {
-        if (!cancelled) setSpeed(snapshot);
+        if (!cancelled) setSpeed(normalizeSpeedSnapshot(snapshot));
       },
       onPhase: (phase) => {
         streamFailed = phase === 'failed';

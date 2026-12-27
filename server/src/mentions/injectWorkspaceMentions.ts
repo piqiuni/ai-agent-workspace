@@ -69,6 +69,25 @@ function escapeWorkspaceTags(value: string): string {
   return value.replace(CONTEXT_TAG_RE, "[escaped-workspace-context-tag]");
 }
 
+/** Join workspace cwd + relative path using the host's own separator style. */
+export function resolveHostAbsolutePath(cwd: string, rel: string): string {
+  const root = String(cwd ?? "").trim();
+  const cleanRel = String(rel ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!root) return cleanRel;
+  const windowsStyle = /^[A-Za-z]:/.test(root) || root.startsWith("\\\\");
+  if (windowsStyle) {
+    const base = root.replace(/[\\/]+$/, "");
+    const tail = cleanRel.replace(/\//g, "\\");
+    return tail ? `${base.replace(/\//g, "\\")}\\${tail}` : base.replace(/\//g, "\\");
+  }
+  const base = root.replace(/\/+$/, "") || "";
+  return cleanRel ? `${base}/${cleanRel}` : base || "/";
+}
+
+function isWindowsStyleRoot(cwd: string): boolean {
+  return /^[A-Za-z]:/.test(cwd) || cwd.startsWith("\\\\");
+}
+
 function sanitizeRelativeWorkspacePath(raw: string): string | null {
   const cleaned = String(raw ?? "")
     .trim()
@@ -423,6 +442,7 @@ export function prependWorkspaceContext(userText: string, contextText: string): 
 function formatWorkspaceContextBlock(
   mentions: readonly ResolvedWorkspaceMention[],
   maxChars: number,
+  cwd = "",
 ): { text: string; kept: ResolvedWorkspaceMention[] } {
   const reserved = CONTEXT_HEADER.length + CONTEXT_CLOSE_TAG.length + 4;
   let remaining = Math.max(0, maxChars - reserved);
@@ -430,7 +450,9 @@ function formatWorkspaceContextBlock(
   const kept: ResolvedWorkspaceMention[] = [];
 
   for (const mention of mentions) {
-    const label = mention.kind === "dir" ? `Folder: ${mention.path}/` : `File: ${mention.path}`;
+    const abs = cwd ? resolveHostAbsolutePath(cwd, mention.path) : "";
+    const absNote = abs ? ` (${abs}${mention.kind === "dir" ? (abs.includes("\\") ? "\\" : "/") : ""})` : "";
+    const label = mention.kind === "dir" ? `Folder: ${mention.path}/${absNote}` : `File: ${mention.path}${absNote}`;
     const footer = mention.kind === "dir" ? "\n--- End folder ---" : "\n--- End file ---";
     const meta = `--- ${label}${mention.truncated ? " (truncated)" : ""} ---`;
     const overhead = meta.length + footer.length + (sections.length > 0 ? 2 : 0) + 1;
@@ -488,16 +510,19 @@ export async function resolveBodyWorkspaceMentions(options: {
   }
 
   const seenPaths = new Set<string>();
+  const ci = host.config.kind === "ssh" ? isWindowsStyleRoot(cwd) : process.platform === "win32";
+  const dedupeKey = (p: string) => (ci ? p.toLowerCase() : p);
   const combined: Array<{ path: string; kind: "file" | "dir" | "auto"; source: "explicit" | "inline" }> = [];
   for (const ref of explicitRefs) {
-    if (seenPaths.has(ref.path)) continue;
-    seenPaths.add(ref.path);
+    if (combined.length >= MAX_WORKSPACE_MENTIONS) break;
+    if (seenPaths.has(dedupeKey(ref.path))) continue;
+    seenPaths.add(dedupeKey(ref.path));
     combined.push({ path: ref.path, kind: ref.kind ?? "auto", source: "explicit" });
   }
   for (const rel of inlinePaths) {
     if (combined.length >= MAX_WORKSPACE_MENTIONS) break;
-    if (seenPaths.has(rel)) continue;
-    seenPaths.add(rel);
+    if (seenPaths.has(dedupeKey(rel))) continue;
+    seenPaths.add(dedupeKey(rel));
     combined.push({ path: rel, kind: "auto", source: "inline" });
   }
   if (combined.length === 0) return null;
@@ -538,7 +563,7 @@ export async function resolveBodyWorkspaceMentions(options: {
   }
 
   if (resolved.length === 0) return null;
-  const formatted = formatWorkspaceContextBlock(resolved, maxChars);
+  const formatted = formatWorkspaceContextBlock(resolved, maxChars, cwd);
   if (!formatted.text) return null;
   return {
     mentions: formatted.kept,

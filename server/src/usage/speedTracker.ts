@@ -614,6 +614,8 @@ export function getSpeedSnapshot(
     const activityState: UsageSpeedActivityState =
       sessTps > 0 ? "streaming" : effectiveActive ? "thinking" : "idle";
 
+    // Concurrency and TPS share one active set: a session contributing TPS is always counted active.
+    const countsActive = effectiveActive || sessTps > 0;
     if (effectiveActive || sessTps > 0 || modeTps.endToEndTps > 0 || modeTps.postTtftTps > 0) {
       activeSessions.push({
         hostId: sess.hostId,
@@ -621,7 +623,7 @@ export function getSpeedSnapshot(
         provider: sess.provider,
         sessionId: sess.sessionId,
         model: sess.model ?? liveMatch?.model ?? null,
-        active: effectiveActive,
+        active: countsActive,
         activityState,
         currentTps: sessTps,
         endToEndTps: modeTps.endToEndTps,
@@ -641,7 +643,7 @@ export function getSpeedSnapshot(
     }
 
     const h = ensureHost(sess.hostId, sess.hostName);
-    if (effectiveActive) h.activeConcurrency += 1;
+    if (countsActive) h.activeConcurrency += 1;
     h.currentTps = roundTps(h.currentTps + sessTps);
     h.endToEndTps = roundTps(h.endToEndTps + modeTps.endToEndTps);
     h.postTtftTps = roundTps(h.postTtftTps + modeTps.postTtftTps);
@@ -691,6 +693,7 @@ export function getSpeedSnapshot(
   } else if (hasLiveWindowSample && snapCurrentTpsSum > 0) {
     currentTps = snapCurrentTpsSum;
   }
+  if (activeConcurrency === 0 && currentTps > 0) currentTps = 0;
   const snapTtftMs = avgTtft(activeTtftSamples.length > 0 ? activeTtftSamples : allTtftSamples);
 
   const byHost: UsageSpeedHostItem[] = [...hostMap.values()]

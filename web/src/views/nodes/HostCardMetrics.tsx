@@ -11,6 +11,7 @@ import {
   type TelemetryGpuCardItem,
 } from '../../lib/environmentsSummary';
 import type { TelemetryVisibleMetrics } from '../../lib/telemetryPrefs';
+import { hasAnyMetricData } from './telemetryError';
 import { formatBytes } from '../../lib/format';
 import { useT } from '../../i18n/store';
 
@@ -200,6 +201,30 @@ export interface HostCardMetricsProps {
 
 export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
   const { t } = useT();
+  if (!hasAnyMetricData(sample)) {
+    const rows: Array<[string, string]> = [
+      ['cpu', t('shell.nodes.hosts.metricCpu')],
+      ['memory', t('shell.nodes.hosts.metricMemory')],
+      ['disk', t('shell.nodes.hosts.metricDisk')],
+      ['network', t('shell.nodes.hosts.metricNetwork')],
+      ['gpu', t('shell.nodes.hosts.metricGpu')],
+    ];
+    return (
+      <div
+        className="nodes-skeleton-rows"
+        data-metrics-layout="skeleton"
+        role="status"
+        aria-label={t('shell.nodes.hosts.skeletonLabel')}
+      >
+        {rows.map(([key, label]) => (
+          <div key={key} className="nodes-skeleton-row" data-skeleton-row={key}>
+            <span className="nodes-skeleton-row__label">{label}</span>
+            <span className="nodes-skeleton-row__bar" aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   const cpuSummary = formatTelemetryCpuSummary(sample, t);
   const cpuPercent = cpuSummary?.percent ?? null;
   const cpuDetail = cpuSummary?.detail ?? t('shell.nodes.hosts.metricWaiting');

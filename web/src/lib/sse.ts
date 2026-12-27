@@ -1,4 +1,5 @@
 import { agyStreamPath, fetchHubStream, streamPath } from './api';
+import { STREAM_DETAIL_ENDED, STREAM_DETAIL_UNAVAILABLE } from './streamNotice';
 
 export type StreamPhase = 'connecting' | 'live' | 'retrying' | 'failed' | 'stopped';
 
@@ -167,7 +168,7 @@ export function connectEventStream(
         return;
       }
       if (!response.body) {
-        retry('Stream unavailable');
+        retry(STREAM_DETAIL_UNAVAILABLE);
         return;
       }
 
@@ -207,7 +208,7 @@ export function connectEventStream(
       if (!receivedRealData && Date.now() - connectedAt >= HEALTHY_CONNECTION_MS) {
         attempt = 0;
       }
-      if (current()) retry('Stream ended');
+      if (current()) retry(STREAM_DETAIL_ENDED);
     } catch (error) {
       if (!current()) return;
       const message = error instanceof Error ? error.message : 'Stream error';

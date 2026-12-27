@@ -1,0 +1,113 @@
+/* Round 9 Quick Window polish: grouped chrome, compact empty state, calmer toolbar. */
+
+/* Header groups + separators */
+.quick-window__header-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.quick-window__header-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--line-subtle);
+}
+
+/* Compact empty state */
+.quick-window__transcript-empty {
+  gap: 6px;
+  padding: 12px 16px;
+  align-items: center;
+  text-align: center;
+}
+
+.quick-window__empty-emblem {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 2px;
+}
+
+.quick-window__empty-title {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.quick-window__empty-text {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.quick-window__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quick-window__suggestion-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.quick-window__suggestion-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.quick-window__suggestion-chip:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* Input surface uses the standard focus ring token */
+.quick-compose__editor:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* Toolbar grouping: left merged chip group, right icon group + send */
+.quick-compose__chip-group {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.quick-compose .quick-compose__chip-group .composer-chip {
+  border: 0;
+  border-radius: 0;
+}
+
+.quick-compose .quick-compose__chip-group .composer-chip + .composer-chip {
+  border-left: 1px solid var(--line-subtle);
+}
+
+.quick-compose__icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid var(--line-subtle);
+}
+
+/* Disabled send must stay visible */
+.quick-compose .quick-compose__send-btn:disabled {
+  opacity: 1;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text-soft);
+  cursor: not-allowed;
+}

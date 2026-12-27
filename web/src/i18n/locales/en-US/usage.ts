@@ -380,4 +380,11 @@ export const usage = {
   'usage.quota.agyUnifiedTitle': 'All Model Quotas',
   'usage.quota.manageAccounts': 'Switch / Manage Accounts',
   'usage.quota.activeAccount': 'Active account',
+  'usage.errorState.title': 'Usage data is unavailable',
+  'usage.errorState.hint.network': 'The server could not be reached. Check your connection and try again.',
+  'usage.errorState.hint.auth': 'Your session may have expired. Sign in again, then retry.',
+  'usage.errorState.hint.server': 'The server had trouble preparing usage data. Try again in a moment.',
+  'usage.errorState.hint.unknown': 'Something went wrong while showing usage data. Try again.',
+  'usage.errorState.retry': 'Retry',
+  'usage.errorState.details': 'Technical details',
 } as const;

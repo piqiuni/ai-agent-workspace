@@ -34,6 +34,7 @@ import { PlanSourcesSidebar } from './PlanSourcesSidebar';
 import type { ManagedPmCatalog, ManagedPmCatalogWorkspace } from '../../lib/api/pm';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
+import { isMissingProjectError } from './planLoadErrors';
 import { PlanTemplatesModal } from './PlanTemplatesModal';
 import { PlanProgressBar } from './PlanProgressBar';
 import { PlanOkr } from './okr/PlanOkr';
@@ -115,6 +116,7 @@ export function PlanView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
+  const [projectMissing, setProjectMissing] = useState(false);
   const [catalog, setCatalog] = useState<ManagedPmCatalog | null>(null);
   const [catalogSettled, setCatalogSettled] = useState(Boolean(initialData));
   const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null);
@@ -200,6 +202,7 @@ export function PlanView({
       setLoading(true);
       setError('');
       setResourceErrors([]);
+      setProjectMissing(false);
       setDefinitionSelection(null);
       setConfig(null); setCapabilities(null); setItems([]); setConflicts([]);
       setPhases([]); setDocs([]); setRuns([]);
@@ -208,7 +211,8 @@ export function PlanView({
         selection = await api.projectDefinitionSelection(targetId);
       } catch (cause) {
         if (generation !== loadGeneration.current) return;
-        setError(cause instanceof Error ? cause.message : t('pm.error.load'));
+        if (isMissingProjectError(cause)) setProjectMissing(true);
+        else setError(cause instanceof Error ? cause.message : t('pm.error.load'));
         setLoading(false);
         return;
       }
@@ -232,7 +236,8 @@ export function PlanView({
       if (documents.status === 'fulfilled') setDocs(documents.value.docs);
       if (history.status === 'fulfilled') setRuns(history.value.runs);
       const names = ['pm.settings.mode', 'pm.overview.capabilities', 'pm.tabs.board', 'pm.tabs.phases', 'pm.tabs.docs', 'pm.overview.runs'] as const;
-      setResourceErrors(results.flatMap((result, i) => result.status === 'rejected'
+      if (results.every(result => result.status === 'rejected' && isMissingProjectError(result.reason))) setProjectMissing(true);
+      setResourceErrors(results.flatMap((result, i) => result.status === 'rejected' && !isMissingProjectError(result.reason)
         ? [`${t(names[i]!)}: ${result.reason instanceof Error ? result.reason.message : t('pm.error.load')}`] : []));
       setLoading(false);
     },
@@ -539,8 +544,10 @@ export function PlanView({
       </React.Suspense> : null}
 
       {error ? (
-        <div className="plan-alert plan-alert--error" role="alert">
-          {error}
+        <div className="plan-alert plan-alert--error plan-alert--inline" role="alert" title={error}>
+          <span>{t('pm.error.load')}</span>
+          <button type="button" className="button button--small button--ghost" disabled={!projectId || loading}
+            onClick={() => void loadProjectData(projectId)}>{t('pm.error.retry')}</button>
         </div>
       ) : null}
       {projectId && config?.mode === 'github' && config.syncGitHubBoard !== true ? (
@@ -590,7 +597,23 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {tab === 'tasks' ? (
+      {projectMissing && !loading && !error ? (
+        <section className="plan-onboarding" data-testid="plan-onboarding-empty">
+          <ClipboardList size={22} aria-hidden="true" className="plan-onboarding__icon" />
+          <h3>{t('pm.notFound.title')}</h3>
+          <p>{t('pm.notFound.desc')}</p>
+          <div className="plan-onboarding__actions">
+            <button type="button" className="button button--small button--accent"
+              onClick={() => { setProjectMissing(false); setCreateFirst(true); setTab('board'); }}>
+              {t('pm.empty.createFirst')}
+            </button>
+            <button type="button" className="button button--small button--ghost"
+              onClick={() => setSettingsOpen(true)}>
+              {t('pm.empty.linkRepo')}
+            </button>
+          </div>
+        </section>
+      ) : tab === 'tasks' ? (
         <PlanTasks userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : tab === 'layout' ? (
         <ProjectLayouts userId={userId} project={projects.find(project => project.id === projectId)}

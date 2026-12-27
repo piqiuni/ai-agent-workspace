@@ -11,6 +11,7 @@ import {
   MessagesSquare,
   Pin,
   Plus,
+  Settings,
   ShieldCheck,
 } from 'lucide-react';
 import type { Host } from '../../lib/api';
@@ -22,7 +23,6 @@ import { describeWorkspaceVerificationSnapshot } from '../../lib/workspaceVerifi
 import { IconButton } from '../ui';
 import { useT } from '../../i18n/store';
 import { HostBadge } from './HostBadge';
-import { WorkspaceDirectoryPreview } from './WorkspaceDirectoryPreview';
 
 export function WorkspaceBadges({
   node,
@@ -310,6 +310,31 @@ export function WorkspaceTreeRow({
                 onClick={() => onVerifyWorkspace(ws.workspaceId!)}
               />
             ) : null}
+            {unverified && onToggleWorkspaceWarning ? (
+              <IconButton
+                className="paseo-workspace__action"
+                icon={EyeOff}
+                iconSize={11}
+                label={
+                  warningIgnored
+                    ? t('common.workspacePreview.restoreWarning')
+                    : t('common.workspacePreview.ignoreWarning')
+                }
+                data-workspace-warning-toggle={ws.workspaceKey}
+                aria-pressed={warningIgnored}
+                onClick={() => onToggleWorkspaceWarning(ws, !warningIgnored)}
+              />
+            ) : null}
+            {unverified && onOpenSettings ? (
+              <IconButton
+                className="paseo-workspace__action"
+                icon={Settings}
+                iconSize={11}
+                label={t('common.workspacePreview.openSettings')}
+                data-workspace-open-settings={ws.workspaceKey}
+                onClick={onOpenSettings}
+              />
+            ) : null}
             {ws.workspaceId && onToggleWorkspacePin ? (
               <IconButton
                 className="paseo-workspace__action"
@@ -344,21 +369,6 @@ export function WorkspaceTreeRow({
         <div className="paseo-workspace__verify-error" role="alert">
           {verifyError}
         </div>
-      ) : null}
-      {expanded && unverified && ws.workspaceId ? (
-        <WorkspaceDirectoryPreview
-          workspaceId={ws.workspaceId}
-          hostId={ws.hostId}
-          hostName={host.name}
-          cwd={ws.cwd ?? ''}
-          compact
-          verificationState={rawState}
-          verificationContext={ws.verification?.context ?? null}
-          warningIgnored={warningIgnored}
-          onToggleWarning={(ignored) => onToggleWorkspaceWarning?.(ws, ignored)}
-          onOpenSettings={onOpenSettings}
-          onVerifyingChange={onVerifyingChange}
-        />
       ) : null}
       {expanded ? renderSessions() : null}
     </div>

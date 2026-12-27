@@ -52,6 +52,78 @@ export function truncateChipTitle(title: string, maxChars = 19): string {
   return `${cleaned.slice(0, maxChars).trimEnd()}…`;
 }
 
+/** Keep the tail of a long path: `a/b/c/src/main.c` -> `…/src/main.c`. */
+export function truncatePathTail(rawPath: string, maxChars = 28): string {
+  const norm = rawPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (norm.length <= maxChars) return norm;
+  const parts = norm.split('/').filter(Boolean);
+  let tail = parts.pop() ?? norm;
+  while (parts.length > 0) {
+    const next = `${parts[parts.length - 1]}/${tail}`;
+    if (next.length + 2 > maxChars) break;
+    tail = next;
+    parts.pop();
+  }
+  if (tail.length + 2 > maxChars) return `…${tail.slice(tail.length - (maxChars - 1))}`;
+  return parts.length > 0 ? `…/${tail}` : tail;
+}
+
+/** Returns the last chip to remove on Backspace in an empty composer. */
+export function pickLastRemovableChip(options: {
+  workspaceMentions?: readonly WorkspaceMentionDraft[];
+  citations?: readonly CitationDraft[];
+}): { type: 'workspace'; path: string; kind: 'file' | 'dir' } | { type: 'citation'; identityKey: string } | null {
+  const cites = options.citations ?? [];
+  if (cites.length > 0) return { type: 'citation', identityKey: cites[cites.length - 1]!.identityKey };
+  const ws = options.workspaceMentions ?? [];
+  if (ws.length > 0) {
+    const last = ws[ws.length - 1]!;
+    return { type: 'workspace', path: last.path, kind: last.kind };
+  }
+  return null;
+}
+
+function handleChipBarKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+  const bar = event.currentTarget;
+  const chips = Array.from(bar.querySelectorAll<HTMLElement>('.composer-mention-chip'));
+  if (chips.length === 0) return;
+  const active = chips.findIndex((chip) => chip === document.activeElement || chip.contains(document.activeElement));
+  const focusAt = (index: number) => {
+    event.preventDefault();
+    chips[(index + chips.length) % chips.length]?.focus();
+  };
+  switch (event.key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      focusAt(active + 1);
+      break;
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      focusAt(active <= 0 ? chips.length - 1 : active - 1);
+      break;
+    case 'Backspace':
+    case 'Delete':
+    case 'Enter':
+      if (active >= 0) {
+        event.preventDefault();
+        const remove = chips[active]!.querySelector<HTMLButtonElement>('.composer-mention-chip__remove');
+        const nextTarget = chips[active + 1] ?? chips[active - 1];
+        if (event.key !== 'Enter') {
+          remove?.click();
+          nextTarget?.focus();
+        }
+      }
+      break;
+    case 'Escape': {
+      event.preventDefault();
+      const field = bar.parentElement?.querySelector<HTMLElement>('textarea');
+      field?.focus();
+      break;
+    }
+    default:
+  }
+}
+
 export interface ComposerMentionChipBarProps {
   citations?: readonly CitationDraft[];
   workspaceMentions?: readonly WorkspaceMentionDraft[];
@@ -83,12 +155,14 @@ export function ComposerMentionChipBar({
       className="composer-mention-chip-bar"
       data-testid="composer-mention-chip-bar"
       role="list"
+      onKeyDown={handleChipBarKeyDown}
     >
       {workspaceMentions.map((item) => {
         const isDir = item.kind === 'dir';
-        const displayName = isDir
-          ? `${item.name.replace(/\/+$/, '')}/`
-          : item.name;
+        const fullName = isDir ? `${item.name.replace(/\/+$/, '')}/` : item.name;
+        const displayName = item.path.includes('/') || item.path.includes('\\')
+          ? `${truncatePathTail(item.path)}${isDir ? '/' : ''}`
+          : fullName;
         const tooltip = isDir ? `${item.path.replace(/\/+$/, '')}/` : item.path;
         return (
           <span
@@ -98,6 +172,7 @@ export function ComposerMentionChipBar({
             data-mention-path={item.path}
             title={tooltip}
             role="listitem"
+            tabIndex={0}
           >
             {isDir ? (
               <Folder size={11} className="composer-mention-chip__icon" aria-hidden="true" />

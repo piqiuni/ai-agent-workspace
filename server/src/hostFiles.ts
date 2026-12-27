@@ -54,6 +54,33 @@ const DEFAULT_SEARCH_LIMIT = 40;
 const SEARCH_SCAN_BUDGET = 10_000;
 const SEARCH_MAX_DEPTH = 6;
 const SEARCH_CANDIDATE_CAP = 500;
+const SEARCH_DEADLINE_MS = 8_000;
+
+/** Normalise a remote/Windows hit path to a root-relative path with `/` separators. */
+export function normalizeWorkspaceHitPath(raw: string, root?: string): string {
+  let p = String(raw ?? "").replace(/\\/g, "/");
+  if (root) {
+    const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
+    const winRoot = /^[A-Za-z]:/.test(r);
+    const head = p.slice(0, r.length + 1);
+    const match = winRoot ? head.toLowerCase() === `${r}/`.toLowerCase() : head === `${r}/`;
+    if (r && match) p = p.slice(r.length + 1);
+  }
+  return p.replace(/^(?:\.\/)+/, "").replace(/^\/+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+}
+
+/** Dedupe hits by (case-insensitive when `ci`) relative path + kind. */
+export function dedupeWorkspaceHits(hits: FileHit[], ci: boolean): FileHit[] {
+  const seen = new Set<string>();
+  const out: FileHit[] = [];
+  for (const hit of hits) {
+    const key = `${hit.kind ?? "file"}:${ci ? hit.path.toLowerCase() : hit.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(hit);
+  }
+  return out;
+}
 
 export type WorkspaceEntryKindFilter = "all" | "file" | "dir";
 
@@ -166,8 +193,9 @@ print(json.dumps({
 `;
 
 const SSH_FUZZY_FILES_SCRIPT = String.raw`
-import collections, json, os, sys
+import collections, json, os, sys, time
 
+deadline = time.time() + 8.0
 root_in = os.path.expanduser(sys.argv[1].strip())
 query = sys.argv[2].strip().lower()
 limit = max(1, min(int(sys.argv[3] or "40"), 100))
@@ -206,7 +234,7 @@ hits = []
 scanned = 0
 empty_cap = max(limit * 3, 200)
 queue = collections.deque([(root, 0)])
-while queue and scanned < 10000 and len(hits) < 500:
+while queue and scanned < 10000 and len(hits) < 500 and time.time() < deadline:
     cur, depth = queue.popleft()
     if depth > 6:
         continue
@@ -329,7 +357,8 @@ function buildWindowsFuzzyFilesScript(
     "$queue.Enqueue(@{ dir = $root; depth = 0 })",
     "$emptyCap = [math]::Max($limit * 3, 200)",
     "$scanned = 0",
-    "while ($queue.Count -gt 0 -and $scanned -lt 10000 -and $hits.Count -lt 500) {",
+    "$sw = [System.Diagnostics.Stopwatch]::StartNew()",
+    "while ($queue.Count -gt 0 -and $scanned -lt 10000 -and $hits.Count -lt 500 -and $sw.ElapsedMilliseconds -lt 8000) {",
     "  if (-not $q -and $hits.Count -ge $emptyCap) { break }",
     "  $frame = $queue.Dequeue()",
     "  if ($frame.depth -gt 6) { continue }",
@@ -340,7 +369,7 @@ function buildWindowsFuzzyFilesScript(
     "    if ($scanned -gt 10000 -or $hits.Count -ge 500) { break }",
     "    if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }",
     "    $name = [string]$entry.Name",
-    "    $rel = $entry.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/')",
+    "    $rel = if ($entry.FullName.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { $entry.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/') } else { $entry.FullName.Replace('\\', '/') }",
     "    $isDir = [bool]$entry.PSIsContainer",
     "    if ($isDir) {",
     "      if ($skip -contains $name) { continue }",
@@ -534,7 +563,8 @@ export async function searchHostFilesByCwd(
     let head = 0;
     let scanned = 0;
     const emptyCap = Math.max(boundedLimit * 3, 200);
-    while (head < queue.length && scanned < SEARCH_SCAN_BUDGET && hits.length < SEARCH_CANDIDATE_CAP) {
+    const deadline = Date.now() + SEARCH_DEADLINE_MS;
+    while (head < queue.length && scanned < SEARCH_SCAN_BUDGET && hits.length < SEARCH_CANDIDATE_CAP && Date.now() < deadline) {
       if (!qLower && hits.length >= emptyCap) break;
       const next = queue[head++]!;
       if (next.depth > SEARCH_MAX_DEPTH) continue;
@@ -563,7 +593,12 @@ export async function searchHostFilesByCwd(
         }
       }
     }
-    return rankWorkspaceHits(hits, qLower, kindFilter, boundedLimit);
+    return rankWorkspaceHits(
+      dedupeWorkspaceHits(hits, process.platform === "win32"),
+      qLower,
+      kindFilter,
+      boundedLimit,
+    );
   }
 
   if (config.kind !== "ssh") return [];
@@ -601,11 +636,25 @@ export async function searchHostFilesByCwd(
   try {
     const parsed = JSON.parse(stripUtf8Bom(result.stdout || "{}")) as { files?: FileHit[] };
     const rawHits = Array.isArray(parsed.files) ? parsed.files : [];
-    const normalizedHits: FileHit[] = rawHits.map((hit) => ({
-      ...hit,
-      kind: hit.kind === "dir" ? "dir" : "file",
-    }));
-    return rankWorkspaceHits(normalizedHits, qLower, kindFilter, boundedLimit);
+    const winHost = getCachedSshShellPlatform(config) === "win32" || isWindowsAbsolutePath(cleanRoot);
+    const normalizedHits: FileHit[] = rawHits
+      .filter((hit) => hit && typeof hit.path === "string")
+      .map((hit) => {
+        const rel = normalizeWorkspaceHitPath(hit.path, hit.root || cleanRoot);
+        return {
+          ...hit,
+          path: rel,
+          name: hit.name || rel.split("/").pop() || rel,
+          kind: hit.kind === "dir" ? ("dir" as const) : ("file" as const),
+        };
+      })
+      .filter((hit) => hit.path.length > 0 && !hit.path.split("/").includes(".."));
+    return rankWorkspaceHits(
+      dedupeWorkspaceHits(normalizedHits, winHost),
+      qLower,
+      kindFilter,
+      boundedLimit,
+    );
   } catch {
     return [];
   }

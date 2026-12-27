@@ -20,6 +20,14 @@ import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
 import { AgentSpeedPanel } from './AgentSpeedPanel';
+import { UsageErrorState, UsageRenderBoundary } from './UsageErrorState';
+import {
+  classifyUsageError,
+  normalizeUsageHosts,
+  normalizeUsageOverview,
+  normalizeUsageSessions,
+  type UsageErrorKind,
+} from './usagePayload';
 import { QuotaRemainingBar } from './QuotaRemainingBar';
 import { setPendingSettingsGroup } from '../settings/view';
 import { UsageBudgetModal, type BudgetModalScope } from './UsageBudgetModal';
@@ -69,7 +77,15 @@ function isAbortError(cause: unknown): boolean {
  * Domain ⑤ (Usage Analytics & Quota) full-canvas host (ADR 0028 §4).
  * Loaded lazily via ActivityCanvasHost so main bundle size stays flat.
  */
-export function UsageAnalyticsView({
+export function UsageAnalyticsView(props: UsageAnalyticsViewProps) {
+  return (
+    <UsageRenderBoundary>
+      <UsageAnalyticsViewInner {...props} />
+    </UsageRenderBoundary>
+  );
+}
+
+function UsageAnalyticsViewInner({
   hosts: configuredHosts = [],
   onOpenSession,
   onOpenSettings,
@@ -96,13 +112,14 @@ export function UsageAnalyticsView({
   const [sortDir, setSortDir] = useState<UsageSortDir>('desc');
   const [offset, setOffset] = useState(0);
 
-  const [overview, setOverview] = useState<UsageOverviewResponse | null>(initialOverview);
-  const [hostsData, setHostsData] = useState<UsageHostsResponse | null>(initialHosts);
-  const [sessionsData, setSessionsData] = useState<UsageSessionsResponse | null>(initialSessions);
+  const [overview, setOverview] = useState<UsageOverviewResponse | null>(() => normalizeUsageOverview(initialOverview));
+  const [hostsData, setHostsData] = useState<UsageHostsResponse | null>(() => normalizeUsageHosts(initialHosts));
+  const [sessionsData, setSessionsData] = useState<UsageSessionsResponse | null>(() => normalizeUsageSessions(initialSessions));
   const [loading, setLoading] = useState<boolean>(autoLoad && !initialOverview);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<UsageSyncResponse | null>(initialSyncResult);
   const [error, setError] = useState('');
+  const [errorKind, setErrorKind] = useState<UsageErrorKind>('unknown');
   const [softWarning, setSoftWarning] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [budgetModalScope, setBudgetModalScope] = useState<BudgetModalScope | null>(initialBudgetModalScope);
@@ -136,9 +153,9 @@ export function UsageAnalyticsView({
         api.usageSessions({ range, hostId: hostId || undefined, provider: provider || undefined, model: model || undefined, q: search || undefined, sort, sortDir, limit: PAGE_LIMIT, offset, ...tz }, opts),
       ]);
       if (controller.signal.aborted || seq !== requestSeqRef.current) return;
-      setOverview(nextOverview);
-      setHostsData(nextHosts);
-      setSessionsData(nextSessions);
+      setOverview(normalizeUsageOverview(nextOverview));
+      setHostsData(normalizeUsageHosts(nextHosts));
+      setSessionsData(normalizeUsageSessions(nextSessions));
       setError('');
       setSoftWarning('');
     } catch (cause) {
@@ -150,6 +167,7 @@ export function UsageAnalyticsView({
         setSoftWarning(tRef.current('usage.error.refreshKeepData', { detail }));
       } else {
         setError(detail);
+        setErrorKind(classifyUsageError(cause));
       }
     } finally {
       if (!controller.signal.aborted && seq === requestSeqRef.current) {
@@ -200,6 +218,7 @@ export function UsageAnalyticsView({
         setSoftWarning(detail);
       } else {
         setError(detail);
+        setErrorKind(classifyUsageError(cause));
       }
     } finally {
       setSyncing(false);
@@ -353,10 +372,7 @@ export function UsageAnalyticsView({
       </div>
 
       {error ? (
-        <div className="usage-banner usage-banner--danger" role="alert">
-          <AlertTriangle size={13} aria-hidden="true" />
-          <span>{error}</span>
-        </div>
+        <UsageErrorState kind={errorKind} detail={error} onRetry={handleReload} />
       ) : null}
 
       {softWarning ? (
@@ -380,14 +396,14 @@ export function UsageAnalyticsView({
         </div>
       ) : null}
 
-      {syncResult && syncResult.warnings.length > 0 ? (
+      {syncResult && (syncResult.warnings ?? []).length > 0 ? (
         <div className="usage-banner usage-banner--warn" data-testid="usage-sync-warnings">
           <div className="usage-banner__title">
             <AlertTriangle size={13} aria-hidden="true" />
-            <span>{t('usage.sync.warningsTitle', { count: syncResult.warnings.length })}</span>
+            <span>{t('usage.sync.warningsTitle', { count: (syncResult.warnings ?? []).length })}</span>
           </div>
           <ul className="usage-warnings-list">
-            {syncResult.warnings.map((warning) => (
+            {(syncResult.warnings ?? []).map((warning) => (
               <li key={`${warning.hostId}:${warning.code}`}>
                 <strong>{warning.hostName}</strong>: {warning.message}
               </li>

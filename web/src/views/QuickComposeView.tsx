@@ -679,6 +679,10 @@ export function QuickComposeView({
         store={activeStore}
         structure={structure}
         onInterrupt={handleInterrupt}
+        onPickPrompt={(prompt) => {
+          updateTab(activeTab.id, (tab) => ({ ...tab, draft: prompt }));
+          messageRef.current?.focus();
+        }}
       />
 
       {bootstrapLoading && !bootstrapError && !activeTab.session ? (

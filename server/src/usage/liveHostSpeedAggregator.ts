@@ -10,6 +10,8 @@ import {
   buildPowerShellStdinSshRawCommand,
   buildWindowsPythonStdinPayload,
   getCachedSshShellPlatform,
+  looksLikeWindowsShellFailure,
+  setCachedSshShellPlatform,
 } from "../rpc/windowsSsh.js";
 import { isHostOnlineForAutoVerify } from "../workspaceAutoVerify.js";
 import { resolveLocalAgyBrainDir } from "./collectorAgy.js";
@@ -364,7 +366,7 @@ export function defaultIsHostOnline(userId: string, host: HostRow): boolean {
 export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps = {}): LiveHostSpeedAggregator {
   const listHostsFn = deps.listHosts ?? listHosts;
   const isHostOnlineFn = deps.isHostOnline;
-  const spawnSshFn = deps.spawnSsh ?? ((cmd: string, args: string[]) => spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true }));
+  const spawnSshFn = deps.spawnSsh ?? ((cmd: string, args: string[]) => spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
   const nowFn = deps.now ?? Date.now;
   const pollIntervalMs = deps.pollIntervalMs ?? POLL_INTERVAL_MS;
   const stopDelayMs = deps.stopDelayMs ?? STOP_GRACE_MS;
@@ -426,12 +428,22 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
     if (existing) { existing.host = host; if (existing.child || now < existing.retryAfter) return; }
     const entry: RemoteTailEntry = existing ?? { key, userId, host, child: null, carry: "", retryAfter: 0, stopped: false };
     entry.stopped = false; entry.carry = ""; remoteTails.set(key, entry);
+    launchRemoteTail(entry, host, now, true);
+  };
+
+  const launchRemoteTail = (entry: RemoteTailEntry, host: HostRow, now: number, allowFallback: boolean): void => {
     let child: ChildProcess;
+    const platformKnown = getCachedSshShellPlatform(host.config) !== null;
+    let stderrTail = ""; let gotStdout = false; let fellBack = false;
     const launch = buildRemoteTailLaunch(host.config);
     try { child = spawnSshFn("ssh", [...sshArgs(host.config, 10), launch.command]); }
     catch { entry.retryAfter = now + SSH_RETRY_BACKOFF_MS; return; }
     entry.child = child;
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderrTail = (stderrTail + (typeof chunk === "string" ? chunk : chunk.toString("utf8"))).slice(-8_192);
+    });
     child.stdout?.on("data", (chunk: Buffer | string) => {
+      gotStdout = true;
       if (entry.stopped) return;
       entry.carry += typeof chunk === "string" ? chunk : chunk.toString("utf8");
       if (entry.carry.length > MAX_STDOUT_CARRY_BYTES) entry.carry = entry.carry.slice(-MAX_STDOUT_CARRY_BYTES);
@@ -462,7 +474,21 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
       }
     });
     child.once("error", () => { if (entry.child === child) entry.child = null; entry.retryAfter = nowFn() + SSH_RETRY_BACKOFF_MS; });
-    child.once("close", () => { if (entry.child === child) entry.child = null; if (!entry.stopped) entry.retryAfter = nowFn() + SSH_RETRY_BACKOFF_MS; });
+    child.once("close", (code: number | null) => {
+      if (entry.child === child) entry.child = null;
+      if (entry.stopped) return;
+      if (
+        allowFallback && !platformKnown && !gotStdout && !fellBack && code !== 0 &&
+        looksLikeWindowsShellFailure({ ok: false, stdout: "", stderr: stderrTail, code, timedOut: false })
+      ) {
+        fellBack = true;
+        setCachedSshShellPlatform(host.config, "win32");
+        entry.carry = "";
+        launchRemoteTail(entry, host, nowFn(), false);
+        return;
+      }
+      entry.retryAfter = nowFn() + SSH_RETRY_BACKOFF_MS;
+    });
     try { child.stdin?.end(launch.stdin, "utf8"); } catch { /* exited */ }
   };
 

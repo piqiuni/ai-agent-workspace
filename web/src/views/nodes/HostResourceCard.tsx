@@ -45,6 +45,7 @@ import { IconButton, Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { HostCardMetrics } from './HostCardMetrics';
+import { humanizeTelemetryFailure } from './telemetryError';
 
 function useElapsedSeconds(startedAt: number | null | undefined): number | null {
   const [now, setNow] = React.useState(() => Date.now());
@@ -279,6 +280,7 @@ export function HostResourceCard({
   const telemetryLastSuccess = telemetryState?.lastSuccessAt ?? sample?.sampledAt ?? null;
   const probeLastSuccess = probeState?.lastSuccessAt ?? null;
 
+  let freshnessTitle: string | null = null;
   let freshnessLabel = telemetryPhase === 'disabled'
     ? t('settings.hosts.disabled')
     : paused
@@ -309,11 +311,22 @@ export function HostResourceCard({
       freshnessLabel = t('shell.nodes.hosts.telemetryLoading', { elapsed: telemetryElapsed });
       telemetryTone = ' canvas-chip--warn';
     } else if (telemetryPhase === 'timeout') {
-      freshnessLabel = telemetryState?.error || t('shell.nodes.hosts.telemetryTimedOut');
+      const failure = humanizeTelemetryFailure(
+        telemetryState?.error,
+        t('shell.nodes.hosts.telemetryUnavailable'),
+        t('shell.nodes.hosts.telemetryTimedOut'),
+      );
+      freshnessLabel = failure.label;
+      freshnessTitle = failure.detail;
       telemetryTone = ' canvas-chip--danger';
     } else if (telemetryPhase === 'error') {
-      freshnessLabel =
-        telemetryState?.error || telemetryStatusLabel(telemetryStatus ?? 'error', t);
+      const failure = humanizeTelemetryFailure(
+        telemetryState?.error,
+        t('shell.nodes.hosts.telemetryUnavailable'),
+        telemetryStatusLabel(telemetryStatus ?? 'error', t),
+      );
+      freshnessLabel = failure.label;
+      freshnessTitle = failure.detail;
       telemetryTone = ' canvas-chip--danger';
     } else if (telemetryPhase === 'skipped') {
       freshnessLabel = t('shell.nodes.hosts.telemetrySkipped');
@@ -582,10 +595,20 @@ export function HostResourceCard({
               >
                 {freshnessLabel}
               </time>
+            ) : freshnessTitle && onRetryTelemetry && !telemetryBusy ? (
+              <button
+                type="button"
+                className={`canvas-chip nodes-clean-freshness nodes-clean-freshness--action${telemetryTone}`}
+                title={freshnessTitle}
+                data-nodes-retry-telemetry-pill={host.id}
+                onClick={() => onRetryTelemetry(host)}
+              >
+                {freshnessLabel}
+              </button>
             ) : (
               <span
                 className={`canvas-chip nodes-clean-freshness${telemetryTone}`}
-                title={freshnessLabel}
+                title={freshnessTitle ?? freshnessLabel}
               >
                 {freshnessLabel}
               </span>

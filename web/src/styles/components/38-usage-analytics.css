@@ -645,3 +645,23 @@
   .usage-segmented__btn, .usage-meter__fill, .usage-sort-btn, .usage-table__row--clickable, .agent-speed-pill, .usage-settings-chevron { transition: none; }
   .agent-speed-pill__dot.is-active { animation: none; }
 }
+
+/* Round 10: designed usage error state (tokens only) */
+.usage-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: center;
+}
+.usage-error-state__icon { display: inline-flex; color: var(--muted); }
+.usage-error-state__title { margin: 0; color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.usage-error-state__hint { margin: 0; max-width: 46ch; color: var(--muted); font-size: var(--fs-sm); }
+.usage-error-state__details { max-width: 100%; color: var(--muted); font-size: var(--fs-xs); }
+.usage-error-state__details summary { cursor: pointer; }
+.usage-error-state__details pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; text-align: left; }
+.usage-host-concurrency { display: inline-flex; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: var(--fs-xs); }

@@ -409,6 +409,7 @@ export function QuickWindowComposerBar({
 
       <div className="quick-compose__toolbar quick-compose__toolbar--single-row" data-qw-toolbar="true">
         <div className="quick-compose__toolbar-left">
+          <div className="quick-compose__chip-group" data-qw-chip-group="true">
           <QuickWindowProjectPickerTrigger
             mode={mode}
             targetLabel={targetLabel}
@@ -425,6 +426,7 @@ export function QuickWindowComposerBar({
             disabled={sending}
             onToggle={() => togglePopover('model')}
           />
+          </div>
 
           {!hasSelectedSession && availableProfiles.length > 0 ? (
             <select
@@ -444,6 +446,7 @@ export function QuickWindowComposerBar({
         </div>
 
         <div className="quick-compose__toolbar-right">
+          <div className="quick-compose__icon-group" role="group" aria-label={t('quickWindow.composer.toolsGroup')}>
           {pickers ? (
             <button
               type="button"
@@ -486,6 +489,7 @@ export function QuickWindowComposerBar({
             onStop={voice.stop}
             onAbort={voice.abort}
           />
+          </div>
           <button
             className="button button--small button--accent quick-compose__send-btn"
             type="button"

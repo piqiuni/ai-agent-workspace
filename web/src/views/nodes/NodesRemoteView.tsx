@@ -54,6 +54,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import '../../i18n/wp11SyncCatalogs';
 import { HostResourceCard } from './HostResourceCard';
+import { readTelemetryPayload } from './telemetryError';
 import { NodesPairingSection } from './NodesPairingSection';
 import { NodesProfilesSection } from './NodesProfilesSection';
 import { NodesSecretBundlesSection } from './NodesSecretBundlesSection';
@@ -362,7 +363,8 @@ export function NodesRemoteView({
           signal: controller.signal,
         });
         if (telemetryControllersRef.current.get(host.id) !== controller) return;
-        const nextTelemetry = response.telemetry;
+        const nextTelemetry = readTelemetryPayload(response);
+        if (!nextTelemetry) throw new Error('Empty telemetry response');
         const isColdRefreshing =
           nextTelemetry.refreshState === 'refreshing' && nextTelemetry.sampledAt === null;
         if (isColdRefreshing) {

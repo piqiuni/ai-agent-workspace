@@ -12,17 +12,52 @@ import {
   type User,
 } from '../../lib/api';
 import type {
+  QuickWindowBootstrapPayload,
   QuickWindowRecentDirectory,
   QuickWindowWorkspaceItem,
 } from '../../lib/api/quickWindow';
 import type { MessageKey } from '../../i18n/types';
 import { quickWindowDesktop } from '../../lib/quickWindowDesktop';
-import { setVoiceDuplexSettingsStore } from '../../lib/voiceDuplexStore';
+import { DEFAULT_VOICE_DUPLEX_SETTINGS, setVoiceDuplexSettingsStore } from '../../lib/voiceDuplexStore';
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
+}
+
+const asArray = <T,>(value: readonly T[] | null | undefined): T[] =>
+  Array.isArray(value) ? [...value] : [];
+
+/** Defaults every collection so a partial bootstrap payload can never crash the window. */
+export function normalizeQuickWindowBootstrap(raw: Partial<QuickWindowBootstrapPayload> | null | undefined) {
+  const payload = (raw ?? {}) as Partial<QuickWindowBootstrapPayload>;
+  const projects = asArray(payload.projects).map((project) => ({
+    ...project,
+    workspaces: asArray(project?.workspaces),
+  })) as LogicalProject[];
+  const settings = {
+    defaultMode: 'temporary',
+    defaultProject: null,
+    defaultProvider: 'auto',
+    alwaysOnTop: false,
+    startCompact: true,
+    ...(payload.settings ?? {}),
+  } as QuickWindowSettings;
+  const voice = payload.voiceDuplexSettings;
+  return {
+    user: payload.user ?? null,
+    hosts: asArray(payload.hosts),
+    projects,
+    workspaces: asArray(payload.workspaces),
+    recentDirectories: asArray(payload.recentDirectories),
+    history: asArray(payload.history),
+    profiles: asArray(payload.profiles),
+    providerCapabilitiesByHost: (payload.providerCapabilitiesByHost ?? {}) as Record<string, HostProviderCapability[]>,
+    voiceDuplexSettings:
+      voice && typeof voice === 'object' ? { ...DEFAULT_VOICE_DUPLEX_SETTINGS, ...voice } : null,
+    settings,
+  };
 }
 
 export interface UseQuickWindowBootstrapOptions {
@@ -77,15 +112,16 @@ export function useQuickWindowBootstrap({
     setBootstrapLoading(true);
     setBootstrapError('');
     try {
-      const result = await api.quickWindowBootstrap();
+      const raw = await api.quickWindowBootstrap();
       if (!mountedRef.current) return;
+      const result = normalizeQuickWindowBootstrap(raw);
       if (result.user) {
         onUserHydratedRef.current?.(result.user);
       }
       setHosts(result.hosts);
       setLogicalProjects(result.projects);
-      setWorkspaces(result.workspaces ?? []);
-      setRecentDirectories(result.recentDirectories ?? []);
+      setWorkspaces(result.workspaces);
+      setRecentDirectories(result.recentDirectories);
       setEphemeralItems(result.history);
       setProfiles(result.profiles);
       setCapabilitiesByHost(result.providerCapabilitiesByHost);

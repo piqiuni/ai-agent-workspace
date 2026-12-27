@@ -5,10 +5,13 @@ import {
   Download,
   ExternalLink,
   History,
+  Bot,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Sparkles,
+  SquareTerminal,
   Trash2,
 } from 'lucide-react';
 import {
@@ -25,6 +28,9 @@ import { Spinner } from '../../components/ui';
 import { ScheduleEditorDialog } from './ScheduleEditorDialog';
 import { ScheduleConfirmation, type ScheduleReview } from './ScheduleConfirmation';
 import { SCHEDULE_STARTER_TEMPLATES } from './scheduleTemplates';
+
+const PROVIDER_TAB_LABEL = { codex: 'Codex', agy: 'AGY', 'claude-code': 'Claude' } as const;
+const PROVIDER_ICON = { codex: SquareTerminal, agy: Sparkles, 'claude-code': Bot } as const;
 
 export interface SchedulesViewProps {
   hosts: Host[];
@@ -334,7 +340,7 @@ export function SchedulesView({
               aria-pressed={providerFilter === key}
               onClick={() => setProviderFilter(key)}
             >
-              {key === 'all' ? t('schedules.filter.all') : key === 'claude-code' ? 'Claude' : key.toUpperCase()}
+              {key === 'all' ? t('schedules.filter.allShort') : PROVIDER_TAB_LABEL[key]}
             </button>
           ))}
         </div>
@@ -464,7 +470,7 @@ export function SchedulesView({
                   <button
                     key={tpl.id}
                     type="button"
-                    className="canvas-row"
+                    className="canvas-row schedules-tpl-row"
                     data-schedule-template={tpl.id}
                     onClick={() => {
                       setEditing(null);
@@ -479,13 +485,19 @@ export function SchedulesView({
                       setEditorOpen(true);
                     }}
                   >
+                    <span className="schedules-tpl-row__icon" aria-hidden="true">
+                      {React.createElement(PROVIDER_ICON[tpl.provider], { size: 16 })}
+                    </span>
                     <div className="canvas-row__main">
                       <div className="canvas-row__head">
                         <span className="canvas-row__title">{t(tpl.nameKey)}</span>
-                        <span className="canvas-chip">{tpl.provider}</span>
+                        <span className="canvas-chip">{PROVIDER_TAB_LABEL[tpl.provider]}</span>
                       </div>
                       <p className="canvas-row__meta">{t(tpl.descKey)}</p>
                     </div>
+                    <span className="button button--small schedules-tpl-row__use" aria-hidden="true">
+                      {t('schedules.tpl.use')}
+                    </span>
                   </button>
                 ))}
               </div>

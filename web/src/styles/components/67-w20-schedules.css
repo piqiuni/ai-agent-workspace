@@ -486,3 +486,35 @@
   .schedules-editor-modal { padding: 14px; max-height: calc(100dvh - 32px); }
   .schedules-editor__grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* R11b: starter template rows */
+.schedules-tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.schedules-tpl-row .canvas-row__main { align-items: flex-start; text-align: left; }
+.schedules-tpl-row .canvas-row__meta { text-align: left; align-self: stretch; }
+.schedules-tpl-row:hover,
+.schedules-tpl-row:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.schedules-tpl-row__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--accent-text);
+}
+.schedules-tpl-row__use { flex: none; margin-left: auto; pointer-events: none; }
+.schedules-tpl-row:hover .schedules-tpl-row__use { border-color: var(--accent-border); color: var(--accent-text); }

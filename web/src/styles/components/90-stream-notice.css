@@ -1,0 +1,90 @@
+/* Stream reconnect / error notice (SessionOpenNotice). Tokens only. */
+.stream-notice-wrap {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  padding: var(--space-4, 16px) var(--space-4, 16px) 0;
+}
+
+.stream-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3, 12px);
+  width: 100%;
+  max-width: var(--chat-max-width, 880px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.stream-notice__icon {
+  margin-top: 2px;
+  color: var(--warn-text, var(--warn));
+}
+
+.stream-notice[data-kind='auth'] .stream-notice__icon,
+.stream-notice[data-kind='missing'] .stream-notice__icon {
+  color: var(--danger);
+}
+
+.stream-notice__body {
+  min-width: 0;
+}
+
+.stream-notice__title,
+.stream-notice__desc {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-notice__title {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.stream-notice__desc {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.stream-notice__tech {
+  margin-top: var(--space-2, 8px);
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.stream-notice__tech summary {
+  cursor: pointer;
+}
+
+.stream-notice__tech code {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.stream-notice__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+@media (max-width: 560px) {
+  .stream-notice {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .stream-notice__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}

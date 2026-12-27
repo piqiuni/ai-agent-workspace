@@ -106,8 +106,10 @@ export function buildQuickWindowPickerGroups(input: {
   workspaces?: readonly QuickWindowWorkspaceItem[];
   recentDirectories?: readonly QuickWindowRecentDirectory[];
 }): { groups: QuickWindowPickerHostGroup[]; totalItems: number } {
-  const hostMap = new Map(input.hosts.map((host) => [host.id, host]));
-  const projectNameById = new Map(input.logicalProjects.map((p) => [p.id, p.name]));
+  const hosts = input.hosts ?? [];
+  const logicalProjects = input.logicalProjects ?? [];
+  const hostMap = new Map(hosts.map((host) => [host.id, host]));
+  const projectNameById = new Map(logicalProjects.map((p) => [p.id, p.name]));
   const itemsByHost = new Map<string, QuickWindowPickerItem[]>();
   const seenWorkspaceIds = new Set<string>();
   const seenHostPaths = new Set<string>();
@@ -120,8 +122,8 @@ export function buildQuickWindowPickerGroups(input: {
     itemsByHost.set(item.hostId, bucket);
   };
 
-  for (const project of input.logicalProjects) {
-    for (const ws of project.workspaces) {
+  for (const project of logicalProjects) {
+    for (const ws of project.workspaces ?? []) {
       if (ws.archived || !hostEnabled(ws.hostId) || seenWorkspaceIds.has(ws.id)) continue;
       seenWorkspaceIds.add(ws.id);
       const norm = normalizePickerPath(ws.cwd);
@@ -186,7 +188,7 @@ export function buildQuickWindowPickerGroups(input: {
   }
 
   const orderedHostIds: string[] = [];
-  for (const host of input.hosts) {
+  for (const host of hosts) {
     if (itemsByHost.has(host.id)) orderedHostIds.push(host.id);
   }
   for (const hostId of itemsByHost.keys()) {

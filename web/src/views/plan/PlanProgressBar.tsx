@@ -189,7 +189,7 @@ export function PlanProgressBar({
         <div className="plan-kpi__metrics" role="group" aria-label={t('pm.kpi.filterStatus')}>
           <button
             type="button"
-            className={`plan-kpi__tile${statusFilter === '' ? ' is-active' : ''}`}
+            className={`plan-kpi__tile${stats.total === 0 ? ' plan-kpi__tile--zero' : ''}${statusFilter === '' ? ' is-active' : ''}`}
             data-kpi-filter="all"
             aria-pressed={statusFilter === ''}
             onClick={() => onStatusFilterChange('')}
@@ -205,7 +205,7 @@ export function PlanProgressBar({
 
           <button
             type="button"
-            className={`plan-kpi__tile plan-kpi__tile--accent${
+            className={`plan-kpi__tile plan-kpi__tile--accent${stats.inProgress === 0 ? ' plan-kpi__tile--zero' : ''}${
               statusFilter === 'in_progress' ? ' is-active' : ''
             }`}
             data-kpi-filter="in_progress"
@@ -223,7 +223,7 @@ export function PlanProgressBar({
 
           <button
             type="button"
-            className={`plan-kpi__tile${stats.blocked > 0 ? ' plan-kpi__tile--danger' : ''}${
+            className={`plan-kpi__tile${stats.blocked > 0 ? ' plan-kpi__tile--danger' : ' plan-kpi__tile--zero'}${
               statusFilter === 'blocked' ? ' is-active' : ''
             }`}
             data-kpi-filter="blocked"
@@ -241,7 +241,7 @@ export function PlanProgressBar({
 
           <button
             type="button"
-            className={`plan-kpi__tile plan-kpi__tile--ok${
+            className={`plan-kpi__tile plan-kpi__tile--ok${stats.done === 0 ? ' plan-kpi__tile--zero' : ''}${
               statusFilter === 'done' ? ' is-active' : ''
             }`}
             data-kpi-filter="done"
