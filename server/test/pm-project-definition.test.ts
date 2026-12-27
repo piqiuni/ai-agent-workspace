@@ -46,10 +46,9 @@ test("explicit source selection and initialization preserve empty and existing p
   const fixture = setup("empty");
   const { repo, userId, projectId, workspaceId } = fixture;
   const selection = definition.getProjectDefinitionSelection(userId, projectId);
-  assert.equal(selection.requiresWorkspaceSelection, true);
+  assert.equal(selection.requiresWorkspaceSelection, false);
+  assert.equal(selection.bindingWorkspaceId, workspaceId);
   assert.deepEqual(fs.readdirSync(repo), []);
-  assert.throws(() => definition.getProjectDefinitionForResolution(userId, projectId),
-    { code: "config_source_ambiguous" });
   const source = definition.previewProjectDefinitionSource(userId, projectId, workspaceId, "select");
   assert.deepEqual(fs.readdirSync(repo), []);
   definition.confirmProjectDefinitionSource(userId, projectId, workspaceId, source.previewDigest, "select");

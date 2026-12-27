@@ -1,5 +1,6 @@
 import { Upload } from 'lucide-react';
 import type { DeviceRecord, OwnerSecretBundleSummary } from '../../lib/api';
+import { shortId } from '../../lib/format';
 import {
   findSecretBundleAgentPreset,
   inferSecretBundleAgent,
@@ -73,8 +74,12 @@ export function SecretBundleAgentCards({
           ) : (
             <div className="wp11-kv">
               {activeDevices.map((device) => (
-                <span className="canvas-chip canvas-chip--ok" key={device.id}>
-                  {device.displayLabel || device.id}
+                <span
+                  className="canvas-chip canvas-chip--ok nodes-chip-truncate"
+                  key={device.id}
+                  title={device.displayLabel || device.id}
+                >
+                  {device.displayLabel || shortId(device.id, 12)}
                 </span>
               ))}
             </div>

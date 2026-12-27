@@ -4,6 +4,7 @@ import path from "node:path";
 import { getHost, getPathMappingForWorkspace, getProject, listWorkspaces } from "../db.js";
 import {
   archiveProject,
+  getOrDefaultProjectPmConfig,
   getProjectArchiveMetadata,
   getProjectDefinitionWorkspaceId,
   restoreProject,
@@ -54,12 +55,33 @@ export function getProjectDefinitionSelection(
   projectId: string,
 ): ProjectDefinitionSelection {
   const project = requireProject(userId, projectId);
-  const bindingWorkspaceId = getProjectDefinitionWorkspaceId(userId, projectId);
+  const pmConfig = getOrDefaultProjectPmConfig(userId, projectId);
+  const skipSelection = pmConfig.mode === "github" || pmConfig.syncGitHubBoard === true;
+  let bindingWorkspaceId = getProjectDefinitionWorkspaceId(userId, projectId);
   const candidates = listProjectDefinitionCandidates(userId, project);
   let selected: ProjectDefinitionReadModel | null = null;
-  if (bindingWorkspaceId) {
-    selected = readBoundProjectDefinition(userId, projectId, true).model;
+  let autoBindFailed = false;
+
+  if (!bindingWorkspaceId && !skipSelection && candidates.length === 1 && candidates[0]!.available) {
+    try {
+      const bound = setProjectDefinitionWorkspace(userId, projectId, candidates[0]!.workspaceId);
+      bindingWorkspaceId = bound.workspaceId;
+      selected = readBoundProjectDefinition(userId, projectId, true).model;
+    } catch (error) {
+      if (error instanceof ProjectDefinitionError) {
+        autoBindFailed = true;
+      } else {
+        throw error;
+      }
+    }
+  } else if (bindingWorkspaceId) {
+    try {
+      selected = readBoundProjectDefinition(userId, projectId, true).model;
+    } catch (error) {
+      if (!skipSelection) throw error;
+    }
   }
+
   return {
     revision: "project-definition-selection-v1",
     projectId,
@@ -67,7 +89,7 @@ export function getProjectDefinitionSelection(
     bindingWorkspaceId,
     candidates,
     selected,
-    requiresWorkspaceSelection: bindingWorkspaceId === null,
+    requiresWorkspaceSelection: skipSelection ? false : bindingWorkspaceId === null || autoBindFailed,
     archive: getProjectArchiveMetadata(userId, projectId),
   };
 }

@@ -8,7 +8,7 @@ import {
   normalizePairingScope,
   requestScopeLabel,
 } from '../../lib/devicePairing';
-import { formatRelative } from '../../lib/format';
+import { formatRelative, shortId } from '../../lib/format';
 import { useT } from '../../i18n/store';
 
 export const MOBILE_DEVICE_SLOT_CAPACITY = 16;
@@ -61,8 +61,10 @@ export function NodesDeviceSlotsList({
             <div className="canvas-row" key={request.id}>
               <div className="canvas-row__main">
                 <div className="canvas-row__head">
-                  <code className="canvas-code">{request.keyFingerprint}</code>
-                  <span className="canvas-chip">{request.status}</span>
+                  <code className="canvas-code nodes-chip-truncate" title={request.keyFingerprint}>
+                    {shortId(request.keyFingerprint, 12)}
+                  </code>
+                  <span className="canvas-chip nodes-chip-truncate">{request.status}</span>
                 </div>
                 <p className="canvas-row__meta">
                   {requestScopeLabel(request, hosts)} · {formatRelative(request.submittedAt)}
@@ -139,11 +141,14 @@ export function NodesDeviceSlotsList({
                 <div className="canvas-row__main">
                   <div className="canvas-row__head">
                     <span className="canvas-chip">#{index + 1}</span>
-                    <span className="canvas-row__title">
-                      {device.displayLabel || device.id}
+                    <span
+                      className="canvas-row__title nodes-chip-truncate"
+                      title={device.displayLabel || device.id}
+                    >
+                      {device.displayLabel || shortId(device.id, 12)}
                     </span>
                     <span
-                      className={`canvas-chip${isRevoked ? ' canvas-chip--warn' : ' canvas-chip--ok'}`}
+                      className={`canvas-chip nodes-chip-truncate${isRevoked ? ' canvas-chip--warn' : ' canvas-chip--ok'}`}
                     >
                       {device.status}
                     </span>

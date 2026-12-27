@@ -62,7 +62,7 @@ import { mountRecapSubsystem } from "./recap/bootstrap.js";
 import { createMobileIdentityRouter } from "./routes/mobileIdentity.js";
 import { createModelGatewayRouter } from "./routes/modelGateway.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
-import { pmRouter } from "./routes/pm.js";
+import { handlePmCatalogRequest, pmRouter } from "./routes/pm.js";
 import {
   closeWindowsPinnedImageReaderHost,
   prewarmWindowsPinnedImageReader,
@@ -465,6 +465,7 @@ app.use(
 );
 app.use("/api/model-gateway", createModelGatewayRouter({ chatService: modelChatService }));
 app.use("/api/quick-window", quickWindowRouter);
+app.get("/api/pm/catalog", requireUser, handlePmCatalogRequest);
 app.use("/api/projects/:id/pm", pmRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);

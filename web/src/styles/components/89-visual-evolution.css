@@ -122,7 +122,7 @@
 
 /* 4. Single-GPU thermal alignment in 5-slot telemetry cards */
 .nodes-clean-metrics .nodes-clean-metric--gpu-thermals {
-  grid-template-rows: 20px 5px auto auto;
+  grid-template-rows: minmax(20px, auto) 5px auto auto;
   gap: 4px;
 }
 

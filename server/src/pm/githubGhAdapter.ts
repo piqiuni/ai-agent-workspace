@@ -49,6 +49,7 @@ const FORBIDDEN_FLAGS = new Set(["--hostname", "-h", "--editor", "--config", "-c
 export interface GitHubGhAdapterOptions {
   githubRepo: string;
   githubProjectNumber?: number | null;
+  syncGitHubBoard?: boolean;
   runner?: GhCommandRunner;
   ttlMs?: number;
   now?: () => number;
@@ -220,6 +221,7 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
   readonly mode = "github" as const;
   private readonly repo: string;
   private readonly projectNumber: number | null;
+  private readonly syncGitHubBoard: boolean | undefined;
   private readonly runner: GhCommandRunner;
   private readonly ttlMs: number;
   private readonly now: () => number;
@@ -228,9 +230,75 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
   constructor(options: GitHubGhAdapterOptions) {
     this.repo = validateGitHubRepo(options.githubRepo);
     this.projectNumber = options.githubProjectNumber ?? null;
+    this.syncGitHubBoard = options.syncGitHubBoard;
     this.runner = options.runner ?? defaultGhRunner;
     this.ttlMs = options.ttlMs ?? DEFAULT_CACHE_TTL_MS;
     this.now = options.now ?? (() => Date.now());
+  }
+
+  private mapProjectStatusToWorkItemStatus(rawStatus: unknown): WorkItemStatus | null {
+    if (typeof rawStatus !== "string") return null;
+    const normalized = rawStatus.trim().toLowerCase().replace(/[\s_-]+/g, "_");
+    if (normalized === "backlog") return "backlog";
+    if (normalized === "inbox" || normalized === "triage") return "inbox";
+    if (normalized === "ready" || normalized === "todo" || normalized === "to_do") return "ready";
+    if (normalized === "in_progress" || normalized === "doing" || normalized === "active") return "in_progress";
+    if (normalized === "review" || normalized === "in_review") return "review";
+    if (normalized === "blocked" || normalized === "on_hold") return "blocked";
+    if (normalized === "done" || normalized === "closed" || normalized === "completed") return "done";
+    if (normalized === "cancelled" || normalized === "canceled") return "cancelled";
+    return null;
+  }
+
+  private async fetchProjectBoardStatuses(): Promise<Map<number, WorkItemStatus>> {
+    const map = new Map<number, WorkItemStatus>();
+    if (this.syncGitHubBoard !== true || this.projectNumber === null) return map;
+    const cacheKey = `project-status:${this.repo}:${this.projectNumber}`;
+    const cached = this.getCached<Array<[number, WorkItemStatus]>>(cacheKey);
+    if (cached) return new Map(cached);
+    try {
+      const owner = this.repo.split("/")[0]!;
+      const stdout = await this.execAllowed([
+        "project",
+        "item-list",
+        String(this.projectNumber),
+        "--owner",
+        owner,
+        "--format",
+        "json",
+        "--limit",
+        "100",
+      ]);
+      const parsed = JSON.parse(stdout || "{}") as {
+        items?: Array<{
+          status?: unknown;
+          Status?: unknown;
+          content?: { number?: unknown; url?: unknown; repository?: unknown };
+        }>;
+      };
+      for (const entry of parsed.items ?? []) {
+        const mappedStatus = this.mapProjectStatusToWorkItemStatus(entry.status ?? entry.Status);
+        if (!mappedStatus) continue;
+        const contentRepo =
+          typeof entry.content?.repository === "string"
+            ? entry.content.repository.toLowerCase()
+            : null;
+        if (contentRepo && contentRepo !== this.repo.toLowerCase()) continue;
+        let issueNum: number | null =
+          typeof entry.content?.number === "number" && Number.isSafeInteger(entry.content.number)
+            ? entry.content.number
+            : null;
+        if (issueNum === null && typeof entry.content?.url === "string") {
+          const urlMatch = /\/issues\/(\d+)$/.exec(entry.content.url);
+          if (urlMatch?.[1]) issueNum = Number.parseInt(urlMatch[1], 10);
+        }
+        if (issueNum !== null) map.set(issueNum, mappedStatus);
+      }
+      this.setCached(cacheKey, [...map.entries()]);
+    } catch {
+      /* Missing project scope or transient error falls back to issue labels cleanly. */
+    }
+    return map;
   }
 
   clearCache(): void {
@@ -266,7 +334,8 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
   }
 
   async listItems(filter: WorkItemFilter = {}): Promise<WorkItem[]> {
-    const cacheKey = `items:${this.repo}`;
+    if (this.syncGitHubBoard === false) return [];
+    const cacheKey = `items:${this.repo}:${this.syncGitHubBoard ? this.projectNumber ?? "none" : "issues"}`;
     let all = this.getCached<WorkItem[]>(cacheKey);
     if (!all) {
       const stdout = await this.execAllowed([
@@ -283,6 +352,16 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
       ]);
       const parsed = JSON.parse(stdout || "[]") as RawGhIssue[];
       all = Array.isArray(parsed) ? parsed.map(mapRawIssueToWorkItem) : [];
+      if (this.syncGitHubBoard === true && this.projectNumber !== null && all.length > 0) {
+        const boardStatuses = await this.fetchProjectBoardStatuses();
+        if (boardStatuses.size > 0) {
+          all = all.map((item) => {
+            const issueNum = Number.parseInt(item.id, 10);
+            const boardStatus = Number.isFinite(issueNum) ? boardStatuses.get(issueNum) : undefined;
+            return boardStatus ? { ...item, status: boardStatus } : item;
+          });
+        }
+      }
       this.setCached(cacheKey, all);
     }
 
@@ -490,6 +569,7 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
   }
 
   async listPhases(): Promise<PhaseSummary[]> {
+    if (this.syncGitHubBoard === false) return [];
     const milestones = await this.fetchMilestones();
     const items = await this.listItems();
     const milestoneNumByTitle = new Map(milestones.map((m) => [m.title, m.number]));

@@ -54,11 +54,13 @@ export function DelegationPresetPanel({
   };
 
   return (
-    <section className="orchestrate-delegation-presets" data-testid="delegation-presets">
-      <header className="orchestrate-delegation-presets__head">
-        <div>
-          <h3>{t('shell.orchestrate.personalPresets.title')}</h3>
-          <p>{t('shell.orchestrate.personalPresets.subtitle')}</p>
+    <section
+      className="canvas-card orchestrate-delegation-presets"
+      data-testid="delegation-presets"
+    >
+      <header className="canvas-card__head orchestrate-delegation-presets__head">
+        <div className="canvas-card__title-group">
+          <h3 className="canvas-card__title">{t('shell.orchestrate.personalPresets.title')}</h3>
         </div>
         <button
           type="button"
@@ -71,6 +73,7 @@ export function DelegationPresetPanel({
           {t('shell.orchestrate.personalPresets.new')}
         </button>
       </header>
+      <p className="canvas-note">{t('shell.orchestrate.personalPresets.subtitle')}</p>
 
       {error ? <div className="field-error" role="alert">{error}</div> : null}
       {presets.length === 0 ? (

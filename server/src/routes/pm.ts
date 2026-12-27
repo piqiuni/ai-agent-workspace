@@ -28,6 +28,8 @@ import { McpSkillsError } from "../mcpSkills/fsFence.js";
 import { previewOrBootstrapProjectPm, previewOrSyncPmSkills } from "../pm/bootstrap.js";
 import { detectOwnerFileConflicts } from "../pm/conflicts.js";
 import { probeGitHubCapabilities } from "../pm/githubCapabilities.js";
+import { GitHubGhAdapter } from "../pm/githubGhAdapter.js";
+import { handlePmCatalogRequest } from "../pm/managedCatalog.js";
 import {
   archiveProjectDefinition,
   confirmProjectDefinitionSource,
@@ -143,6 +145,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   router.use(createPmArtifactsRouter());
   router.use(createPmExtensionsRouter());
 
+  router.get("/catalog", requireUser, handlePmCatalogRequest);
+
   router.get("/config", requireUser, (req: Request, res: Response) => {
     try {
       const userId = uid(req);
@@ -159,120 +163,51 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   });
 
   router.get("/definition", requireUser, (req: Request, res: Response) => {
-    const operationId = normalizeProjectOperationId(
-      req.header("Idempotency-Key"),
-      bodyOf(req),
-    );
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      res.json(getProjectDefinitionSelection(userId, projectId));
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), bodyOf(req));
+    try { res.json(getProjectDefinitionSelection(uid(req), String(req.params.id ?? ""))); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/source/preview", requireUser, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      const workspaceId = String(body.workspaceId ?? "").trim();
-      res.json(previewProjectDefinitionSource(userId, projectId, workspaceId, operationId));
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    try { res.json(previewProjectDefinitionSource(uid(req), String(req.params.id ?? ""), String(body.workspaceId ?? "").trim(), operationId)); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/source/confirm", requireUser, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      const workspaceId = String(body.workspaceId ?? "").trim();
-      const previewDigest = String(body.previewDigest ?? "").trim();
-      res.json(
-        confirmProjectDefinitionSource(
-          userId,
-          projectId,
-          workspaceId,
-          previewDigest,
-          operationId,
-        ),
-      );
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    try { res.json(confirmProjectDefinitionSource(uid(req), String(req.params.id ?? ""), String(body.workspaceId ?? "").trim(), String(body.previewDigest ?? "").trim(), operationId)); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/init/preview", requireUser, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      res.json(
-        previewProjectInitialization(
-          userId,
-          projectId,
-          body as ProjectInitializationInput,
-          operationId,
-        ),
-      );
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    try { res.json(previewProjectInitialization(uid(req), String(req.params.id ?? ""), body as ProjectInitializationInput, operationId)); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/init/confirm", requireUser, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      const previewDigest = String(body.previewDigest ?? "").trim();
-      res.json(
-        confirmProjectInitialization(
-          userId,
-          projectId,
-          body as ProjectInitializationInput,
-          previewDigest,
-          operationId,
-        ),
-      );
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    try { res.json(confirmProjectInitialization(uid(req), String(req.params.id ?? ""), body as ProjectInitializationInput, String(body.previewDigest ?? "").trim(), operationId)); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.get("/definition/archive", requireUser, (req: Request, res: Response) => {
-    const operationId = normalizeProjectOperationId(
-      req.header("Idempotency-Key"),
-      bodyOf(req),
-    );
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      res.json({ archive: getProjectArchive(userId, projectId) });
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), bodyOf(req));
+    try { res.json({ archive: getProjectArchive(uid(req), String(req.params.id ?? "")) }); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/archive", requireUser, (req: Request, res: Response) => {
     const body = bodyOf(req);
     const operationId = normalizeProjectOperationId(req.header("Idempotency-Key"), body);
-    try {
-      const userId = uid(req);
-      const projectId = String(req.params.id ?? "");
-      const reason =
-        typeof body.reason === "string" ? body.reason.trim() || null : null;
-      res.json(archiveProjectDefinition(userId, projectId, reason, operationId));
-    } catch (error) {
-      handleDefinitionError(res, error, operationId);
-    }
+    const reason = typeof body.reason === "string" ? body.reason.trim() || null : null;
+    try { res.json(archiveProjectDefinition(uid(req), String(req.params.id ?? ""), reason, operationId)); }
+    catch (error) { handleDefinitionError(res, error, operationId); }
   });
 
   router.post("/definition/archive/restore", requireUser, (req: Request, res: Response) => {
@@ -303,7 +238,10 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
     try {
       const userId = uid(req);
       const projectId = String(req.params.id ?? "");
-      resolveProjectPmContext(userId, projectId);
+      if (!getProject(userId, projectId)) {
+        res.status(404).json({ error: { code: "not_found", message: "Project not found" } });
+        return;
+      }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const config = upsertProjectPmConfig(userId, projectId, {
         mode: body.mode === "github" ? "github" : body.mode === "markdown" ? "markdown" : undefined,
@@ -314,6 +252,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
           typeof body.githubProjectNumber === "number" || body.githubProjectNumber === null
             ? body.githubProjectNumber
             : undefined,
+        syncGitHubBoard: typeof body.syncGitHubBoard === "boolean" ? body.syncGitHubBoard : undefined,
         branchTemplate: typeof body.branchTemplate === "string" ? body.branchTemplate : undefined,
         worktreeRoot:
           typeof body.worktreeRoot === "string" || body.worktreeRoot === null
@@ -353,12 +292,25 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
     }
   });
 
+  const adapterForRead = (ctx: ReturnType<typeof resolveProjectPmContext>) =>
+    ctx.config.mode === "github"
+      ? ctx.config.syncGitHubBoard === true && ctx.config.githubRepo
+        ? new GitHubGhAdapter({
+            githubRepo: ctx.config.githubRepo,
+            githubProjectNumber: ctx.config.githubProjectNumber,
+            syncGitHubBoard: true,
+            runner: deps.ghRunner,
+          })
+        : null
+      : createAdapterForContext(ctx, deps);
+
   router.get("/board", requireUser, async (req: Request, res: Response) => {
     try {
       const userId = uid(req);
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
-      const adapter = createAdapterForContext(ctx, deps);
+      const adapter = adapterForRead(ctx);
+      if (!adapter) { res.json({ items: [], conflicts: [], githubSyncDisabled: true }); return; }
       const rawItems = await adapter.listItems({
         status: typeof req.query.status === "string" ? (req.query.status as never) : undefined,
         phase: typeof req.query.phase === "string" ? req.query.phase : undefined,
@@ -366,11 +318,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         search: typeof req.query.q === "string" ? req.query.q : undefined,
       });
       const items = enrichItemsWithBindings(userId, projectId, rawItems, req.query.includeArchived === "true");
-      const conflicts = detectOwnerFileConflicts(items);
-      res.json({ items, conflicts });
-    } catch (error) {
-      handlePmError(res, error);
-    }
+      res.json({ items, conflicts: detectOwnerFileConflicts(items) });
+    } catch (error) { handlePmError(res, error); }
   });
 
   router.get("/phases", requireUser, async (req: Request, res: Response) => {
@@ -378,12 +327,10 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const userId = uid(req);
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
-      const adapter = createAdapterForContext(ctx, deps);
-      const rawPhases = await adapter.listPhases();
-      res.json({ phases: enrichPhasesWithBindings(userId, projectId, rawPhases) });
-    } catch (error) {
-      handlePmError(res, error);
-    }
+      const adapter = adapterForRead(ctx);
+      if (!adapter) { res.json({ phases: [], githubSyncDisabled: true }); return; }
+      res.json({ phases: enrichPhasesWithBindings(userId, projectId, await adapter.listPhases()) });
+    } catch (error) { handlePmError(res, error); }
   });
 
   router.get("/docs", requireUser, (req: Request, res: Response) => {
@@ -614,7 +561,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         ? (req.body as { refs: unknown[] }).refs.map(String)
         : [];
       const ctx = resolveProjectPmContext(userId, projectId);
-      const adapter = createAdapterForContext(ctx, deps);
+      const adapter = adapterForRead(ctx);
+      if (!adapter) { res.json({ items: [], conflicts: [], githubSyncDisabled: true }); return; }
       const all = activeWorkItems(userId, projectId, await adapter.listItems());
       const wanted = new Set(refs.map((r) => r.trim().toLowerCase()));
       const selected = wanted.size > 0
@@ -768,7 +716,11 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const adapter = createAdapterForContext(ctx, deps);
+      const adapter = adapterForRead(ctx);
+      if (!adapter) {
+        res.status(409).json({ error: { code: "github_sync_disabled", message: "Enable GitHub board reading first" } });
+        return;
+      }
       const result = await exportGitHubProgressSnapshot(ctx.localRoot, adapter, {
         phase: typeof body.phase === "string" && body.phase.trim() ? body.phase.trim() : null,
         writePath: typeof body.writePath === "string" && body.writePath.trim() ? body.writePath.trim() : undefined,
@@ -783,4 +735,5 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   return router;
 }
 
+export { handlePmCatalogRequest };
 export const pmRouter = createPmRouter();

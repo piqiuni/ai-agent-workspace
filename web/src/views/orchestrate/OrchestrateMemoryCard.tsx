@@ -82,9 +82,9 @@ export function OrchestrateMemoryCard({
           aria-label={t('shell.orchestrate.memory.searchLabel')}
           onChange={(event) => onQueryChange(event.target.value)}
         />
-        <button type="submit" className="button button--small">
+        <button type="submit" className="button button--small" data-testid="orchestrate-memory-search-btn">
           <Search size={12} aria-hidden="true" />
-          <span>{t('common.action.refresh')}</span>
+          <span>{t('shell.orchestrate.memory.searchAction')}</span>
         </button>
       </form>
 
@@ -99,40 +99,37 @@ export function OrchestrateMemoryCard({
               {t('shell.orchestrate.memory.diagSummary', memoryDiag)}
             </p>
           ) : null}
-          <div className="canvas-row__actions">
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              onClick={onOpenSettings}
-            >
-              {t('shell.orchestrate.memory.manageInSettings')}
-            </button>
-          </div>
         </div>
       ) : (
         <div className="canvas-list">
-          {memoryIndex.entries.slice(0, 8).map((entry) => (
-            <article className="canvas-row" key={`${entry.workspaceId}:${entry.id}`}>
-              <div className="canvas-row__main">
-                <div className="canvas-row__head">
-                  <span className="canvas-row__title">{entry.title}</span>
-                  <span
-                    className={`canvas-chip${
-                      entry.status === 'active' ? ' canvas-chip--ok' : ' canvas-chip--warn'
-                    }`}
-                  >
-                    {entry.status === 'active'
-                      ? t('shell.orchestrate.memory.statusActive')
-                      : t('shell.orchestrate.memory.statusStale')}
-                  </span>
+          {memoryIndex.entries.slice(0, 8).map((entry) => {
+            const sourceFile = (entry as { sourceFile?: string }).sourceFile ?? 'PROJECT_MEMORY.md';
+            return (
+              <article className="canvas-row" key={`${entry.workspaceId}:${entry.id}`}>
+                <div className="canvas-row__main">
+                  <div className="canvas-row__head">
+                    <span className="canvas-row__title">{entry.title}</span>
+                    <span className="canvas-chip" data-memory-source-file={sourceFile}>
+                      {sourceFile}
+                    </span>
+                    <span
+                      className={`canvas-chip${
+                        entry.status === 'active' ? ' canvas-chip--ok' : ' canvas-chip--warn'
+                      }`}
+                    >
+                      {entry.status === 'active'
+                        ? t('shell.orchestrate.memory.statusActive')
+                        : t('shell.orchestrate.memory.statusStale')}
+                    </span>
+                  </div>
+                  <p className="canvas-row__meta">
+                    {entry.hostName} · {entry.appliesTo || entry.source}
+                  </p>
+                  {entry.summary ? <p className="canvas-row__meta">{entry.summary}</p> : null}
                 </div>
-                <p className="canvas-row__meta">
-                  {entry.hostName} · {entry.appliesTo || entry.source}
-                </p>
-                {entry.summary ? <p className="canvas-row__meta">{entry.summary}</p> : null}
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

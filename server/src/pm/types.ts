@@ -145,6 +145,7 @@ export interface ProjectPmConfig {
   roadmapPath: string;
   githubRepo: string | null;
   githubProjectNumber: number | null;
+  syncGitHubBoard?: boolean;
   branchTemplate: string;
   worktreeRoot: string | null;
   createdAt: number;
@@ -157,6 +158,7 @@ export interface ProjectPmConfigPatch {
   roadmapPath?: string;
   githubRepo?: string | null;
   githubProjectNumber?: number | null;
+  syncGitHubBoard?: boolean;
   branchTemplate?: string;
   worktreeRoot?: string | null;
 }

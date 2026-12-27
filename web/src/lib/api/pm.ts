@@ -30,7 +30,59 @@ function pmBase(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/pm`;
 }
 
+export interface ManagedPmCatalogWorkspace {
+  id: string;
+  projectId: string | null;
+  hostId: string;
+  hostName: string;
+  hostKind: string;
+  cwd: string;
+  label: string;
+  branch: string | null;
+  kind: 'checkout' | 'worktree';
+  verified: boolean;
+  hasSovrelDir: boolean;
+  hasProjectYaml: boolean;
+  hasLegacyPmJson: boolean;
+  hasIssuesDir: boolean;
+  hasRoadmap: boolean;
+  detectedGithubRepo: string | null;
+}
+
+export interface ManagedPmCatalogProject {
+  id: string;
+  name: string;
+  mode: PmMode;
+  syncGitHubBoard: boolean;
+  githubRepo: string | null;
+  githubProjectNumber: number | null;
+  definitionWorkspaceId: string | null;
+  workspaceCount: number;
+  detectedGithubRepo: string | null;
+  hasSovrelDocs: boolean;
+  workspaces: ManagedPmCatalogWorkspace[];
+}
+
+export interface ManagedPmCatalogTaskWorkspace {
+  id: string;
+  hostId: string;
+  projectCwd: string;
+  title: string;
+  branchName: string | null;
+  worktreePath: string | null;
+  sessionCount: number;
+}
+
+export interface ManagedPmCatalog {
+  source: 'managed-only';
+  queriedGitHubApi: false;
+  projects: ManagedPmCatalogProject[];
+  workspaces: ManagedPmCatalogWorkspace[];
+  taskWorkspaces: ManagedPmCatalogTaskWorkspace[];
+}
+
 export const pmApi = {
+  pmCatalog: (): Promise<ManagedPmCatalog> => request('/pm/catalog'),
   pmRun: (projectId: string, runId: string): Promise<{ run: PmRunView; events: PmRunEvent[] }> =>
     request(`${pmBase(projectId)}/runs/${encodeURIComponent(runId)}`),
   pmRuns: (projectId: string, ref?: string): Promise<{ runs: PmRunView[] }> =>

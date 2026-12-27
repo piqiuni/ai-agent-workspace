@@ -68,13 +68,29 @@ function workerTone(state: string): 'online' | 'error' | 'waiting' | 'unknown' {
   return 'unknown';
 }
 
-function workerProgressMeta(state: string): { percent: number; tone: 'working' | 'done' | 'waiting' | 'killed' } {
-  if (state === 'succeeded') return { percent: 100, tone: 'done' };
-  if (state === 'failed' || state === 'canceled' || state === 'outcome_unknown') return { percent: 100, tone: 'killed' };
-  if (state === 'running' || state === 'cancel_requested') return { percent: 65, tone: 'working' };
-  if (state === 'queued' || state === 'dispatching') return { percent: 25, tone: 'waiting' };
-  return { percent: 15, tone: 'waiting' };
+function workerBadgeTone(state: string): 'working' | 'done' | 'waiting' | 'killed' {
+  if (state === 'succeeded') return 'done';
+  if (state === 'failed' || state === 'canceled' || state === 'outcome_unknown') return 'killed';
+  if (state === 'running' || state === 'cancel_requested') return 'working';
+  return 'waiting';
 }
+
+const WORKER_STATE_KEY: Record<string, string> = {
+  queued: 'shell.orchestrate.workers.state.queued',
+  dispatching: 'shell.orchestrate.workers.state.dispatching',
+  running: 'shell.orchestrate.workers.state.running',
+  cancel_requested: 'shell.orchestrate.workers.state.cancel_requested',
+  succeeded: 'shell.orchestrate.workers.state.succeeded',
+  failed: 'shell.orchestrate.workers.state.failed',
+  canceled: 'shell.orchestrate.workers.state.canceled',
+  outcome_unknown: 'shell.orchestrate.workers.state.outcome_unknown',
+};
+
+const PERMISSION_LABEL_KEY: Record<string, string> = {
+  readonly: 'dialog.delegation.permissionReadonly',
+  workspace: 'dialog.delegation.permissionWorkspace',
+  full: 'dialog.delegation.permissionFull',
+};
 
 export function summarizeOrchestrateWorkers(workers: readonly CodexWorkerSnapshot[]) {
   let running = 0;
@@ -255,11 +271,6 @@ export function OrchestrateView({
 
   return (
     <div className="activity-canvas-stack" data-testid="orchestrate-view">
-      <OrchestrateGuidanceCard
-        onApplyTemplate={(preset) => onOpenDelegationCompose(preset)}
-        onOpenChatDelegation={handleOpenChatDelegation}
-      />
-
       <section className="canvas-card orchestrate-hero" data-testid="orchestrate-hero">
         <div className="orchestrate-hero__top">
           <div className="orchestrate-hero__copy">
@@ -329,20 +340,10 @@ export function OrchestrateView({
         </div>
       </section>
 
-      {showDelegations ? (
-        <DelegationPresetPanel
-          userId={userId}
-          hosts={hosts}
-          onOpenDelegationReview={onOpenDelegationReview}
-        />
-      ) : null}
-
-      {showDelegations ? (
-        <WorkflowPresetsCard
-          presets={activePresets}
-          onApplyPreset={(preset) => onOpenDelegationCompose(preset)}
-        />
-      ) : null}
+      <OrchestrateGuidanceCard
+        onApplyTemplate={(preset) => onOpenDelegationCompose(preset)}
+        onOpenChatDelegation={handleOpenChatDelegation}
+      />
 
       <div className={`activity-canvas-grid${activeTab === 'all' ? ' activity-canvas-grid--two' : ''}`}>
         {showWorkers ? (
@@ -390,19 +391,25 @@ export function OrchestrateView({
                   const plan = delegationById.get(snapshot.execution.delegationId);
                   const canJump = Boolean(plan?.sourceHostId && plan?.sourceSessionId);
                   const expanded = Boolean(expandedWorkers[execId]);
-                  const progress = workerProgressMeta(snapshot.execution.state);
+                  const tone = workerBadgeTone(snapshot.execution.state);
+                  const stateKey = WORKER_STATE_KEY[snapshot.execution.state];
+                  const stateLabel = stateKey ? t(stateKey as never) : snapshot.execution.state;
                   const title = plan?.taskPrompt ?? shortId(snapshot.execution.delegationId, 16);
+                  const hostLabel = plan?.targetHostId
+                    ? hostNames.get(plan.targetHostId) ?? shortId(plan.targetHostId, 12)
+                    : null;
+                  const changedFiles = snapshot.worker?.worktree?.changedFiles ?? [];
                   const summaryText = snapshot.worker?.worktree
                     ? t('shell.orchestrate.workers.worktree', {
                         branch: snapshot.worker.worktree.branch,
-                        files: snapshot.worker.worktree.changedFiles.length,
+                        files: changedFiles.length,
                       })
                     : shortId(execId, 12);
 
                   return (
                     <article
                       key={execId}
-                      className={`swarm-worker-row${expanded ? ' is-expanded' : ''}`}
+                      className={`swarm-worker-row swarm-worker-row--${tone}${expanded ? ' is-expanded' : ''}`}
                       data-orchestrate-worker={execId}
                       data-orchestrate-worker-expanded={expanded ? 'true' : 'false'}
                     >
@@ -419,8 +426,8 @@ export function OrchestrateView({
                           </span>
                           <StatusDot status={workerTone(snapshot.execution.state)} />
                           <span className="swarm-worker-row__name" title={title}>{title}</span>
-                          <span className={`swarm-worker-row__badge swarm-worker-row__badge--${progress.tone}`}>
-                            {snapshot.execution.state}
+                          <span className={`swarm-worker-row__badge swarm-worker-row__badge--${tone}`}>
+                            {stateLabel}
                           </span>
                           <span className="swarm-worker-row__summary">{summaryText}</span>
                           <span className="swarm-worker-row__time">
@@ -429,23 +436,18 @@ export function OrchestrateView({
                         </button>
                       </div>
 
-                      <div
-                        className="swarm-worker-row__bar"
-                        role="progressbar"
-                        aria-valuenow={progress.percent}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                      >
-                        <div
-                          className={`swarm-worker-row__fill swarm-worker-row__fill--${progress.tone}`}
-                          style={{ width: `${progress.percent}%` }}
-                        />
-                      </div>
-
                       {expanded ? (
                         <div className="swarm-worker-row__details">
+                          {plan?.taskPrompt ? (
+                            <p className="swarm-worker-row__brief">{plan.taskPrompt}</p>
+                          ) : null}
                           <div className="swarm-worker-row__meta">
                             <code className="canvas-code">{shortId(execId, 18)}</code>
+                            {hostLabel ? (
+                              <span className="canvas-chip">
+                                {t('shell.orchestrate.workers.hostLabel', { host: hostLabel })}
+                              </span>
+                            ) : null}
                             <span className="canvas-chip">{summaryText}</span>
                             {canJump ? (
                               <button
@@ -458,6 +460,20 @@ export function OrchestrateView({
                               </button>
                             ) : null}
                           </div>
+                          {changedFiles.length > 0 ? (
+                            <div className="swarm-worker-row__logs">
+                              <span className="swarm-worker-row__logs-title">
+                                {t('shell.orchestrate.workers.changedFilesLabel', { count: changedFiles.length })}
+                              </span>
+                              <ul className="swarm-worker-row__log-list">
+                                {changedFiles.slice(0, 12).map((file) => (
+                                  <li className="swarm-worker-row__log-item" key={file}>
+                                    <code className="swarm-worker-row__log-text">{file}</code>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
                         </div>
                       ) : null}
                     </article>
@@ -529,7 +545,7 @@ export function OrchestrateView({
                           ) : null}
                         </div>
                         <p className="canvas-row__meta">
-                          {hostLabel} · {plan.permission} · {formatRelative(plan.updatedAt ?? plan.createdAt)}
+                          {hostLabel} · {PERMISSION_LABEL_KEY[plan.permission] ? t(PERMISSION_LABEL_KEY[plan.permission] as never) : plan.permission} · {formatRelative(plan.updatedAt ?? plan.createdAt)}
                         </p>
                       </div>
                       <div className="canvas-row__actions">
@@ -570,6 +586,21 @@ export function OrchestrateView({
           />
         ) : null}
       </div>
+
+      {showDelegations ? (
+        <DelegationPresetPanel
+          userId={userId}
+          hosts={hosts}
+          onOpenDelegationReview={onOpenDelegationReview}
+        />
+      ) : null}
+
+      {showDelegations ? (
+        <WorkflowPresetsCard
+          presets={activePresets}
+          onApplyPreset={(preset) => onOpenDelegationCompose(preset)}
+        />
+      ) : null}
     </div>
   );
 }

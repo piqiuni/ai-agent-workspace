@@ -698,6 +698,15 @@ export function DelegationPresetEditor({
             {t('shell.orchestrate.personalPresets.addStep')}
           </button>
           {error ? <FieldError>{error}</FieldError> : null}
+          {!error && editorError ? (
+            <p
+              className="field-error delegation-preset-validation-hint"
+              role="status"
+              data-testid="delegation-preset-validation-hint"
+            >
+              {editorError}
+            </p>
+          ) : null}
           <p className="field-hint">{t('shell.orchestrate.personalPresets.saveHint')}</p>
         </div>
         <footer className="dialog-foot">

@@ -170,7 +170,7 @@ export function NodesPairingSection({
 
   return (
     <section
-      className="canvas-card"
+      className="canvas-card nodes-pairing-card"
       aria-label={t('shell.nodes.section.pairing')}
     >
       <header className="canvas-card__head">

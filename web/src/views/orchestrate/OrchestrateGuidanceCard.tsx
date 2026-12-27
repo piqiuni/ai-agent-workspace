@@ -1,7 +1,36 @@
-import { Activity, Compass, GitPullRequest, MessageSquare, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  GitPullRequest,
+  MessageSquare,
+  Sparkles,
+} from 'lucide-react';
 import type { PluginWorkflowPreset } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+
+export const ORCHESTRATE_GUIDANCE_STORAGE_KEY = 'sovrel.orchestrate.guidance.collapsed';
+
+function readGuidanceCollapsed(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    return window.localStorage.getItem(ORCHESTRATE_GUIDANCE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeGuidanceCollapsed(collapsed: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ORCHESTRATE_GUIDANCE_STORAGE_KEY, collapsed ? '1' : '0');
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 export interface OrchestrateStarterTemplate {
   id: 'cross-host-health' | 'batch-pr-audit';
@@ -60,13 +89,23 @@ export function OrchestrateGuidanceCard({
   onOpenChatDelegation,
 }: OrchestrateGuidanceCardProps) {
   const { t } = useT();
+  const [collapsed, setCollapsed] = useState<boolean>(readGuidanceCollapsed);
   const templates = buildOrchestrateStarterTemplates(t);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      writeGuidanceCollapsed(next);
+      return next;
+    });
+  };
 
   return (
     <section
-      className="canvas-card orchestrate-guidance"
+      className={`canvas-card orchestrate-guidance${collapsed ? ' is-collapsed' : ''}`}
       aria-label={t('shell.orchestrate.guidance.title')}
       data-testid="orchestrate-guidance-banner"
+      data-collapsed={collapsed ? 'true' : 'false'}
     >
       <div className="orchestrate-guidance__head">
         <span className="orchestrate-guidance__icon" aria-hidden="true">
@@ -76,12 +115,29 @@ export function OrchestrateGuidanceCard({
           <h3 className="orchestrate-guidance__title">
             {t('shell.orchestrate.guidance.title')}
           </h3>
-          <p className="orchestrate-guidance__body">
-            {t('shell.orchestrate.guidance.body')}
-          </p>
+          {collapsed ? null : (
+            <p className="orchestrate-guidance__body">
+              {t('shell.orchestrate.guidance.body')}
+            </p>
+          )}
         </div>
+        <button
+          type="button"
+          className="button button--small button--ghost orchestrate-guidance__toggle"
+          aria-expanded={!collapsed}
+          data-testid="orchestrate-guidance-toggle"
+          onClick={toggleCollapsed}
+        >
+          {collapsed ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronUp size={13} aria-hidden="true" />}
+          <span>
+            {collapsed
+              ? t('shell.orchestrate.guidance.expand')
+              : t('shell.orchestrate.guidance.collapse')}
+          </span>
+        </button>
       </div>
 
+      {collapsed ? null : (
       <div
         className="orchestrate-guidance__templates"
         role="group"
@@ -142,6 +198,7 @@ export function OrchestrateGuidanceCard({
           </div>
         </article>
       </div>
+      )}
     </section>
   );
 }

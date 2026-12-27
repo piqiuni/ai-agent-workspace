@@ -50,6 +50,7 @@ export function PlanSettingsBar({
       ? String(config.githubProjectNumber)
       : '',
   );
+  const [syncGitHubBoard, setSyncGitHubBoard] = useState(Boolean(config?.syncGitHubBoard));
   const [saving, setSaving] = useState(false);
   const [busyAction, setBusyAction] = useState<'bootstrap' | 'skills' | null>(null);
   const [notice, setNotice] = useState('');
@@ -63,6 +64,7 @@ export function PlanSettingsBar({
         ? String(config.githubProjectNumber)
         : '',
     );
+    setSyncGitHubBoard(Boolean(config?.syncGitHubBoard));
   }, [config]);
 
   const handleSave = async () => {
@@ -76,6 +78,7 @@ export function PlanSettingsBar({
         mode,
         githubRepo: githubRepo.trim() || null,
         githubProjectNumber: Number.isFinite(parsedNum) ? parsedNum : null,
+        syncGitHubBoard,
       });
       onConfigSaved(res.config);
       setNotice(t('pm.settings.savedNotice'));
@@ -182,6 +185,15 @@ export function PlanSettingsBar({
                 value={projectNum}
                 onChange={(event) => setProjectNum(event.target.value)}
               />
+            </label>
+            <label className="plan-settings-toggle" data-testid="plan-settings-sync-gh-toggle">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={syncGitHubBoard}
+                onChange={(event) => setSyncGitHubBoard(event.target.checked)}
+              />
+              <span>{t('pm.settings.syncGitHubBoard')}</span>
             </label>
           </>
         ) : null}
