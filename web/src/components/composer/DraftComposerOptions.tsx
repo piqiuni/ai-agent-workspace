@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Shield, SlidersHorizontal } from 'lucide-react';
+import { Shield, SlidersHorizontal } from 'lucide-react';
 import type {
   AgyMode,
   ClaudeResumeMode,
@@ -11,9 +11,11 @@ import type {
   ProviderId,
 } from '../../lib/api';
 import {
-  HOST_PROVIDER_LABELS,
-  HOST_PROVIDER_ORDER,
-} from '../../lib/hostProviders';
+  CLI_PROVIDER_LABELS,
+  CLI_PROVIDER_ORDER,
+  modelsForProvider,
+  resolveConcreteModel,
+} from '../../lib/cliModelCatalog';
 import {
   providerSelection,
   type ProviderSelectionReason,
@@ -27,26 +29,6 @@ import {
 } from '../ComposerModelEffortPopover';
 import { AGY_MODE_ITEMS, PERMISSION_ITEMS } from './ComposerMenus';
 import { useT, type Translator } from '../../i18n/store';
-
-const AGY_MODEL_PRESETS = [
-  'claude-opus-4-6',
-  'claude-sonnet-4-6',
-  'gemini-2.5-pro',
-  'gpt-5',
-] as const;
-const CLAUDE_MODEL_PRESETS = ['claude-opus-4-6', 'claude-sonnet-4-6'] as const;
-const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-
-function presetModels(ids: readonly string[], label: string): ModelInfo[] {
-  return ids.map((id) => ({
-    id,
-    displayName: id,
-    description: label,
-    isDefault: false,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: [...AGY_EFFORTS],
-  }));
-}
 
 function reasonLabel(
   reason: ProviderSelectionReason | null,
@@ -72,15 +54,6 @@ function reasonLabel(
   }
 }
 
-function modelsFor(
-  provider: ProviderId,
-  hostModels: readonly ModelInfo[],
-): ModelInfo[] {
-  if (provider === 'codex') return [...hostModels];
-  if (provider === 'agy') return presetModels(AGY_MODEL_PRESETS, 'AGY route');
-  return presetModels(CLAUDE_MODEL_PRESETS, 'Claude model');
-}
-
 export function DraftComposerOptions({
   draft,
   host,
@@ -102,9 +75,7 @@ export function DraftComposerOptions({
 }) {
   const { t } = useT();
   const root = React.useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<'provider' | 'permission' | 'agyMode' | 'modelEffort' | null>(
-    null,
-  );
+  const [open, setOpen] = useState<'permission' | 'agyMode' | 'modelEffort' | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -128,7 +99,7 @@ export function DraftComposerOptions({
 
   const selections = useMemo(
     () =>
-      HOST_PROVIDER_ORDER.map((provider) => ({
+      CLI_PROVIDER_ORDER.map((provider) => ({
         provider,
         selection: providerSelection(host, provider, capabilities, claudeResumeMode),
       })),
@@ -136,24 +107,29 @@ export function DraftComposerOptions({
   );
   const groups: ComposerModelProviderGroup[] = selections.map(({ provider, selection }) => ({
     provider,
-    label: HOST_PROVIDER_LABELS[provider],
+    label: CLI_PROVIDER_LABELS[provider],
     enabled: selection.selectable,
     reason: selection.selectable ? null : reasonLabel(selection.reason, t),
-    models: selection.selectable ? modelsFor(provider, hostModels) : [],
+    models: selection.selectable ? modelsForProvider(provider, hostModels) : [],
   }));
-  const providerModels = modelsFor(draft.provider, hostModels);
-  const matchedModel =
-    providerModels.find((entry) => entry.id === draft.model) ??
-    providerModels.find((entry) => entry.displayName === draft.model);
-  const displayModel = draft.model
-    ? matchedModel?.displayName ?? draft.model
-    : t('composer.draftOptions.providerDefault');
+  const providerModels = useMemo(
+    () => modelsForProvider(draft.provider, hostModels),
+    [draft.provider, hostModels],
+  );
+  const resolvedModel = useMemo(
+    () =>
+      resolveConcreteModel({
+        provider: draft.provider,
+        modelOverride: draft.model,
+        hostModels,
+      }),
+    [draft.provider, draft.model, hostModels],
+  );
+  const displayModel = resolvedModel.displayName;
   const effortOptions =
-    matchedModel && matchedModel.supportedReasoningEfforts.length > 0
-      ? matchedModel.supportedReasoningEfforts
-      : draft.provider === 'agy'
-        ? [...AGY_EFFORTS]
-        : [...DEFAULT_EFFORT_LEVELS];
+    resolvedModel.entry && resolvedModel.entry.supportedReasoningEfforts.length > 0
+      ? resolvedModel.entry.supportedReasoningEfforts
+      : [...DEFAULT_EFFORT_LEVELS];
   const permissionLabel = t(
     PERMISSION_ITEMS.find(([value]) => value === draft.permission)?.[1] ??
       'composer.permission.default',
@@ -163,19 +139,6 @@ export function DraftComposerOptions({
       'composer.agyMode.default',
   );
 
-  const selectProvider = (provider: ProviderId, selectable: boolean) => {
-    if (!selectable || disabled) return;
-    if (provider === draft.provider) { setOpen(null); return; }
-    onChangeDraft({
-      ...draft,
-      provider,
-      model: '',
-      effort: '',
-      agyMode: provider === 'agy' ? draft.agyMode ?? '' : '',
-    });
-    setOpen(null);
-  };
-
   return (
     <div
       className="draft-composer-options"
@@ -184,25 +147,8 @@ export function DraftComposerOptions({
       data-testid="draft-composer-options"
       data-draft-provider={draft.provider}
     >
-      <button
-        type="button"
-        className={`composer-chip composer-chip--provider${
-          open === 'provider' ? ' is-active' : ''
-        }`}
-        aria-haspopup="menu"
-        aria-expanded={open === 'provider'}
-        aria-controls="draft-provider-menu"
-        disabled={disabled}
-        onClick={() => setOpen(open === 'provider' ? null : 'provider')}
-      >
-        <span className="composer-chip-label">{HOST_PROVIDER_LABELS[draft.provider]}</span>
-        {open === 'provider' ? (
-          <ChevronUp size={12} aria-hidden="true" />
-        ) : (
-          <ChevronDown size={12} aria-hidden="true" />
-        )}
-      </button>
       <ComposerModelEffortTrigger
+        provider={draft.provider}
         displayModel={displayModel}
         displayEffort={draft.effort}
         open={open === 'modelEffort'}
@@ -245,35 +191,6 @@ export function DraftComposerOptions({
         </button>
       )}
 
-      {open === 'provider' ? (
-        <div className="composer-menu composer-menu--permission" id="draft-provider-menu">
-          {selections.map(({ provider, selection }) => (
-            <button
-              type="button"
-              key={provider}
-              className={`composer-menu-item${
-                draft.provider === provider ? ' is-active' : ''
-              }`}
-              disabled={!selection.selectable}
-              data-draft-provider-option={provider}
-              onClick={() => selectProvider(provider, selection.selectable)}
-            >
-              <span className="draft-option-row">
-                <strong>{HOST_PROVIDER_LABELS[provider]}</strong>
-                {draft.provider === provider ? (
-                  <Check size={12} aria-hidden="true" />
-                ) : null}
-              </span>
-              {!selection.selectable ? (
-                <span className="composer-menu-hint">
-                  {reasonLabel(selection.reason, t)}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
       {open === 'permission' ? (
         <div className="composer-menu composer-menu--permission" id="draft-permission-menu">
           {PERMISSION_ITEMS.map(([value, label, hint]) => (
@@ -298,7 +215,7 @@ export function DraftComposerOptions({
           {AGY_MODE_ITEMS.map(([value, label, hint]) => (
             <button
               type="button"
-              key={value}
+              key={value || 'default'}
               className={`composer-menu-item${
                 (draft.agyMode ?? '') === value ? ' is-active' : ''
               }`}
@@ -320,12 +237,13 @@ export function DraftComposerOptions({
         providerGroups={groups}
         activeProvider={draft.provider}
         modelOverride={draft.model}
+        sessionModel={resolvedModel.id}
         effortOverride={draft.effort}
         effortOptions={effortOptions}
         onSelectModel={(entry) =>
           onChangeDraft({ ...draft, model: entry.id, effort: entry.defaultReasoningEffort ?? '' })
         }
-        onSelectProviderModel={(provider, entry) =>
+        onSelectProviderModel={(provider: ProviderId, entry: ModelInfo) =>
           onChangeDraft({
             ...draft,
             provider,

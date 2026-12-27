@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, CircleStop, Link2, Send, X } from 'lucide-react';
-import { api, ApiError, type CrossAgentHandoffResponse, type ProviderId } from '../lib/api';
+import { api, ApiError, type AcpUsage, type CrossAgentHandoffResponse, type ProviderId } from '../lib/api';
 import { loadShortcutPrefs, shouldSendComposerMessage, subscribeShortcutPrefs } from '../lib/shortcuts';
 import { desktopBridge } from '../lib/desktop';
 import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
@@ -16,11 +16,12 @@ import { recordDeliveredInputForUser } from '../lib/inputReuse/store';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
-import { HandoffNoticeBanner, HandoffProviderSelector, resolveComposerInputState, useHostProviderCapabilities } from './HandoffProviderBar';
+import { HandoffNoticeBanner, resolveComposerInputState, useHostProviderCapabilities } from './HandoffProviderBar';
+import { ComposerContextIndicator } from './ComposerContextIndicator';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
-import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
+import { buildComposerProviderGroups, ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import { ComposerAttachmentsList, ComposerCitationsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
 import { AutomationMentionChips, serializeAutomationContextForPrompt } from './composer/AutomationMentionChips';
 import { ComposerImageAttachButton, ComposerImageFileInput } from './composer/ComposerImageControls';
@@ -38,6 +39,7 @@ export interface ComposerProps {
   activeTurnId: string | null;
   sessionModel?: string | null;
   sessionEffort?: string | null;
+  usage?: AcpUsage | null;
   cwd?: string | null;
   provider?: 'codex' | 'agy' | 'claude-code';
   agyConversationId?: string | null;
@@ -52,7 +54,7 @@ export function Composer(props: ComposerProps) {
 }
 
 function ScopedComposer({
-  userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
+  userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, usage = null, cwd,
   provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
@@ -139,12 +141,13 @@ function ScopedComposer({
   };
 
   const menus = useComposerMenus({
-    hostId,
-    isAgy: targetIsAgy,
-    provider: targetProvider,
+    hostId, isAgy: targetIsAgy, provider: targetProvider,
     sessionModel: isCrossAgentHandoff ? null : sessionModel,
-    sessionEffort: isCrossAgentHandoff ? null : sessionEffort,
-    t,
+    sessionEffort: isCrossAgentHandoff ? null : sessionEffort, t,
+  });
+  const providerGroups = buildComposerProviderGroups({
+    hostId, currentProvider, capabilitiesByProvider,
+    codexHostModels: menus.codexHostModels, disabledReason: t('composer.draftOptions.missingCli'),
   });
 
   const pickers = useComposerPickers({
@@ -546,44 +549,18 @@ function ScopedComposer({
           <div className="composer-options" onClickCapture={() => {
             pickers.closePickers(); setTemplatesOpen(false); setReuseOpen(false);
           }}>
-            <HandoffProviderSelector currentProvider={currentProvider} targetProvider={targetProvider}
-              disabled={!hasSession || busy} onSelectTarget={setTargetProvider} />
-            <ComposerMenuChips disabled={disabled} menus={menus} />
+            <ComposerMenuChips disabled={disabled} menus={menus} isCrossAgent={isCrossAgentHandoff} />
           </div>
           <div className="composer-utilities">
-          <ComposerImageAttachButton
-            label={imageInputBlockReason ?? t('composer.aria.attachImages')}
-            disabled={!hasSession || !imageInputAllowed || disabled || sendingBlocked}
-            onClick={() => fileInputRef.current?.click()}
-            uploading={uploading}
-          />
-          <IconButton
-            icon={Link2}
-            label={t('composer.aria.reference')}
-            aria-expanded={pickers.mentionOpen}
-            aria-controls="composer-mention-picker"
-            disabled={disabled}
-            onClick={pickers.toggleMentionPicker}
-          />
-          <PromptTemplatesTrigger
-            templates={activeTemplates}
-            provider={targetProvider}
-            disabled={disabled}
-            open={templatesOpen}
-            onToggle={() => { menus.closeMenu(); pickers.closePickers(); setReuseOpen(false); setTemplatesOpen((v) => !v); }}
-          />
+          <ComposerImageAttachButton label={imageInputBlockReason ?? t('composer.aria.attachImages')} disabled={!hasSession || !imageInputAllowed || disabled || sendingBlocked} onClick={() => fileInputRef.current?.click()} uploading={uploading} />
+          <IconButton icon={Link2} label={t('composer.aria.reference')} aria-expanded={pickers.mentionOpen} aria-controls="composer-mention-picker" disabled={disabled} onClick={pickers.toggleMentionPicker} />
+          <PromptTemplatesTrigger templates={activeTemplates} provider={targetProvider} disabled={disabled} open={templatesOpen} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setReuseOpen(false); setTemplatesOpen((v) => !v); }} />
           <InputReuseTrigger open={reuseOpen} disabled={disabled} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen(false); setReuseOpen((v) => !v); }} />
-          <ComposerVoiceTrigger
-            state={voice.state}
-            disabled={disabled}
-            visible={voice.enabled}
-            onStart={voice.start}
-            onStop={voice.stop}
-            onAbort={voice.abort}
-          />
+          <ComposerVoiceTrigger state={voice.state} disabled={disabled} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
           <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
           </div>
           <span className="composer-actions">
+            <ComposerContextIndicator usage={isCrossAgentHandoff ? null : usage} model={menus.resolvedModelId} provider={targetProvider} />
             {running ? (
               <>
                 <IconButton
@@ -621,7 +598,17 @@ function ScopedComposer({
               />
             )}
           </span>
-          <ComposerMenus menus={menus} sessionModel={sessionModel} sessionEffort={sessionEffort} />
+          <ComposerMenus
+            menus={menus}
+            sessionModel={isCrossAgentHandoff ? null : sessionModel}
+            sessionEffort={isCrossAgentHandoff ? null : sessionEffort}
+            providerGroups={providerGroups}
+            activeProvider={targetProvider}
+            onSelectProviderModel={(nextProvider, entry) => {
+              menus.applyProviderSelection(nextProvider, entry);
+              if (nextProvider !== targetProvider) setTargetProvider(nextProvider);
+            }}
+          />
         </div>
       </div>
       </div>

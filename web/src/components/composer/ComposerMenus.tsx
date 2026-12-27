@@ -1,12 +1,48 @@
 import * as React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Shield } from 'lucide-react';
 import { api, type AgyMode, type ModelInfo, type ProviderId } from '../../lib/api';
+import {
+  CLI_PROVIDER_LABELS,
+  CLI_PROVIDER_ORDER,
+  modelsForProvider,
+  resolveConcreteEffort,
+  resolveConcreteModel,
+} from '../../lib/cliModelCatalog';
+import type { HostProviderCapability } from '../../lib/api';
+
+export function buildComposerProviderGroups({
+  hostId,
+  currentProvider,
+  capabilitiesByProvider,
+  codexHostModels,
+  disabledReason,
+}: {
+  hostId: string | null;
+  currentProvider: ProviderId;
+  capabilitiesByProvider: Record<string, HostProviderCapability>;
+  codexHostModels: readonly ModelInfo[];
+  disabledReason: string;
+}): ComposerModelProviderGroup[] {
+  return CLI_PROVIDER_ORDER.map((id) => {
+    const cap = hostId ? capabilitiesByProvider[`${hostId}:${id}`] ?? null : null;
+    const isCurrent = id === currentProvider;
+    const unavailable = !isCurrent && (cap?.availability === 'missing' || cap?.availability === 'unsupported');
+    return {
+      provider: id,
+      label: CLI_PROVIDER_LABELS[id],
+      enabled: !unavailable,
+      reason: unavailable ? disabledReason : null,
+      models: modelsForProvider(id, codexHostModels),
+    };
+  });
+}
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
+  type ComposerModelProviderGroup,
 } from '../ComposerModelEffortPopover';
 
 export type Permission = 'default' | 'readonly' | 'workspace' | 'full';
@@ -26,75 +62,17 @@ export const AGY_MODE_ITEMS: Array<[AgyMode | '', MessageKey, MessageKey]> = [
   ['plan', 'composer.agyMode.plan', 'composer.agyMode.planHint'],
 ];
 
-const AGY_COMPOSER_MODELS: ModelInfo[] = [
-  {
-    id: 'claude-opus-4-6',
-    displayName: 'claude-opus-4-6',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'high',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  },
-  {
-    id: 'claude-sonnet-4-6',
-    displayName: 'claude-sonnet-4-6',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  },
-  {
-    id: 'gemini-2.5-pro',
-    displayName: 'gemini-2.5-pro',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  },
-  {
-    id: 'gpt-5',
-    displayName: 'gpt-5',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  },
-];
-
-const CLAUDE_COMPOSER_MODELS: ModelInfo[] = [
-  {
-    id: 'claude-sonnet-4-6',
-    displayName: 'claude-sonnet-4-6',
-    description: null,
-    isDefault: true,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
-  },
-  {
-    id: 'claude-opus-4-6',
-    displayName: 'claude-opus-4-6',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'high',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
-  },
-  {
-    id: 'claude-haiku-4-5',
-    displayName: 'claude-haiku-4-5',
-    description: null,
-    isDefault: false,
-    defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
-  },
-];
-
 export interface ComposerMenusHandle {
+  provider: ProviderId;
   isAgy: boolean;
   permission: Permission;
   agyMode: AgyMode | '';
   models: ModelInfo[];
+  codexHostModels: ModelInfo[];
   modelOverride: string;
   effortOverride: string;
+  resolvedModelId: string;
+  resolvedEffort: string;
   menu: ComposerMenuKind;
   displayModel: string;
   displayEffort: string;
@@ -105,6 +83,7 @@ export interface ComposerMenusHandle {
   setAgyMode: (value: AgyMode | '') => void;
   setModelOverride: (value: string) => void;
   setEffortOverride: (value: string) => void;
+  applyProviderSelection: (provider: ProviderId, entry: ModelInfo) => void;
   setMenu: (value: ComposerMenuKind) => void;
   toggleMenu: (next: Exclude<ComposerMenuKind, 'none'>) => void;
   selectPermission: (value: Permission) => void;
@@ -122,6 +101,8 @@ export function useComposerMenus({
   provider,
   sessionModel,
   sessionEffort,
+  configuredModel,
+  configuredEffort,
   t,
 }: {
   hostId: string | null;
@@ -129,58 +110,83 @@ export function useComposerMenus({
   provider?: ProviderId;
   sessionModel?: string | null;
   sessionEffort?: string | null;
+  configuredModel?: string | null;
+  configuredEffort?: string | null;
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
 }): ComposerMenusHandle {
   const activeProvider: ProviderId = provider ?? (isAgy ? 'agy' : 'codex');
   const activeIsAgy = activeProvider === 'agy';
   const [permission, setPermission] = useState<Permission>('default');
   const [agyMode, setAgyMode] = useState<AgyMode | ''>('');
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [codexHostModels, setCodexHostModels] = useState<ModelInfo[]>([]);
   const [modelOverride, setModelOverride] = useState('');
   const [effortOverride, setEffortOverride] = useState('');
   const [menu, setMenu] = useState<ComposerMenuKind>('none');
   const prevProviderRef = useRef<ProviderId>(activeProvider);
+  const pendingSelectionRef = useRef<{
+    provider: ProviderId;
+    modelId: string;
+    effort: string;
+  } | null>(null);
 
   useEffect(() => {
     if (prevProviderRef.current !== activeProvider) {
       prevProviderRef.current = activeProvider;
-      setModelOverride('');
-      setEffortOverride('');
+      const pending = pendingSelectionRef.current;
+      if (pending && pending.provider === activeProvider) {
+        pendingSelectionRef.current = null;
+        setModelOverride(pending.modelId);
+        setEffortOverride(pending.effort);
+      } else {
+        setModelOverride('');
+        setEffortOverride('');
+      }
       setMenu('none');
     }
   }, [activeProvider]);
 
   useEffect(() => {
-    if (activeProvider === 'agy') {
-      setModels(AGY_COMPOSER_MODELS);
+    if (!hostId) {
+      setCodexHostModels([]);
       return;
     }
-    if (activeProvider === 'claude-code') {
-      setModels(CLAUDE_COMPOSER_MODELS);
-      return;
-    }
-    if (!hostId) return;
     let mounted = true;
     void api
       .models(hostId)
       .then((result) => {
-        if (mounted) setModels(result.models);
+        if (mounted) setCodexHostModels(result.models);
       })
       .catch(() => {
-        if (mounted) setModels([]);
+        if (mounted) setCodexHostModels([]);
       });
     return () => {
       mounted = false;
     };
-  }, [hostId, activeProvider]);
+  }, [hostId]);
 
-  const matchedModel =
-    models.find((entry) => entry.id === modelOverride) ??
-    models.find((entry) => entry.id === sessionModel || entry.displayName === sessionModel);
-  const displayModel = modelOverride
-    ? matchedModel?.displayName ?? modelOverride
-    : sessionModel ?? matchedModel?.displayName ?? t('composer.display.model');
-  const displayEffort = effortOverride || sessionEffort || '';
+  const models = useMemo(
+    () => modelsForProvider(activeProvider, codexHostModels),
+    [activeProvider, codexHostModels],
+  );
+  const resolved = useMemo(
+    () =>
+      resolveConcreteModel({
+        provider: activeProvider,
+        modelOverride,
+        sessionModel,
+        configuredModel,
+        hostModels: codexHostModels,
+      }),
+    [activeProvider, modelOverride, sessionModel, configuredModel, codexHostModels],
+  );
+  const displayModel = resolved.displayName;
+  const resolvedEffort = resolveConcreteEffort({
+    matchedModel: resolved.entry,
+    effortOverride,
+    sessionEffort,
+    configuredEffort,
+  });
+  const displayEffort = effortOverride || sessionEffort || configuredEffort || '';
   const permissionLabel =
     permission === 'full'
       ? t('composer.permission.full')
@@ -197,23 +203,25 @@ export function useComposerMenus({
         : agyMode === 'plan'
           ? t('composer.agyMode.plan')
           : t('composer.agyMode.default');
-  const baseEfforts = matchedModel?.supportedReasoningEfforts?.length
-    ? matchedModel.supportedReasoningEfforts
-    : sessionModel || activeProvider !== 'codex'
-      ? ['low', 'medium', 'high', 'xhigh', 'max']
-      : [];
+  const baseEfforts = resolved.entry?.supportedReasoningEfforts?.length
+    ? resolved.entry.supportedReasoningEfforts
+    : ['low', 'medium', 'high', 'max'];
   const effortOptions =
     sessionEffort && !baseEfforts.includes(sessionEffort)
       ? [sessionEffort, ...baseEfforts]
       : baseEfforts;
 
   return {
+    provider: activeProvider,
     isAgy: activeIsAgy,
     permission,
     agyMode,
     models,
+    codexHostModels,
     modelOverride,
     effortOverride,
+    resolvedModelId: resolved.id,
+    resolvedEffort,
     menu,
     displayModel,
     displayEffort,
@@ -224,6 +232,19 @@ export function useComposerMenus({
     setAgyMode,
     setModelOverride,
     setEffortOverride,
+    applyProviderSelection: (nextProvider, entry) => {
+      const nextEffort = entry.defaultReasoningEffort ?? '';
+      if (nextProvider !== activeProvider) {
+        pendingSelectionRef.current = {
+          provider: nextProvider,
+          modelId: entry.id,
+          effort: nextEffort,
+        };
+      }
+      setModelOverride(entry.id);
+      setEffortOverride(nextEffort);
+      setMenu('none');
+    },
     setMenu,
     toggleMenu: (next) => setMenu((current) => (current === next ? 'none' : next)),
     selectPermission: (value) => {
@@ -259,12 +280,15 @@ export function useComposerMenus({
 export function ComposerMenuChips({
   disabled,
   menus,
+  isCrossAgent = false,
 }: {
   disabled: boolean;
   menus: ComposerMenusHandle;
+  isCrossAgent?: boolean;
 }) {
   const { t } = useT();
   const {
+    provider,
     isAgy,
     permission,
     permissionLabel,
@@ -278,6 +302,8 @@ export function ComposerMenuChips({
   return (
     <>
       <ComposerModelEffortTrigger
+        provider={provider}
+        isCrossAgent={isCrossAgent}
         displayModel={displayModel}
         displayEffort={displayEffort}
         open={menu === 'modelEffort'}
@@ -326,10 +352,16 @@ export function ComposerMenus({
   menus,
   sessionModel,
   sessionEffort,
+  providerGroups,
+  activeProvider,
+  onSelectProviderModel,
 }: {
   menus: ComposerMenusHandle;
   sessionModel?: string | null;
   sessionEffort?: string | null;
+  providerGroups?: readonly ComposerModelProviderGroup[];
+  activeProvider?: ProviderId;
+  onSelectProviderModel?: (provider: ProviderId, entry: ModelInfo) => void;
 }) {
   const { t } = useT();
   const {
@@ -339,6 +371,7 @@ export function ComposerMenus({
     models,
     modelOverride,
     effortOverride,
+    resolvedModelId,
     effortOptions,
     selectPermission,
     selectAgyMode,
@@ -486,15 +519,18 @@ export function ComposerMenus({
       <ComposerModelEffortPopover
         open={menu === 'modelEffort'}
         models={models}
+        providerGroups={providerGroups}
+        activeProvider={activeProvider ?? menus.provider}
         modelOverride={modelOverride}
         effortOverride={effortOverride}
         effortOptions={effortOptions}
-        sessionModel={sessionModel}
+        sessionModel={sessionModel ?? resolvedModelId}
         sessionEffort={sessionEffort}
         onSelectModel={(entry) => {
           setModelOverride(entry.id);
           setEffortOverride(entry.defaultReasoningEffort ?? '');
         }}
+        onSelectProviderModel={onSelectProviderModel}
         onResetModel={() => {
           setModelOverride('');
           setEffortOverride('');

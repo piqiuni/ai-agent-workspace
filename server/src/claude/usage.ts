@@ -43,6 +43,16 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
+ * Fallback context window size (tokens) for Claude Code models when the CLI
+ * stream or transcript does not emit an explicit `model_context_window`.
+ */
+export function inferClaudeContextWindow(model: string | null | undefined): number {
+  const normalized = (model ?? "").trim().toLowerCase();
+  if (normalized && /\b1m\b|\[1m\]|-1m\b/i.test(normalized)) return 1_000_000;
+  return 200_000;
+}
+
+/**
  * ADR 0028 §2.2: Extract deduplicated Claude Code token usage & metadata from
  * JSONL transcript content.
  *
@@ -169,7 +179,7 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
     ? {
         used: latestContextUsed,
         peakUsed,
-        size: null,
+        size: inferClaudeContextWindow(model),
         totalTokens,
         steps: 0,
         sampledAt: latestSampledAt ?? lastActivityAt,

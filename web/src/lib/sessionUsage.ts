@@ -1,8 +1,10 @@
 import type {
   AcpUsage,
+  ProviderId,
   SessionSummary,
   UsageSessionDetailResponse,
 } from './api';
+import { resolveModelContextWindow } from './cliModelCatalog';
 import {
   asRecord,
   formatRelative,
@@ -228,11 +230,21 @@ export function resolveTurnTiming(
 }
 
 /** Shared reader for ACP `usage` events and Codex rollout usage projections. */
-export function readUsage(data: unknown): AcpUsage | null {
+export function readUsage(
+  data: unknown,
+  fallbackModel?: string | null,
+  fallbackProvider?: ProviderId | null,
+): AcpUsage | null {
   const record = asRecord(data);
   if (!record) return null;
   const used = readNumber(record, 'used');
-  const size = readNumber(record, 'size');
+  const rawSize = positiveNumber(readNumber(record, 'size'));
+  const modelHint = readString(record, 'model') ?? fallbackModel ?? null;
+  const size =
+    rawSize ??
+    (modelHint || fallbackProvider
+      ? resolveModelContextWindow(modelHint, fallbackProvider)
+      : null);
   const steps = readNumber(record, 'steps') ?? 0;
   const cost = asRecord(record.cost);
   const amount = cost ? readNumber(cost, 'amount') : null;
