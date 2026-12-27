@@ -1,4 +1,4 @@
-import type { UsageSpeedPanelConfig } from '../../lib/api';
+import type { UsageSpeedPanelConfig, UsageTpsMode } from '../../lib/api';
 import { useT } from '../../i18n/store';
 
 export interface UsageSpeedPanelSettingsProps {
@@ -70,6 +70,22 @@ export function UsageSpeedPanelSettings({
             {[3, 5, 10, 15, 30, 60].map((sec) => (
               <option key={sec} value={sec}>{`${sec}s`}</option>
             ))}
+          </select>
+        </label>
+        <label className="usage-mode-item">
+          <span>{t('usage.settings.speedTpsMode')}</span>
+          <select
+            className="usage-select"
+            data-testid="usage-speed-tps-mode-select"
+            value={config.tpsMode ?? 'end_to_end'}
+            onChange={(e) =>
+              onChange({
+                tpsMode: e.target.value as UsageTpsMode,
+              })
+            }
+          >
+            <option value="end_to_end">{t('usage.settings.speedTpsModeEndToEnd')}</option>
+            <option value="post_ttft">{t('usage.settings.speedTpsModePostTtft')}</option>
           </select>
         </label>
       </div>

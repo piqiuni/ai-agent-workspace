@@ -55,6 +55,7 @@ export interface UsageSpeedBucket {
 }
 
 export type UsageSpeedActivityState = "streaming" | "thinking" | "idle";
+export type UsageTpsMode = "end_to_end" | "post_ttft";
 
 export interface UsageSpeedSessionItem {
   hostId: string;
@@ -65,6 +66,9 @@ export interface UsageSpeedSessionItem {
   active: boolean;
   activityState?: UsageSpeedActivityState;
   currentTps: number;
+  endToEndTps?: number;
+  postTtftTps?: number;
+  ttftMs?: number | null;
   outputTokens60s: number;
   totalTokens60s: number;
   lastEventAt: number;
@@ -75,6 +79,9 @@ export interface UsageSpeedHostItem {
   hostName: string;
   activeConcurrency: number;
   currentTps: number;
+  endToEndTps?: number;
+  postTtftTps?: number;
+  ttftMs?: number | null;
   outputTokens60s: number;
   totalTokens60s: number;
   providers: UsageProviderId[];
@@ -86,6 +93,9 @@ export interface UsageSpeedSnapshot {
   streamingConcurrency?: number;
   thinkingConcurrency?: number;
   currentTps: number;
+  endToEndTps?: number;
+  postTtftTps?: number;
+  ttftMs?: number | null;
   peakTps60s: number;
   avgTps60s: number;
   outputTokens60s: number;
@@ -131,6 +141,7 @@ export interface UsageSpeedPanelConfig {
   hostIds: string[];
   metrics: UsageSpeedPanelMetrics;
   refreshSec: 3 | 5 | 10 | 15 | 30 | 60;
+  tpsMode?: UsageTpsMode;
 }
 
 export interface UsageUserSettings {

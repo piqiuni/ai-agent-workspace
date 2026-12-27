@@ -9,8 +9,11 @@ import {
 } from '../lib/usageSpeedStream';
 import { useT } from '../i18n/store';
 import {
+  formatSpeedTps,
   loadUsageSpeedPrefs,
+  pickModeTps,
   saveUsageSpeedPrefs,
+  selectSpeedForPrefs,
   subscribeUsageSpeedPrefs,
 } from '../lib/usageSpeedPrefs';
 import '../i18n/usageCatalogs';
@@ -28,11 +31,6 @@ export interface AgentSpeedPillProps {
   initialSpeed?: UsageSpeedSnapshot | null;
   initialOpen?: boolean;
   autoLoad?: boolean;
-}
-
-function formatTps(tps: number): string {
-  if (!Number.isFinite(tps) || tps <= 0) return '0';
-  return tps >= 100 ? String(Math.round(tps)) : tps.toFixed(1);
 }
 
 function shortSessionId(sessionId: string): string {
@@ -223,21 +221,14 @@ export function AgentSpeedPill({
     };
   }, [autoLoad, fetchSpeed, open]);
 
-  const concurrency = Math.max(speed?.activeConcurrency ?? 0, sendingActive ? 1 : 0);
-  const currentTps = speed?.currentTps ?? 0;
-  const avgTps = speed?.avgTps60s ?? 0;
-  const peakTps = speed?.peakTps60s ?? 0;
-  const displayTps = currentTps > 0 ? currentTps : avgTps;
+  const view = selectSpeedForPrefs(speed, prefs);
+  const concurrency = Math.max(view.concurrency, sendingActive ? 1 : 0);
+  const { tpsMode, displayTps, peakTps, tokens60s, byHost, activeSessions, activeHostNames, finishedHostNames } = view;
   const isActive = concurrency > 0;
-  const slowdown = Boolean(speed?.slowdownDetected);
+  const isDecaying = !isActive && displayTps > 0;
+  const slowdown = Boolean(speed?.slowdownDetected) && isActive;
   const sparkline = speed?.sparkline ?? [];
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
-  const byHost = (speed?.byHost ?? []).filter(
-    (host) => prefs.hostIds.length === 0 || prefs.hostIds.includes(host.hostId),
-  );
-  const activeSessions = (speed?.activeSessions ?? []).filter(
-    (session) => prefs.hostIds.length === 0 || prefs.hostIds.includes(session.hostId),
-  );
 
   if (!pillVisible) {
     return null;
@@ -247,17 +238,26 @@ export function AgentSpeedPill({
     ? displayTps > 0
       ? 'streaming'
       : 'thinking'
-    : displayTps > 0
+    : isDecaying
       ? 'decaying'
       : 'idle';
+  const pillHosts = isActive ? activeHostNames : isDecaying ? finishedHostNames : [];
+  const pillHostBadge =
+    pillHosts.length === 1
+      ? pillHosts[0]!
+      : pillHosts.length > 1
+        ? t('usage.speed.hostCountBadge', { count: pillHosts.length })
+        : null;
   const pillLabel =
-    displayTps > 0
-      ? t('usage.speed.pillActive', {
-          count: concurrency,
-          tps: formatTps(displayTps),
-        })
-      : isActive
-        ? t('usage.speed.pillThinking', { count: concurrency })
+    isActive
+      ? displayTps > 0
+        ? t('usage.speed.pillActive', {
+            count: concurrency,
+            tps: formatSpeedTps(displayTps),
+          })
+        : t('usage.speed.pillThinking', { count: concurrency })
+      : isDecaying
+        ? t('usage.speed.pillDecaying', { tps: formatSpeedTps(displayTps) })
         : t('usage.speed.pillIdle');
 
   return (
@@ -272,6 +272,7 @@ export function AgentSpeedPill({
         data-testid="agent-speed-pill"
         data-speed-active={isActive ? 'true' : 'false'}
         data-speed-mode={speedMode}
+        data-tps-mode={tpsMode}
         data-speed-slowdown={slowdown ? 'true' : 'false'}
         aria-expanded={open}
         aria-label={t('usage.speed.title')}
@@ -284,6 +285,11 @@ export function AgentSpeedPill({
         />
         <Zap size={12} aria-hidden="true" className="agent-speed-pill__icon" />
         <span className="agent-speed-pill__text">{pillLabel}</span>
+        {pillHostBadge ? (
+          <span className="canvas-chip" data-testid="agent-speed-pill-host">
+            {pillHostBadge}
+          </span>
+        ) : null}
       </button>
 
       {open ? (
@@ -306,6 +312,12 @@ export function AgentSpeedPill({
                 <AlertTriangle size={11} aria-hidden="true" />
                 <span>{t('usage.speed.slowdown')}</span>
               </span>
+            ) : isDecaying ? (
+              <span className="canvas-chip canvas-chip--ok">
+                {finishedHostNames.length > 0
+                  ? t('usage.speed.recentlyFinishedHostChip', { host: finishedHostNames.join(' / ') })
+                  : t('usage.speed.recentlyFinishedChip')}
+              </span>
             ) : (
               <span className={`canvas-chip${isActive ? ' canvas-chip--ok' : ''}`}>
                 {t('usage.speed.concurrencyChip', { count: concurrency })}
@@ -315,22 +327,18 @@ export function AgentSpeedPill({
 
           <div className="agent-speed-metrics">
             {prefs.metrics.tps ? <div className="agent-speed-metric">
-              <span className="agent-speed-metric__label">{t('usage.speed.currentTps')}</span>
-              <span className="agent-speed-metric__val">{`${formatTps(currentTps)} tok/s`}</span>
+              <span className="agent-speed-metric__label">
+                {tpsMode === 'post_ttft' ? t('usage.speed.tpsModePostTtft') : t('usage.speed.tpsModeEndToEnd')}
+              </span>
+              <span className="agent-speed-metric__val">{`${formatSpeedTps(displayTps)} tok/s`}</span>
             </div> : null}
             {prefs.metrics.peakTps ? <div className="agent-speed-metric">
               <span className="agent-speed-metric__label">{t('usage.speed.peakTps')}</span>
-              <span className="agent-speed-metric__val">{`${formatTps(peakTps)} tok/s`}</span>
+              <span className="agent-speed-metric__val">{`${formatSpeedTps(peakTps)} tok/s`}</span>
             </div> : null}
             {prefs.metrics.tokenRate ? <div className="agent-speed-metric">
               <span className="agent-speed-metric__label">{t('usage.speed.tokens60s')}</span>
-              <span className="agent-speed-metric__val">
-                {formatTokensCompact(
-                  (speed?.outputTokens60s ?? 0) > 0
-                    ? speed?.outputTokens60s
-                    : speed?.totalTokens60s ?? 0,
-                )}
-              </span>
+              <span className="agent-speed-metric__val">{formatTokensCompact(tokens60s)}</span>
             </div> : null}
           </div>
 
@@ -355,7 +363,7 @@ export function AgentSpeedPill({
                       height={h}
                       rx={2}
                     >
-                      <title>{`${formatTps(bucket.tps)} tok/s`}</title>
+                      <title>{`${formatSpeedTps(bucket.tps)} tok/s`}</title>
                     </rect>
                   );
                 })}
@@ -374,7 +382,7 @@ export function AgentSpeedPill({
                       <span>{host.hostName}</span>
                     </span>
                     <span className="agent-speed-row__meta">
-                      {`${host.activeConcurrency} · ${formatTps(host.currentTps)} tok/s`}
+                      {`${host.activeConcurrency} · ${formatSpeedTps(pickModeTps(host, tpsMode))} tok/s`}
                     </span>
                   </li>
                 ))}
@@ -386,26 +394,32 @@ export function AgentSpeedPill({
             <div className="agent-speed-section">
               <div className="agent-speed-section__title">{t('usage.speed.activeSessions')}</div>
               <ul className="agent-speed-list">
-                {activeSessions.slice(0, 6).map((sess) => (
-                  <li
-                    key={`${sess.hostId}:${sess.provider}:${sess.sessionId}`}
-                    className="agent-speed-row"
-                  >
-                    <span className="agent-speed-row__name">
-                      <span className={providerBadgeClass(sess.provider)}>
-                        {providerDisplayName(sess.provider)}
+                {activeSessions.slice(0, 6).map((sess) => {
+                  const sessTps = pickModeTps(sess, tpsMode);
+                  return (
+                    <li
+                      key={`${sess.hostId}:${sess.provider}:${sess.sessionId}`}
+                      className="agent-speed-row"
+                    >
+                      <span className="agent-speed-row__name">
+                        <span className="canvas-chip" data-testid="agent-speed-popover-session-host">
+                          {sess.hostName}
+                        </span>
+                        <span className={providerBadgeClass(sess.provider)}>
+                          {providerDisplayName(sess.provider)}
+                        </span>
+                        <span className="agent-speed-row__model" title={sess.model || sess.sessionId}>
+                          {sess.model || shortSessionId(sess.sessionId)}
+                        </span>
                       </span>
-                      <span className="agent-speed-row__model" title={sess.model || sess.sessionId}>
-                        {sess.model || shortSessionId(sess.sessionId)}
+                      <span className="agent-speed-row__meta">
+                        {sess.active && sessTps <= 0
+                          ? t('usage.speed.sessionThinking')
+                          : `${formatSpeedTps(sessTps)} tok/s`}
                       </span>
-                    </span>
-                    <span className="agent-speed-row__meta">
-                      {sess.active && sess.currentTps <= 0
-                        ? t('usage.speed.sessionThinking')
-                        : `${formatTps(sess.currentTps)} tok/s`}
-                    </span>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ) : (

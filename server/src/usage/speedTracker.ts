@@ -34,6 +34,9 @@ const SLOWDOWN_MIN_PEAK_TPS = 8;
 const SLOWDOWN_RATIO = 0.35;
 const SLOWDOWN_STALL_MS = 8_000;
 const SLOWDOWN_MAX_STALL_WINDOW_MS = 60_000;
+const DECAY_AFTER_END_MS = 8_000;
+const MIN_END_TO_END_SPAN_MS = 250;
+const MIN_POST_TTFT_DECODE_SPAN_MS = 200;
 
 export interface SpeedEventInput {
   userId: string;
@@ -47,6 +50,9 @@ export interface SpeedEventInput {
   /** Optional cumulative counters; tracker computes positive delta automatically. */
   cumulativeOutputTokens?: number | null;
   cumulativeTotalTokens?: number | null;
+  /** Optional per-turn counters used to avoid historical spikes when unseeded. */
+  perTurnOutputTokens?: number | null;
+  perTurnTotalTokens?: number | null;
   /**
    * Seed baseline cumulative counters on first sight without emitting a delta
    * spike or forcing `active: true` from existing historical totals.
@@ -61,6 +67,10 @@ export interface SpeedEventInput {
    */
   lifecycle?: boolean;
   activeReason?: "thinking" | "executing" | "streaming";
+  turnStartedAt?: number | null;
+  firstOutputAt?: number | null;
+  lastOutputAt?: number | null;
+  turnEndedAt?: number | null;
   timestamp?: number;
 }
 
@@ -102,6 +112,12 @@ interface TrackedSession {
   lastTokenAt: number;
   lastCumulativeOutput: number | null;
   lastCumulativeTotal: number | null;
+  turnStartedAt: number | null;
+  firstOutputAt: number | null;
+  firstOutputTokens: number;
+  lastOutputAt: number | null;
+  turnEndedAt: number | null;
+  turnOutputTokens: number;
 }
 
 interface UserSpeedState {
@@ -166,14 +182,70 @@ export function notifySpeedChanged(userId: string): void {
   }
 }
 
-function nonNegInt(value: number | null | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
-  return Math.round(value);
+function nonNegInt(v: number | null | undefined): number { return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0; }
+function roundTps(v: number): number { return !Number.isFinite(v) || v <= 0 ? 0 : Math.round(v * 10) / 10; }
+function posTs(v: number | null | undefined): number | null { return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : null; }
+function avgTtft(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  let sum = 0;
+  for (const v of values) sum += v;
+  return Math.round(sum / values.length);
 }
 
-function roundTps(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.round(value * 10) / 10;
+function applyCumulativeCounter(
+  rawNext: number | null | undefined,
+  prevVal: number | null,
+  perTurn: number | null,
+  turnOutTok: number,
+  curDelta: number,
+  seedBaseline: boolean,
+): { nextVal: number | null; delta: number } {
+  if (typeof rawNext !== "number" || !Number.isFinite(rawNext) || rawNext < 0) {
+    return { nextVal: prevVal, delta: curDelta };
+  }
+  const next = Math.round(rawNext);
+  let delta = curDelta;
+  if (!seedBaseline && delta === 0) {
+    if (prevVal !== null) {
+      if (prevVal === 0 && turnOutTok === 0 && perTurn !== null && next > perTurn) delta = perTurn;
+      else if (next > prevVal) delta = next - prevVal;
+    } else if (perTurn !== null) {
+      delta = perTurn;
+    }
+  }
+  return { nextVal: next, delta };
+}
+
+function computeSessionTpsModes(
+  sess: TrackedSession,
+  sessWindowTps: number,
+  effectiveActive: boolean,
+  now: number,
+): { endToEndTps: number; postTtftTps: number; ttftMs: number | null; decayed: boolean } {
+  const lastActivity = Math.max(sess.lastTokenAt, sess.lastOutputAt ?? 0, sess.turnEndedAt ?? 0, sess.lastEventAt);
+  const ttftMs =
+    sess.turnStartedAt !== null && sess.firstOutputAt !== null && sess.firstOutputAt >= sess.turnStartedAt
+      ? Math.round(sess.firstOutputAt - sess.turnStartedAt)
+      : null;
+  if (!effectiveActive && (lastActivity <= 0 || now - lastActivity > DECAY_AFTER_END_MS)) {
+    return { endToEndTps: 0, postTtftTps: 0, ttftMs, decayed: true };
+  }
+  const endTs = effectiveActive ? now : (sess.turnEndedAt ?? sess.lastOutputAt ?? sess.lastEventAt);
+  const endToEndTps =
+    sess.turnStartedAt !== null && sess.turnOutputTokens > 0
+      ? roundTps(sess.turnOutputTokens / (Math.max(MIN_END_TO_END_SPAN_MS, endTs - sess.turnStartedAt) / 1000))
+      : roundTps(sessWindowTps);
+  let postTtftTps = 0;
+  if (sess.firstOutputAt !== null && sess.lastOutputAt !== null && sess.turnOutputTokens > 0) {
+    const decodeSpanMs = sess.lastOutputAt - sess.firstOutputAt;
+    if (decodeSpanMs >= MIN_POST_TTFT_DECODE_SPAN_MS) {
+      const decodeTokens = sess.turnOutputTokens > sess.firstOutputTokens ? sess.turnOutputTokens - sess.firstOutputTokens : sess.turnOutputTokens;
+      postTtftTps = roundTps(decodeTokens / (decodeSpanMs / 1000));
+    } else {
+      postTtftTps = endToEndTps;
+    }
+  }
+  return { endToEndTps, postTtftTps, ttftMs, decayed: false };
 }
 
 function sessionKeyOf(hostId: string, provider: UsageProviderId, sessionId: string): string {
@@ -268,114 +340,84 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   const cleanModel = input.model?.trim() ? sanitizeUsageText(input.model, 128) : null;
 
   const isLifecycleStart = input.active === true && input.lifecycle === true && !input.seedBaseline;
+  const inTurnStart = posTs(input.turnStartedAt);
+  const inFirstOut = posTs(input.firstOutputAt);
+  const inLastOut = posTs(input.lastOutputAt);
+  const inTurnEnd = posTs(input.turnEndedAt);
   let sess = state.sessions.get(key);
+  let resetTurn = false;
   if (!sess) {
     sess = {
-      key,
-      hostId: input.hostId,
-      hostName: cleanHost,
-      provider: input.provider,
-      sessionId: input.sessionId,
-      model: cleanModel,
-      active: Boolean(input.active),
-      lifecycleActive: isLifecycleStart,
+      key, hostId: input.hostId, hostName: cleanHost, provider: input.provider, sessionId: input.sessionId,
+      model: cleanModel, active: Boolean(input.active), lifecycleActive: isLifecycleStart,
       activeReason: input.activeReason ?? (isLifecycleStart ? "thinking" : null),
-      lastEventAt: ts,
-      lastTokenAt: 0,
-      lastCumulativeOutput: isLifecycleStart ? 0 : null,
-      lastCumulativeTotal: isLifecycleStart ? 0 : null,
+      lastEventAt: ts, lastTokenAt: 0,
+      lastCumulativeOutput: isLifecycleStart ? 0 : null, lastCumulativeTotal: isLifecycleStart ? 0 : null,
+      turnStartedAt: inTurnStart ?? (isLifecycleStart ? ts : null),
+      firstOutputAt: null, firstOutputTokens: 0, lastOutputAt: null, turnEndedAt: null, turnOutputTokens: 0,
     };
     state.sessions.set(key, sess);
   } else {
+    const wasInactive = !sess.active;
     sess.hostName = cleanHost;
     if (cleanModel) sess.model = cleanModel;
     sess.lastEventAt = Math.max(sess.lastEventAt, ts);
-    if (isLifecycleStart && !sess.active && sess.lastCumulativeOutput === null && input.cumulativeOutputTokens == null) {
-      sess.lastCumulativeOutput = 0;
-    }
-    if (isLifecycleStart && !sess.active && sess.lastCumulativeTotal === null && input.cumulativeTotalTokens == null) {
-      sess.lastCumulativeTotal = 0;
-    }
+    // Never reset cumulative baseline when an existing multi-turn thread already tracks tokens.
+    const unseededIdle = isLifecycleStart && wasInactive && sess.lastTokenAt === 0 && sess.turnOutputTokens === 0;
+    if (unseededIdle && sess.lastCumulativeOutput === null && input.cumulativeOutputTokens == null) sess.lastCumulativeOutput = 0;
+    if (unseededIdle && sess.lastCumulativeTotal === null && input.cumulativeTotalTokens == null) sess.lastCumulativeTotal = 0;
+    if ((isLifecycleStart && wasInactive) || (inTurnStart !== null && sess.turnStartedAt !== null && inTurnStart > sess.turnStartedAt)) resetTurn = true;
+    else if (inTurnStart !== null && sess.turnStartedAt === null) sess.turnStartedAt = inTurnStart;
   }
-
-  let deltaOutput = input.seedBaseline ? 0 : nonNegInt(input.deltaOutputTokens);
-  let deltaTotal = input.seedBaseline ? 0 : nonNegInt(input.deltaTotalTokens);
-
-  if (
-    typeof input.cumulativeOutputTokens === "number" &&
-    Number.isFinite(input.cumulativeOutputTokens) &&
-    input.cumulativeOutputTokens >= 0
-  ) {
-    const nextOut = Math.round(input.cumulativeOutputTokens);
-    if (
-      !input.seedBaseline &&
-      deltaOutput === 0 &&
-      sess.lastCumulativeOutput !== null &&
-      nextOut > sess.lastCumulativeOutput
-    ) {
-      deltaOutput = nextOut - sess.lastCumulativeOutput;
-    }
-    sess.lastCumulativeOutput = nextOut;
+  if (resetTurn) {
+    sess.turnStartedAt = inTurnStart ?? ts;
+    sess.firstOutputAt = null; sess.firstOutputTokens = 0; sess.lastOutputAt = null;
+    sess.turnEndedAt = null; sess.turnOutputTokens = 0;
   }
-
-  if (
-    typeof input.cumulativeTotalTokens === "number" &&
-    Number.isFinite(input.cumulativeTotalTokens) &&
-    input.cumulativeTotalTokens >= 0
-  ) {
-    const nextTotal = Math.round(input.cumulativeTotalTokens);
-    if (
-      !input.seedBaseline &&
-      deltaTotal === 0 &&
-      sess.lastCumulativeTotal !== null &&
-      nextTotal > sess.lastCumulativeTotal
-    ) {
-      deltaTotal = nextTotal - sess.lastCumulativeTotal;
-    }
-    sess.lastCumulativeTotal = nextTotal;
-  }
-
-  if (deltaTotal < deltaOutput) deltaTotal = deltaOutput;
+  const perTurnOut = posTs(input.perTurnOutputTokens) ?? (input.perTurnOutputTokens === 0 ? 0 : null);
+  const perTurnTot = posTs(input.perTurnTotalTokens) ?? (input.perTurnTotalTokens === 0 ? 0 : null);
+  const outRes = applyCumulativeCounter(input.cumulativeOutputTokens, sess.lastCumulativeOutput, perTurnOut, sess.turnOutputTokens, input.seedBaseline ? 0 : nonNegInt(input.deltaOutputTokens), Boolean(input.seedBaseline));
+  const totRes = applyCumulativeCounter(input.cumulativeTotalTokens, sess.lastCumulativeTotal, perTurnTot, sess.turnOutputTokens, input.seedBaseline ? 0 : nonNegInt(input.deltaTotalTokens), Boolean(input.seedBaseline));
+  sess.lastCumulativeOutput = outRes.nextVal;
+  sess.lastCumulativeTotal = totRes.nextVal;
+  const deltaOutput = outRes.delta;
+  const deltaTotal = Math.max(totRes.delta, deltaOutput);
 
   const hasTokens = deltaTotal > 0 || deltaOutput > 0;
   if (typeof input.active === "boolean") {
     sess.active = input.active;
     if (!input.active) {
-      sess.lifecycleActive = false;
-      sess.activeReason = null;
+      sess.lifecycleActive = false; sess.activeReason = null;
+      const endTs = inTurnEnd ?? ts;
+      sess.turnEndedAt = sess.turnStartedAt !== null ? Math.max(sess.turnStartedAt, endTs) : endTs;
     } else {
-      if (input.lifecycle === true) {
-        sess.lifecycleActive = true;
-      }
-      if (input.activeReason) {
-        sess.activeReason = input.activeReason;
-      } else if (hasTokens) {
-        sess.activeReason = "streaming";
-      } else if (!sess.activeReason) {
-        sess.activeReason = "thinking";
-      }
+      sess.turnEndedAt = null;
+      if (input.lifecycle === true) sess.lifecycleActive = true;
+      sess.activeReason = input.activeReason ?? (hasTokens ? "streaming" : sess.activeReason ?? "thinking");
     }
   } else if (hasTokens) {
-    sess.active = true;
-    sess.activeReason = "streaming";
+    sess.active = true; sess.activeReason = "streaming"; sess.turnEndedAt = null;
   }
-
   if (hasTokens) {
+    const outInc = deltaOutput > 0 ? deltaOutput : (input.deltaOutputTokens == null && input.cumulativeOutputTokens == null ? deltaTotal : 0);
     sess.lastTokenAt = Math.max(sess.lastTokenAt, ts);
-    if (sess.active && !input.activeReason) {
-      sess.activeReason = "streaming";
+    if (outInc > 0) {
+      const evFirstTs = inFirstOut ?? ts;
+      const evLastTs = inLastOut ?? ts;
+      if (sess.firstOutputAt === null) {
+        sess.firstOutputAt = sess.turnStartedAt !== null && evFirstTs < sess.turnStartedAt ? sess.turnStartedAt : evFirstTs;
+        sess.firstOutputTokens = outInc;
+      } else if (evFirstTs < sess.firstOutputAt && (sess.turnStartedAt === null || evFirstTs >= sess.turnStartedAt)) {
+        sess.firstOutputAt = evFirstTs;
+      }
+      sess.turnOutputTokens += outInc;
+      sess.lastOutputAt = Math.max(sess.firstOutputAt, sess.lastOutputAt === null ? evLastTs : Math.max(sess.lastOutputAt, evLastTs));
     }
-    state.samples.push({
-      ts,
-      hostId: input.hostId,
-      sessionKey: key,
-      deltaOutput,
-      deltaTotal,
-    });
-    if (state.samples.length > MAX_SAMPLES_PER_USER) {
-      state.samples.splice(0, state.samples.length - MAX_SAMPLES_PER_USER);
-    }
+    if (sess.active && !input.activeReason) sess.activeReason = "streaming";
+    state.samples.push({ ts, hostId: input.hostId, sessionKey: key, deltaOutput, deltaTotal });
+    if (state.samples.length > MAX_SAMPLES_PER_USER) state.samples.splice(0, state.samples.length - MAX_SAMPLES_PER_USER);
   }
+  if (sess.turnEndedAt !== null && sess.lastOutputAt !== null && sess.turnEndedAt < sess.lastOutputAt) sess.turnEndedAt = sess.lastOutputAt;
 
   pruneUserState(state, ts);
   notifySpeedChanged(input.userId);
@@ -437,6 +479,9 @@ export function getSpeedSnapshot(
       streamingConcurrency: 0,
       thinkingConcurrency: 0,
       currentTps: 0,
+      endToEndTps: 0,
+      postTtftTps: 0,
+      ttftMs: null,
       peakTps60s: 0,
       avgTps60s: 0,
       outputTokens60s: 0,
@@ -492,7 +537,7 @@ export function getSpeedSnapshot(
   }
 
   const currentWindowSec = CURRENT_WINDOW_MS / 1000;
-  const currentTps = roundTps(recentEffectiveTokens / currentWindowSec);
+  let currentTps = roundTps(recentEffectiveTokens / currentWindowSec);
   const avgTps60s = roundTps((outputTokens60s > 0 ? outputTokens60s : totalTokens60s) / (WINDOW_MS / 1000));
 
   const activeSessions: UsageSpeedSessionItem[] = [];
@@ -502,6 +547,9 @@ export function getSpeedSnapshot(
     hostName: string;
     activeConcurrency: number;
     currentTps: number;
+    endToEndTps: number;
+    postTtftTps: number;
+    ttftSamples: number[];
     outputTokens60s: number;
     totalTokens60s: number;
     providers: Set<UsageProviderId>;
@@ -515,6 +563,9 @@ export function getSpeedSnapshot(
         hostName: sanitizeUsageText(hostName, 80) || hostId,
         activeConcurrency: 0,
         currentTps: 0,
+        endToEndTps: 0,
+        postTtftTps: 0,
+        ttftSamples: [],
         outputTokens60s: 0,
         totalTokens60s: 0,
         providers: new Set(),
@@ -525,16 +576,27 @@ export function getSpeedSnapshot(
   };
 
   let stalledActive = false;
+  let snapEndToEndTps = 0;
+  let snapPostTtftTps = 0;
+  let snapCurrentTpsSum = 0;
+  const activeTtftSamples: number[] = [];
+  const allTtftSamples: number[] = [];
+  let hasLiveWindowSample = false;
+
   for (const sess of state?.sessions.values() ?? []) {
     const liveMatch = liveMap.get(sess.key);
     const effectiveActive = sess.active || Boolean(liveMatch);
     const sessOut = sessionOut60s.get(sess.key) ?? 0;
     const sessTot = sessionTot60s.get(sess.key) ?? 0;
     const sessRecent = sessionRecentTokens.get(sess.key) ?? 0;
-    const sessTps = roundTps(sessRecent / currentWindowSec);
+    const rawSessTps = roundTps(sessRecent / currentWindowSec);
     if (!effectiveActive && sessTot <= 0) continue;
 
     seenKeys.add(sess.key);
+    const modeTps = computeSessionTpsModes(sess, rawSessTps, effectiveActive, now);
+    const sessTps = modeTps.decayed ? 0 : rawSessTps;
+    if (!modeTps.decayed && rawSessTps > 0) hasLiveWindowSample = true;
+
     const sinceLastToken = sess.lastTokenAt > 0 ? now - sess.lastTokenAt : -1;
     if (
       effectiveActive &&
@@ -548,7 +610,7 @@ export function getSpeedSnapshot(
     const activityState: UsageSpeedActivityState =
       sessTps > 0 ? "streaming" : effectiveActive ? "thinking" : "idle";
 
-    if (effectiveActive || sessTps > 0) {
+    if (effectiveActive || sessTps > 0 || modeTps.endToEndTps > 0 || modeTps.postTtftTps > 0) {
       activeSessions.push({
         hostId: sess.hostId,
         hostName: sess.hostName,
@@ -558,15 +620,28 @@ export function getSpeedSnapshot(
         active: effectiveActive,
         activityState,
         currentTps: sessTps,
+        endToEndTps: modeTps.endToEndTps,
+        postTtftTps: modeTps.postTtftTps,
+        ttftMs: modeTps.ttftMs,
         outputTokens60s: sessOut,
         totalTokens60s: sessTot,
         lastEventAt: Math.max(sess.lastEventAt, liveMatch?.updatedAt ?? 0),
       });
+      snapEndToEndTps = roundTps(snapEndToEndTps + modeTps.endToEndTps);
+      snapPostTtftTps = roundTps(snapPostTtftTps + modeTps.postTtftTps);
+      snapCurrentTpsSum = roundTps(snapCurrentTpsSum + sessTps);
+      if (modeTps.ttftMs !== null) {
+        allTtftSamples.push(modeTps.ttftMs);
+        if (effectiveActive) activeTtftSamples.push(modeTps.ttftMs);
+      }
     }
 
     const h = ensureHost(sess.hostId, sess.hostName);
     if (effectiveActive) h.activeConcurrency += 1;
     h.currentTps = roundTps(h.currentTps + sessTps);
+    h.endToEndTps = roundTps(h.endToEndTps + modeTps.endToEndTps);
+    h.postTtftTps = roundTps(h.postTtftTps + modeTps.postTtftTps);
+    if (!modeTps.decayed && modeTps.ttftMs !== null) h.ttftSamples.push(modeTps.ttftMs);
     h.outputTokens60s += sessOut;
     h.totalTokens60s += sessTot;
     h.providers.add(sess.provider);
@@ -587,6 +662,9 @@ export function getSpeedSnapshot(
       active: true,
       activityState: "thinking",
       currentTps: 0,
+      endToEndTps: 0,
+      postTtftTps: 0,
+      ttftMs: null,
       outputTokens60s: 0,
       totalTokens60s: 0,
       lastEventAt,
@@ -604,6 +682,12 @@ export function getSpeedSnapshot(
   const activeConcurrency = activeOnly.length;
   const streamingConcurrency = activeOnly.filter((s) => s.currentTps > 0).length;
   const thinkingConcurrency = activeConcurrency - streamingConcurrency;
+  if (!hasLiveWindowSample && activeConcurrency === 0 && snapEndToEndTps === 0 && snapPostTtftTps === 0) {
+    currentTps = 0;
+  } else if (hasLiveWindowSample && snapCurrentTpsSum > 0) {
+    currentTps = snapCurrentTpsSum;
+  }
+  const snapTtftMs = avgTtft(activeTtftSamples.length > 0 ? activeTtftSamples : allTtftSamples);
 
   const byHost: UsageSpeedHostItem[] = [...hostMap.values()]
     .map((h) => ({
@@ -611,6 +695,9 @@ export function getSpeedSnapshot(
       hostName: h.hostName,
       activeConcurrency: h.activeConcurrency,
       currentTps: h.currentTps,
+      endToEndTps: h.endToEndTps,
+      postTtftTps: h.postTtftTps,
+      ttftMs: avgTtft(h.ttftSamples),
       outputTokens60s: h.outputTokens60s,
       totalTokens60s: h.totalTokens60s,
       providers: [...h.providers].sort(),
@@ -635,6 +722,9 @@ export function getSpeedSnapshot(
     streamingConcurrency,
     thinkingConcurrency,
     currentTps,
+    endToEndTps: snapEndToEndTps,
+    postTtftTps: snapPostTtftTps,
+    ttftMs: snapTtftMs,
     peakTps60s,
     avgTps60s,
     outputTokens60s,
