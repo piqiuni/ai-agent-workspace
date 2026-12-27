@@ -233,8 +233,8 @@
 .usage-meter__fill--warn { background: var(--meter-fill-warn); }
 .usage-meter__fill--danger { background: var(--meter-fill-danger); }
 
-/* KPI Grid (7 cards) */
-.usage-kpi-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line-subtle); border-block: 1px solid var(--line-subtle); }
+/* KPI Grid (7 cards; cost card gets extra width so full breakdown labels never truncate) */
+.usage-kpi-grid { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.55fr) repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--line-subtle); border-block: 1px solid var(--line-subtle); }
 
 .usage-kpi-card {
   display: flex;

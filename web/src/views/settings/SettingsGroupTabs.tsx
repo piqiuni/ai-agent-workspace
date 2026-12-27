@@ -41,6 +41,8 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   security: ShieldCheck,
 };
 
+const GROUP_DIVIDERS = new Set<SettingsGroupId>(['general', 'account']);
+
 export function SettingsGroupTabs({
   active,
   onSelect,
@@ -63,15 +65,17 @@ export function SettingsGroupTabs({
       <div ref={list} className="settings-groups" role="tablist" aria-label={t('common.label.settingsGroups')}>
         {SETTINGS_GROUPS.map((group, index) => {
           const Icon = GROUP_ICONS[group.id];
+          const hasDivider = GROUP_DIVIDERS.has(group.id);
           return (
             <button
               type="button"
               key={group.id}
               role="tab"
               id={`settings-group-${group.id}`}
+              data-group-divider={hasDivider ? 'true' : undefined}
               className={`settings-group${
                 group.id === active ? ' settings-group--active' : ''
-              }`}
+              }${hasDivider ? ' settings-group--section-start' : ''}`}
               aria-label={t(group.labelKey)}
               title={group.sublabelKey ? t(group.sublabelKey) : t(group.labelKey)}
               aria-selected={group.id === active}

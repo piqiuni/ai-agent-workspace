@@ -304,6 +304,22 @@
   padding: 6px 10px;
 }
 
+.settings-group--section-start {
+  position: relative;
+  margin-top: 10px;
+}
+
+.settings-group--section-start::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background: var(--line-subtle);
+  pointer-events: none;
+}
+
 .settings-page-content {
   max-width: 760px;
   margin-inline: auto;

@@ -610,7 +610,7 @@
   color: var(--muted);
 }
 .recap-empty-card__head { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.recap-empty-card__head p { margin: 0; max-width: 420px; line-height: 1.55; }
+.recap-empty-card__head p { margin: 0; max-width: 480px; line-height: 1.55; text-wrap: balance; }
 .recap-empty-card__coverage { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
 .recap-empty-card__chip {
   display: inline-flex; align-items: center; padding: 2px 9px;
