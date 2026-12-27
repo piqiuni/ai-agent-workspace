@@ -38,6 +38,10 @@ interface MetricTileProps {
   thermalsLabel?: string | null;
 }
 
+function shortGpuModelLabel(name: string): string {
+  return name.replace(/^(?:NVIDIA\s+GeForce\s+|AMD\s+Radeon\s+)/i, '').trim() || name;
+}
+
 function MetricTile({
   tileKey,
   slotKey,
@@ -45,11 +49,12 @@ function MetricTile({
   value,
   percent,
   detail,
+  detailTitle,
   empty = false,
   mutedValue = false,
   className = '',
   thermalsLabel = null,
-}: MetricTileProps) {
+}: MetricTileProps & { detailTitle?: string }) {
   return (
     <div
       className={`nodes-metric nodes-clean-metric${
@@ -77,7 +82,7 @@ function MetricTile({
         className={`nodes-metric__detail nodes-metric__detail--wrap${
           empty ? ' nodes-metric__detail--empty' : ''
         }`}
-        title={detail}
+        title={detailTitle ?? detail}
       >
         {empty ? (
           <>
@@ -117,7 +122,7 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
       ? `${peakPercent}%`
       : t('shell.nodes.hosts.gpuMultiCount', { count: cards.length });
 
-  const isWideMultiGpu = cards.length >= 3;
+  const isWideMultiGpu = cards.length >= 2;
   return (
     <div
       className={`nodes-metric nodes-clean-metric nodes-clean-metric--gpu-multi${
@@ -162,7 +167,9 @@ function MultiGpuSlotTile({ cards }: MultiGpuSlotTileProps) {
             >
               <div className="nodes-clean-gpu-row__head">
                 <span className="nodes-clean-gpu-row__id">{card.title}</span>
-                <span className="nodes-clean-gpu-row__model">{card.modelName}</span>
+                <span className="nodes-clean-gpu-row__model" title={card.modelName}>
+                  {shortGpuModelLabel(card.modelName)}
+                </span>
                 <span className="nodes-clean-gpu-row__val">{card.valueLabel}</span>
               </div>
               <div className="nodes-clean-gpu-row__bar">
@@ -265,7 +272,10 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
           label={singleGpuCard.title}
           value={singleGpuCard.valueLabel}
           percent={singleGpuCard.barPercent}
-          detail={singleGpuCard.detailLabel}
+          detail={[shortGpuModelLabel(singleGpuCard.modelName), singleGpuCard.vramLabel]
+            .filter(Boolean)
+            .join(' · ')}
+          detailTitle={singleGpuCard.detailLabel}
           className={`nodes-clean-metric--gpu-card${
             singleGpuCard.thermalsLabel ? ' nodes-clean-metric--gpu-thermals' : ''
           }`}

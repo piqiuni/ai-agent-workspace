@@ -313,7 +313,9 @@ export function NodesPairingTransportTabs({
                 label={t('shell.nodes.pairing.e2eeQrLabel')}
               />
               <div className="nodes-pairing-code-box">
-                <code className="canvas-code">{pairingCode}</code>
+                <code className="canvas-code nodes-pairing-code" title={pairingCode}>
+                  {pairingCode}
+                </code>
                 <button
                   type="button"
                   className="button button--small button--ghost"

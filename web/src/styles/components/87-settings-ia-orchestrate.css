@@ -132,6 +132,16 @@
   background: var(--surface-raised);
 }
 
+.orchestrate-guidance.is-collapsed {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.orchestrate-guidance__toggle {
+  flex: none;
+  align-self: center;
+}
+
 .orchestrate-guidance__head {
   display: flex;
   align-items: flex-start;

@@ -732,24 +732,33 @@ export function NodesRemoteView({
         )}
       </section>
 
-      <div className="activity-canvas-grid activity-canvas-grid--two">
-        <NodesPairingSection
-          user={user}
-          hosts={hosts}
-          onOpenSettings={onOpenSettings}
-        />
-
-        <NodesWebServicesCard
-          hosts={hosts}
-          services={services}
-          onOpenServiceTab={onOpenServiceTab}
-          onOpenServices={onOpenServices}
-        />
-      </div>
-      <NodesProfilesSection
+      <NodesPairingSection
+        user={user}
         hosts={hosts}
-        onProfilesChange={setProfiles}
+        onOpenSettings={onOpenSettings}
       />
+
+      <NodesWebServicesCard
+        hosts={hosts}
+        services={services}
+        onOpenServiceTab={onOpenServiceTab}
+        onOpenServices={onOpenServices}
+      />
+
+      <details className="canvas-card nodes-disclosure" data-testid="nodes-profiles-disclosure">
+        <summary className="nodes-disclosure__summary">
+          <span>{t('wp11.profiles.title')}</span>
+          <span className="canvas-chip">
+            {t('wp11.profiles.count', { count: profiles.length })}
+          </span>
+        </summary>
+        <div className="nodes-disclosure__body">
+          <NodesProfilesSection
+            hosts={hosts}
+            onProfilesChange={setProfiles}
+          />
+        </div>
+      </details>
 
       <NodesSecretBundlesSection
         user={user}

@@ -316,8 +316,9 @@
 }
 
 .swarm-worker-row__name {
-  flex: 0 0 auto;
-  max-width: 180px;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: none;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -360,7 +361,8 @@
 }
 
 .swarm-worker-row__summary {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 40%;
   min-width: 0;
   color: var(--muted);
   overflow: hidden;
@@ -377,6 +379,22 @@
 
 .swarm-worker-row__drill {
   flex: none;
+}
+
+.swarm-worker-row--done {
+  border-left: 3px solid var(--ok-solid);
+}
+
+.swarm-worker-row--working {
+  border-left: 3px solid var(--accent);
+}
+
+.swarm-worker-row--waiting {
+  border-left: 3px solid var(--meter-fill-warn);
+}
+
+.swarm-worker-row--killed {
+  border-left: 3px solid var(--meter-fill-danger);
 }
 
 .swarm-worker-row__bar {
@@ -517,6 +535,33 @@
 .orchestrate-tasks-title {
   color: var(--text);
   font-weight: 500;
+}
+
+.orchestrate-stale-failures {
+  margin-top: 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+  overflow: hidden;
+}
+
+.orchestrate-stale-failures__summary {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.orchestrate-stale-failures__summary:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.orchestrate-stale-failures .orchestrate-tasks-scroll {
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+  border-radius: 0;
 }
 
 .tasks-center-intro {

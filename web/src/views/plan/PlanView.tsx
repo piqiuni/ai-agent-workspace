@@ -30,6 +30,8 @@ import { ProjectDefinitionSourcePanel } from './ProjectDefinitionSourcePanel';
 import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanArtifactsTab } from './PlanArtifactsTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
+import { PlanSourcesSidebar } from './PlanSourcesSidebar';
+import type { ManagedPmCatalog, ManagedPmCatalogWorkspace } from '../../lib/api/pm';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
 import { PlanTemplatesModal } from './PlanTemplatesModal';
@@ -113,6 +115,8 @@ export function PlanView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ManagedPmCatalog | null>(null);
+  const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null);
   const [runs, setRuns] = useState<PmRunView[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -308,8 +312,77 @@ export function PlanView({
     }
   };
 
+  const loadCatalog = useCallback(async () => {
+    if (initialData) return;
+    try {
+      const next = await api.pmCatalog();
+      setCatalog(next);
+    } catch {
+      /* fail soft when offline or in legacy mocked environments */
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const handleToggleSyncGitHub = async (
+    targetProjectId: string,
+    enabled: boolean,
+    detectedRepo: string | null,
+  ) => {
+    setCatalogBusyId(targetProjectId);
+    setError('');
+    try {
+      const currentProj = catalog?.projects.find((entry) => entry.id === targetProjectId);
+      const repoPatch =
+        enabled && !currentProj?.githubRepo && detectedRepo ? { githubRepo: detectedRepo } : {};
+      const res = await api.updatePmConfig(targetProjectId, {
+        ...(enabled ? { mode: 'github' as const } : {}),
+        syncGitHubBoard: enabled,
+        ...repoPatch,
+      });
+      if (targetProjectId === projectId) {
+        setConfig(res.config);
+        void loadProjectData(targetProjectId);
+      }
+      void loadCatalog();
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
+    } finally {
+      setCatalogBusyId(null);
+    }
+  };
+
+  const handleBindWorkspace = async (workspace: ManagedPmCatalogWorkspace) => {
+    if (workspace.projectId && workspace.projectId !== projectId) {
+      setProjectId(workspace.projectId);
+      return;
+    }
+    if (!projectId || !workspace.verified) return;
+    setCatalogBusyId(projectId);
+    setError('');
+    try {
+      const opId = crypto.randomUUID();
+      const preview = await api.previewProjectDefinitionSource(projectId, workspace.id, opId);
+      await api.confirmProjectDefinitionSource(
+        projectId,
+        workspace.id,
+        preview.previewDigest,
+        crypto.randomUUID(),
+      );
+      await Promise.all([loadProjectData(projectId), loadCatalog()]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('pm.definition.errorConfirm'));
+    } finally {
+      setCatalogBusyId(null);
+    }
+  };
+
   return (
     <div ref={canvas} className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
+      <div className="plan-workspace-layout">
+        <div className="plan-workspace-main">
       <header className="plan-header">
         <div className="plan-header__title">
           <ClipboardList size={18} aria-hidden="true" />
@@ -477,6 +550,34 @@ export function PlanView({
         <div className="plan-alert plan-alert--error" role="alert">
           {error}
         </div>
+      ) : null}
+      {projectId && config?.mode === 'github' && config.syncGitHubBoard !== true ? (
+        <section className="plan-empty-guide plan-empty-guide--compact" data-testid="plan-github-optin-banner">
+          <div className="plan-empty-guide__head">
+            <Sparkles size={15} aria-hidden="true" />
+            <div>
+              <h3>{t('pm.github.optInTitle')}</h3>
+              <p>{t('pm.github.optInDesc')}</p>
+            </div>
+          </div>
+          <div className="plan-empty-guide__actions">
+            <button
+              type="button"
+              className="button button--small button--accent"
+              disabled={catalogBusyId === projectId}
+              data-testid="plan-github-optin-btn"
+              onClick={() =>
+                void handleToggleSyncGitHub(
+                  projectId,
+                  true,
+                  catalog?.projects.find((p) => p.id === projectId)?.detectedGithubRepo ?? null,
+                )
+              }
+            >
+              {t('pm.github.optInEnable')}
+            </button>
+          </div>
+        </section>
       ) : null}
       {resourceErrors.map(message => <div key={message} className="plan-alert plan-alert--error" role="alert">{message}</div>)}
       {projectId && config?.mode === 'markdown' ? <details className="plan-project-context">
@@ -650,6 +751,18 @@ export function PlanView({
       />
         </>
       )}
+        </div>
+        <PlanSourcesSidebar
+          projects={projects}
+          projectId={projectId}
+          catalog={catalog}
+          busyProjectId={catalogBusyId}
+          onSelectProject={setProjectId}
+          onToggleSyncGitHub={(id, enabled, repo) => void handleToggleSyncGitHub(id, enabled, repo)}
+          onBindWorkspace={(ws) => void handleBindWorkspace(ws)}
+          onRefresh={() => void loadCatalog()}
+        />
+      </div>
     </div>
   );
 }

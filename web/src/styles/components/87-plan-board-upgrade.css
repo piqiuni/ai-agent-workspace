@@ -685,3 +685,35 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 5. Managed Project Sources Sidebar & Opt-In GitHub Controls */
+.plan-workspace-layout { display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 14px; align-items: start; min-width: 0; }
+.plan-workspace-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.plan-sources-sidebar { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); background: var(--surface-raised); box-shadow: var(--shadow-card); min-width: 0; }
+.plan-sources-sidebar__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-sources-sidebar__title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+.plan-sources-sidebar__title h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-sources-sidebar__head-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.plan-sources-sidebar__collapse-btn { display: none; }
+.plan-sources-sidebar__note { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+.plan-sources-sidebar__body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.plan-sources-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.plan-sources-group__title { margin: 0; color: var(--text-soft); font-size: var(--fs-xs); font-weight: 600; }
+.plan-sources-empty { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.plan-sources-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.plan-sources-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-radius: var(--radius-sm); background: var(--surface-recessed); min-width: 0; }
+.plan-sources-item.is-active { background: var(--surface-selected); box-shadow: inset 2px 0 0 var(--accent); }
+.plan-sources-item__main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; width: 100%; min-width: 0; cursor: pointer; }
+.plan-sources-item__name { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-size: var(--fs-xs); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-sources-item__chips { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.plan-sources-item__repo { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: var(--accent-text); font-family: var(--mono-font); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-sources-toggle, .plan-settings-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--fs-xs); cursor: pointer; }
+.plan-sources-toggle input, .plan-settings-toggle input { accent-color: var(--accent); }
+.plan-sources-item__action { align-self: flex-start; }
+@media (max-width: 1079px) {
+  .plan-workspace-layout { grid-template-columns: minmax(0, 1fr); }
+  .plan-sources-sidebar { position: static; }
+  .plan-sources-sidebar__collapse-btn { display: inline-flex; }
+  .plan-sources-sidebar:not(.is-open) .plan-sources-sidebar__body,
+  .plan-sources-sidebar:not(.is-open) .plan-sources-sidebar__note { display: none; }
+}

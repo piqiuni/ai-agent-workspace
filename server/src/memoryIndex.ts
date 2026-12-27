@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import type { HostPathSemantics } from "./contracts.js";
 import type { HostConfig } from "./db.js";
+import { isHostPathWithinScope, normalizeHostAbsolutePath } from "./hostPath.js";
 import {
   MAX_MEMORY_DOCUMENT_BYTES,
   MemoryReadError,
@@ -7,15 +9,20 @@ import {
   type MemoryReadRuntime,
 } from "./memoryRead.js";
 import { parseProjectMemory, type MemoryEntry } from "./memoryScope.js";
+import { runRemoteAsync } from "./rpc/host-connection.js";
+
+export type MemorySourceFile = "PROJECT_MEMORY.md" | "AGENTS.md" | "CLAUDE.md";
+const INSTRUCTION_DOCS: readonly MemorySourceFile[] = ["AGENTS.md", "CLAUDE.md"];
 
 /**
- * Read-only cross-project projection of PROJECT_MEMORY.md entries.
+ * Read-only cross-project projection of PROJECT_MEMORY.md entries alongside
+ * read-only instruction headings/rules from AGENTS.md and CLAUDE.md.
  *
  * The index never resolves a user home directory, never walks arbitrary
- * directories, and never copies document text into a response. Each candidate
- * Workspace must already belong to the requesting user and carry a current
- * verified PathMapping on an enabled Host; everything else is skipped or
- * reported as an error instead of being treated as empty memory.
+ * directories, and never copies full document text into a response. Each
+ * candidate Workspace must already belong to the requesting user and carry a
+ * current verified PathMapping on an enabled Host; everything else is skipped
+ * or reported as an error instead of being treated as empty memory.
  */
 
 export const MEMORY_INDEX_LIMITS = {
@@ -206,6 +213,7 @@ export type MemoryIndexScanStatus = "ok" | "empty" | "error" | "skipped";
 
 export interface MemoryIndexScannedEntry extends MemoryEntry {
   summary: string;
+  sourceFile?: MemorySourceFile;
 }
 
 export interface MemoryIndexScan {
@@ -223,6 +231,152 @@ export interface MemoryIndexScan {
   } | null;
   entries: MemoryIndexScannedEntry[];
   truncated: boolean;
+}
+
+const SSH_INSTRUCTION_SCRIPT = `
+set -e
+root=$1
+shift
+[ -d "$root" ] || exit 3
+cd "$root"
+for rel in "$@"; do
+  if [ -L "$rel" ] || [ ! -f "$rel" ] || [ ! -r "$rel" ]; then
+    printf '@@INSTR:%s:missing\\n' "$rel"
+    continue
+  fi
+  printf '@@INSTR:%s:present\\n' "$rel"
+  dd if="$rel" bs=1 count=${MAX_MEMORY_DOCUMENT_BYTES} 2>/dev/null
+  printf '\\n@@INSTREND:%s\\n' "$rel"
+done
+`;
+
+function readLocalInstructionDoc(
+  root: string,
+  fileName: MemorySourceFile,
+  semantics: HostPathSemantics,
+): string | null {
+  try {
+    const sep = semantics.platform === "win32" ? "\\" : "/";
+    const candidate = `${root.replace(/[\\/]+$/, "")}${sep}${fileName}`;
+    const lstat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (!lstat || lstat.isSymbolicLink() || !lstat.isFile()) return null;
+    const canonical =
+      typeof fs.realpathSync.native === "function"
+        ? fs.realpathSync.native(candidate)
+        : fs.realpathSync(candidate);
+    normalizeHostAbsolutePath(canonical, semantics);
+    if (!isHostPathWithinScope(root, canonical, semantics)) return null;
+    const fd = fs.openSync(canonical, "r");
+    try {
+      const buf = Buffer.alloc(MAX_MEMORY_DOCUMENT_BYTES);
+      const read = fs.readSync(fd, buf, 0, MAX_MEMORY_DOCUMENT_BYTES, 0);
+      return buf.subarray(0, read).toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function readInstructionDocsForPlan(
+  plan: MemoryIndexWorkspacePlan,
+  runtime: MemoryReadRuntime,
+): Promise<Array<{ file: MemorySourceFile; text: string }>> {
+  const out: Array<{ file: MemorySourceFile; text: string }> = [];
+  if (plan.hostConfig?.kind === "local" && plan.root && plan.semantics) {
+    for (const file of INSTRUCTION_DOCS) {
+      const text = readLocalInstructionDoc(plan.root, file, plan.semantics);
+      if (text && text.trim()) out.push({ file, text });
+    }
+    return out;
+  }
+  if (plan.hostConfig?.kind === "ssh" && plan.root) {
+    try {
+      const run = runtime.runRemoteAsync ?? runRemoteAsync;
+      const result = await run(
+        plan.hostConfig,
+        ["sh", "-c", SSH_INSTRUCTION_SCRIPT, "sh", plan.root, ...INSTRUCTION_DOCS],
+        15_000,
+        10,
+      );
+      if (!result.ok || !result.stdout) return out;
+      for (const file of INSTRUCTION_DOCS) {
+        const startMarker = `@@INSTR:${file}:present\n`;
+        const startIdx = result.stdout.indexOf(startMarker);
+        if (startIdx < 0) continue;
+        const bodyStart = startIdx + startMarker.length;
+        const endIdx = result.stdout.indexOf(`@@INSTREND:${file}`, bodyStart);
+        if (endIdx < bodyStart) continue;
+        const text = result.stdout.slice(bodyStart, endIdx).trim();
+        if (text) out.push({ file, text });
+      }
+    } catch {
+      /* instruction files are supplemental and fail soft */
+    }
+  }
+  return out;
+}
+
+export function parseInstructionDocumentEntries(
+  markdown: string,
+  sourceFile: MemorySourceFile,
+  maxEntries: number,
+): { entries: MemoryIndexScannedEntry[]; truncated: boolean } {
+  if (maxEntries <= 0) return { entries: [], truncated: true };
+  const lines = markdown.split(/\r?\n/);
+  const headings: Array<{ line: number; title: string; level: number }> = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i] ?? "";
+    if (/^\s*(```|~~~)/.test(raw)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^(#{1,2})\s+(.+?)\s*#*\s*$/.exec(raw);
+    if (!match?.[2]) continue;
+    const title = match[2].trim().slice(0, 180);
+    if (!title) continue;
+    headings.push({ line: i + 1, title, level: match[1]!.length });
+  }
+  const hasH2 = headings.some((h) => h.level === 2);
+  const selected = hasH2 ? headings.filter((h) => h.level === 2) : headings;
+  const keyPrefix = sourceFile.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const entries: MemoryIndexScannedEntry[] = [];
+  let truncated = false;
+  for (let idx = 0; idx < selected.length; idx += 1) {
+    if (entries.length >= maxEntries) {
+      truncated = true;
+      break;
+    }
+    const heading = selected[idx]!;
+    const endLine = selected[idx + 1]?.line ?? lines.length + 1;
+    const parts: string[] = [];
+    let fence = false;
+    for (let li = heading.line; li < endLine - 1; li += 1) {
+      const text = (lines[li] ?? "").trim();
+      if (/^(```|~~~)/.test(text)) {
+        fence = !fence;
+        continue;
+      }
+      if (!fence && text && !text.startsWith("#")) parts.push(text);
+    }
+    const summary = parts.join(" ").replace(/\s+/g, " ").trim().slice(0, MEMORY_INDEX_LIMITS.maxSummaryChars);
+    entries.push({
+      id: `${keyPrefix}:${idx + 1}`,
+      title: heading.title,
+      source: sourceFile,
+      sourceFile,
+      date: "",
+      appliesTo: sourceFile,
+      status: "active",
+      staleReason: null,
+      summary,
+      line: heading.line,
+    });
+  }
+  return { entries, truncated };
 }
 
 export async function scanMemoryIndexWorkspaces(
@@ -269,49 +423,59 @@ export async function scanMemoryIndexWorkspaces(
         });
         continue;
       }
+      const pmEntries: MemoryIndexScannedEntry[] = [];
+      let docMeta: MemoryIndexScan["document"];
+      let truncated = false;
       if (read.status === "missing" || read.text === null) {
-        scans.push({
-          plan,
-          status: "empty",
-          skipReason: null,
-          errorCode: null,
-          error: null,
-          document: {
-            status: "missing",
-            bytes: null,
-            truncated: false,
-            entryCount: 0,
-            diagnosticCount: 0,
-          },
-          entries: [],
+        docMeta = {
+          status: "missing",
+          bytes: null,
           truncated: false,
-        });
-        continue;
+          entryCount: 0,
+          diagnosticCount: 0,
+        };
+      } else {
+        const text = read.text;
+        const parsed = parseProjectMemory(text);
+        for (const entry of parsed.entries.slice(0, MEMORY_INDEX_LIMITS.maxEntriesPerWorkspace)) {
+          pmEntries.push({
+            ...entry,
+            sourceFile: "PROJECT_MEMORY.md",
+            summary: projectMemoryEntrySummary(text, entry.line),
+          });
+        }
+        truncated = parsed.truncated || parsed.entries.length > pmEntries.length;
+        docMeta = {
+          status: "present",
+          bytes: read.bytes,
+          truncated: read.truncated,
+          entryCount: parsed.entries.length,
+          diagnosticCount: parsed.diagnostics.length,
+        };
       }
 
-      const text = read.text;
-      const parsed = parseProjectMemory(text);
-      const entries = parsed.entries
-        .slice(0, MEMORY_INDEX_LIMITS.maxEntriesPerWorkspace)
-        .map((entry) => ({
-          ...entry,
-          summary: projectMemoryEntrySummary(text, entry.line),
-        }));
+      const entries: MemoryIndexScannedEntry[] = [...pmEntries];
+      const instructionDocs = await readInstructionDocsForPlan(plan, runtime);
+      for (const doc of instructionDocs) {
+        const remaining = MEMORY_INDEX_LIMITS.maxEntriesPerWorkspace - entries.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const parsedInstr = parseInstructionDocumentEntries(doc.text, doc.file, remaining);
+        entries.push(...parsedInstr.entries);
+        if (parsedInstr.truncated) truncated = true;
+      }
+
       scans.push({
         plan,
         status: entries.length > 0 ? "ok" : "empty",
         skipReason: null,
         errorCode: null,
         error: null,
-        document: {
-          status: "present",
-          bytes: read.bytes,
-          truncated: read.truncated,
-          entryCount: parsed.entries.length,
-          diagnosticCount: parsed.diagnostics.length,
-        },
+        document: docMeta,
         entries,
-        truncated: parsed.truncated || parsed.entries.length > entries.length,
+        truncated,
       });
     } catch (error) {
       // One unreadable Workspace must not hide the rest of the index. Only the
@@ -386,6 +550,7 @@ export interface MemoryIndexEntryProjection {
   workspaceCwd: string;
   title: string;
   source: string;
+  sourceFile?: MemorySourceFile;
   date: string;
   appliesTo: string;
   status: "active" | "stale";
@@ -510,6 +675,7 @@ export function buildMemoryIndexResponse(input: {
         workspaceCwd: scan.plan.workspaceCwd,
         title: entry.title,
         source: entry.source,
+        sourceFile: entry.sourceFile ?? "PROJECT_MEMORY.md",
         date: entry.date,
         appliesTo: entry.appliesTo,
         status: entry.status,

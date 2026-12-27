@@ -25,6 +25,7 @@ interface RawPmConfigRow {
   roadmap_path: string;
   github_repo: string | null;
   github_project_number: number | null;
+  sync_github_board?: number | null;
   branch_template: string;
   worktree_root: string | null;
   created_at: number;
@@ -59,6 +60,7 @@ export function ensurePmTables(database: DatabaseSync): void {
       roadmap_path TEXT NOT NULL DEFAULT '${DEFAULT_ROADMAP_PATH}',
       github_repo TEXT,
       github_project_number INTEGER,
+      sync_github_board INTEGER NOT NULL DEFAULT 0,
       branch_template TEXT NOT NULL DEFAULT '${DEFAULT_BRANCH_TEMPLATE}',
       worktree_root TEXT,
       definition_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
@@ -106,6 +108,12 @@ export function ensurePmTables(database: DatabaseSync): void {
       ADD COLUMN definition_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL
     `);
   }
+  if (!columns.some((column) => column.name === "sync_github_board")) {
+    database.exec(`
+      ALTER TABLE project_pm_configs
+      ADD COLUMN sync_github_board INTEGER NOT NULL DEFAULT 0
+    `);
+  }
 }
 
 function rowToConfig(row: RawPmConfigRow): ProjectPmConfig {
@@ -118,6 +126,7 @@ function rowToConfig(row: RawPmConfigRow): ProjectPmConfig {
     githubRepo: row.github_repo ?? null,
     githubProjectNumber:
       typeof row.github_project_number === "number" ? row.github_project_number : null,
+    syncGitHubBoard: Number(row.sync_github_board ?? 0) === 1,
     branchTemplate: row.branch_template || DEFAULT_BRANCH_TEMPLATE,
     worktreeRoot: row.worktree_root ?? null,
     createdAt: row.created_at,
@@ -168,6 +177,7 @@ export function defaultProjectPmConfig(userId: string, projectId: string, now = 
     roadmapPath: DEFAULT_ROADMAP_PATH,
     githubRepo: null,
     githubProjectNumber: null,
+    syncGitHubBoard: false,
     branchTemplate: DEFAULT_BRANCH_TEMPLATE,
     worktreeRoot: null,
     createdAt: now,
@@ -179,7 +189,7 @@ export function getProjectPmConfig(userId: string, projectId: string): ProjectPm
   const row = db
     .prepare(
       `SELECT user_id, project_id, mode, md_root, roadmap_path, github_repo,
-              github_project_number, branch_template, worktree_root, created_at, updated_at
+              github_project_number, sync_github_board, branch_template, worktree_root, created_at, updated_at
        FROM project_pm_configs
        WHERE user_id = ? AND project_id = ?`,
     )
@@ -232,9 +242,9 @@ export function setProjectDefinitionWorkspace(
   db.prepare(
     `INSERT INTO project_pm_configs (
        user_id, project_id, mode, md_root, roadmap_path, github_repo,
-       github_project_number, branch_template, worktree_root,
+       github_project_number, sync_github_board, branch_template, worktree_root,
        definition_workspace_id, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, project_id) DO UPDATE SET
        definition_workspace_id = excluded.definition_workspace_id,
        updated_at = excluded.updated_at`,
@@ -246,6 +256,7 @@ export function setProjectDefinitionWorkspace(
     existing.roadmapPath,
     existing.githubRepo,
     existing.githubProjectNumber,
+    existing.syncGitHubBoard ? 1 : 0,
     existing.branchTemplate,
     existing.worktreeRoot,
     normalized,
@@ -348,6 +359,10 @@ export function upsertProjectPmConfig(
     patch.githubProjectNumber !== undefined
       ? patch.githubProjectNumber
       : existing.githubProjectNumber;
+  const syncGitHubBoard =
+    patch.syncGitHubBoard !== undefined
+      ? Boolean(patch.syncGitHubBoard)
+      : Boolean(existing.syncGitHubBoard);
   const branchTemplate =
     patch.branchTemplate !== undefined
       ? patch.branchTemplate.trim() || DEFAULT_BRANCH_TEMPLATE
@@ -360,14 +375,15 @@ export function upsertProjectPmConfig(
   db.prepare(
     `INSERT INTO project_pm_configs (
        user_id, project_id, mode, md_root, roadmap_path, github_repo,
-       github_project_number, branch_template, worktree_root, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       github_project_number, sync_github_board, branch_template, worktree_root, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, project_id) DO UPDATE SET
        mode = excluded.mode,
        md_root = excluded.md_root,
        roadmap_path = excluded.roadmap_path,
        github_repo = excluded.github_repo,
        github_project_number = excluded.github_project_number,
+       sync_github_board = excluded.sync_github_board,
        branch_template = excluded.branch_template,
        worktree_root = excluded.worktree_root,
        updated_at = excluded.updated_at`,
@@ -379,6 +395,7 @@ export function upsertProjectPmConfig(
     roadmapPath,
     githubRepo,
     githubProjectNumber,
+    syncGitHubBoard ? 1 : 0,
     branchTemplate,
     worktreeRoot,
     existing.createdAt,

@@ -10,7 +10,7 @@ import {
 } from '../../lib/api';
 import { desktopBridge, type SecretBundleFetchUnsealResult } from '../../lib/desktop';
 import { auditScopeLabel, boundedDeviceAudit } from '../../lib/devicePairing';
-import { formatRelative } from '../../lib/format';
+import { formatRelative, shortId } from '../../lib/format';
 import {
   activeAuthorizedDevices, buildSealUploadPayloadInputs,
   filterSecretBundleAudit, isSecretBundleAuditAction,
@@ -412,7 +412,9 @@ export function NodesSecretBundlesSection({
         <div className="wp11-detail-box" data-testid="wp11-unseal-summary">
           <div className="canvas-row__head">
             <span className="canvas-row__title">{t('wp11.secrets.unsealResultTitle')}</span>
-            <code className="canvas-code">{unsealSummary.bundleId}</code>
+            <code className="canvas-code nodes-chip-truncate" title={unsealSummary.bundleId}>
+              {shortId(unsealSummary.bundleId, 12)}
+            </code>
             <span className="canvas-chip canvas-chip--ok">
               {t('wp11.secrets.revEpoch', {
                 rev: unsealSummary.revision,
@@ -456,12 +458,17 @@ export function NodesSecretBundlesSection({
         </div>
       )}
 
-      <div className="wp11-detail-box" data-testid="wp11-secret-audit">
-        <div className="canvas-card__head">
-          <div className="canvas-card__title-group">
+      <details className="wp11-detail-box wp11-audit-disclosure" data-testid="wp11-secret-audit">
+        <summary className="wp11-audit-disclosure__summary">
+          <span className="canvas-card__title-group">
             <KeyRound size={13} aria-hidden="true" />
-            <h3 className="nodes-pairing-box__title">{t('wp11.secrets.auditTitle')}</h3>
-          </div>
+            <span className="nodes-pairing-box__title">{t('wp11.secrets.auditTitle')}</span>
+          </span>
+          <span className="canvas-chip">
+            {t('shell.nodes.secrets.auditDisclosureCount', { count: visibleAudit.length })}
+          </span>
+        </summary>
+        <div className="wp11-audit-disclosure__body">
           {isAdmin ? (
             <div className="canvas-card__actions">
               <button
@@ -480,34 +487,38 @@ export function NodesSecretBundlesSection({
               </button>
             </div>
           ) : null}
+          <p className="canvas-note">{t('wp11.secrets.auditRedactionNote')}</p>
+          {!isAdmin ? (
+            <p className="canvas-note">{t('wp11.secrets.auditAdminOnly')}</p>
+          ) : visibleAudit.length === 0 ? (
+            <p className="canvas-note">{t('wp11.secrets.auditEmpty')}</p>
+          ) : (
+            <ol className="wp11-audit-list">
+              {visibleAudit.map((entry) => {
+                const scopeLabel = auditScopeLabel(entry, hosts);
+                return (
+                  <li className="canvas-row" key={entry.id}>
+                    <span className="canvas-chip nodes-chip-truncate">{auditActionLabel(entry.action)}</span>
+                    <span className={`${auditResultTone(entry.result)} nodes-chip-truncate`}>{entry.result}</span>
+                    {entry.requestId ? (
+                      <code className="canvas-code nodes-chip-truncate" title={entry.requestId}>
+                        {shortId(entry.requestId, 12)}
+                      </code>
+                    ) : null}
+                    {entry.deviceId ? (
+                      <code className="canvas-code nodes-chip-truncate" title={entry.deviceId}>
+                        {shortId(entry.deviceId, 12)}
+                      </code>
+                    ) : null}
+                    {scopeLabel ? <span className="canvas-note">{scopeLabel}</span> : null}
+                    <span className="canvas-row__aside">{formatRelative(entry.at)}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </div>
-        <p className="canvas-note">{t('wp11.secrets.auditRedactionNote')}</p>
-        {!isAdmin ? (
-          <p className="canvas-note">{t('wp11.secrets.auditAdminOnly')}</p>
-        ) : visibleAudit.length === 0 ? (
-          <p className="canvas-note">{t('wp11.secrets.auditEmpty')}</p>
-        ) : (
-          <ol className="wp11-audit-list">
-            {visibleAudit.map((entry) => {
-              const scopeLabel = auditScopeLabel(entry, hosts);
-              return (
-                <li className="canvas-row" key={entry.id}>
-                  <span className="canvas-chip">{auditActionLabel(entry.action)}</span>
-                  <span className={auditResultTone(entry.result)}>{entry.result}</span>
-                  {entry.requestId ? (
-                    <code className="canvas-code">{entry.requestId}</code>
-                  ) : null}
-                  {entry.deviceId ? (
-                    <code className="canvas-code">{entry.deviceId}</code>
-                  ) : null}
-                  {scopeLabel ? <span className="canvas-note">{scopeLabel}</span> : null}
-                  <span className="canvas-row__aside">{formatRelative(entry.at)}</span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </div>
+      </details>
     </section>
   );
 }

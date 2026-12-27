@@ -27,6 +27,8 @@ export interface OrchestrateTasksCardProps {
   onOpenSession: (hostId: string, sessionId: string) => void;
 }
 
+const STALE_FAILED_MS = 24 * 60 * 60 * 1000;
+
 export function OrchestrateTasksCard({
   tasks,
   tasksError,
@@ -37,10 +39,71 @@ export function OrchestrateTasksCard({
   onOpenSession,
 }: OrchestrateTasksCardProps) {
   const { t } = useT();
+  const now = Date.now();
   const runningTaskCount = tasks.filter(
     (entry) => entry.state === 'running' || entry.state === 'cancel_requested',
   ).length;
   const failedTaskCount = tasks.filter((entry) => entry.state === 'failed').length;
+  const staleFailedTasks = tasks.filter(
+    (entry) => entry.state === 'failed' && now - entry.updatedAt > STALE_FAILED_MS,
+  );
+  const staleFailedIds = new Set(staleFailedTasks.map((entry) => entry.id));
+  const primaryTasks = tasks.filter((entry) => !staleFailedIds.has(entry.id));
+
+  const renderTaskRows = (rows: readonly TaskItem[]) =>
+    rows.map((task) => {
+      const canOpenSession = Boolean(task.hostId && task.conversationId);
+      return (
+        <tr key={task.id}>
+          <td>
+            <div className="orchestrate-tasks-badges">
+              <span className={toneChipClass(taskStateTone(task.state))}>
+                {taskStateLabel(task.state, t)}
+              </span>
+              <span className="canvas-chip">{taskKindLabel(task.kind, t)}</span>
+            </div>
+          </td>
+          <td>
+            <span className="orchestrate-tasks-title" title={taskTitle(task, t)}>
+              {taskTitle(task, t)}
+            </span>
+            {task.state === 'failed' && (task.errorCode || task.errorMessage) ? (
+              <div className="field-error" data-testid="orchestrate-task-error">
+                {[task.errorCode, task.errorMessage].filter(Boolean).join(': ')}
+              </div>
+            ) : null}
+          </td>
+          <td>
+            <span className="canvas-note">
+              {task.hostName} · {taskProviderLabel(task, t)} · {formatRelative(task.updatedAt)}
+            </span>
+          </td>
+          <td>
+            <div className="canvas-row__actions">
+              {task.state === 'waiting_approval' ? (
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  onClick={onOpenInbox}
+                >
+                  {t('dialog.tasks.openApproval')}
+                </button>
+              ) : null}
+              {canOpenSession ? (
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => onOpenSession(task.hostId, task.conversationId!)}
+                >
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                  <span>{t('shell.orchestrate.openSession')}</span>
+                </button>
+              ) : null}
+            </div>
+          </td>
+        </tr>
+      );
+    });
 
   return (
     <section className="canvas-card" aria-label={t('shell.orchestrate.section.tasks')}>
@@ -85,73 +148,49 @@ export function OrchestrateTasksCard({
       {tasks.length === 0 ? (
         <p className="canvas-note">{t('shell.orchestrate.tasks.empty')}</p>
       ) : (
-        <div className="orchestrate-tasks-scroll" data-testid="orchestrate-tasks-scroll">
-          <table className="orchestrate-tasks-table">
-            <thead>
-              <tr>
-                <th>{t('shell.orchestrate.tasks.colStatus')}</th>
-                <th>{t('shell.orchestrate.tasks.colTask')}</th>
-                <th>{t('shell.orchestrate.tasks.colSource')}</th>
-                <th>{t('shell.orchestrate.tasks.colAction')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tasks.map((task) => {
-                const canOpenSession = Boolean(task.hostId && task.conversationId);
-                return (
-                  <tr key={task.id}>
-                    <td>
-                      <div className="orchestrate-tasks-badges">
-                        <span className={toneChipClass(taskStateTone(task.state))}>
-                          {taskStateLabel(task.state, t)}
-                        </span>
-                        <span className="canvas-chip">{taskKindLabel(task.kind, t)}</span>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="orchestrate-tasks-title" title={taskTitle(task, t)}>
-                        {taskTitle(task, t)}
-                      </span>
-                      {task.state === 'failed' && (task.errorCode || task.errorMessage) ? (
-                        <div className="field-error" data-testid="orchestrate-task-error">
-                          {[task.errorCode, task.errorMessage].filter(Boolean).join(': ')}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td>
-                      <span className="canvas-note">
-                        {task.hostName} · {taskProviderLabel(task, t)} · {formatRelative(task.updatedAt)}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="canvas-row__actions">
-                        {task.state === 'waiting_approval' ? (
-                          <button
-                            type="button"
-                            className="button button--small button--ghost"
-                            onClick={onOpenInbox}
-                          >
-                            {t('dialog.tasks.openApproval')}
-                          </button>
-                        ) : null}
-                        {canOpenSession ? (
-                          <button
-                            type="button"
-                            className="button button--small"
-                            onClick={() => onOpenSession(task.hostId, task.conversationId!)}
-                          >
-                            <ArrowUpRight size={12} aria-hidden="true" />
-                            <span>{t('shell.orchestrate.openSession')}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    </td>
+        <>
+          {primaryTasks.length > 0 ? (
+            <div className="orchestrate-tasks-scroll" data-testid="orchestrate-tasks-scroll">
+              <table className="orchestrate-tasks-table">
+                <thead>
+                  <tr>
+                    <th>{t('shell.orchestrate.tasks.colStatus')}</th>
+                    <th>{t('shell.orchestrate.tasks.colTask')}</th>
+                    <th>{t('shell.orchestrate.tasks.colSource')}</th>
+                    <th>{t('shell.orchestrate.tasks.colAction')}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>{renderTaskRows(primaryTasks)}</tbody>
+              </table>
+            </div>
+          ) : null}
+
+          {staleFailedTasks.length > 0 ? (
+            <details
+              className="orchestrate-stale-failures"
+              data-testid="orchestrate-stale-failures"
+            >
+              <summary className="orchestrate-stale-failures__summary">
+                {t('shell.orchestrate.tasks.staleFailedSummary', {
+                  count: staleFailedTasks.length,
+                })}
+              </summary>
+              <div className="orchestrate-tasks-scroll">
+                <table className="orchestrate-tasks-table">
+                  <thead>
+                    <tr>
+                      <th>{t('shell.orchestrate.tasks.colStatus')}</th>
+                      <th>{t('shell.orchestrate.tasks.colTask')}</th>
+                      <th>{t('shell.orchestrate.tasks.colSource')}</th>
+                      <th>{t('shell.orchestrate.tasks.colAction')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>{renderTaskRows(staleFailedTasks)}</tbody>
+                </table>
+              </div>
+            </details>
+          ) : null}
+        </>
       )}
     </section>
   );
