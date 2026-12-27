@@ -106,14 +106,17 @@
   gap: 6px;
   margin: 4px 0 8px;
   padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--muted);
+  color: var(--faint);
   font-size: var(--fs-xs);
+  line-height: 1.4;
   cursor: pointer;
+  transition: color var(--motion-fast, 120ms ease), border-color var(--motion-fast, 120ms ease), background-color var(--motion-fast, 120ms ease);
 }
 .activity-fold:hover {
+  border-color: var(--line);
   background: var(--surface-raised);
   color: var(--text-soft);
 }

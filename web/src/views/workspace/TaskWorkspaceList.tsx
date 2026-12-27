@@ -221,8 +221,12 @@ export function TaskWorkspaceList({
                     </span>
                   ) : null}
                   {boundCount > 0 ? (
-                    <span className="task-ws-item__count" title={t('workspace.mode.totalSessions', { count: boundCount })}>
-                      {t('workspace.mode.totalSessions', { count: boundCount })}
+                    <span
+                      className="task-ws-item__count"
+                      title={t('workspace.mode.totalSessions', { count: boundCount })}
+                      aria-label={t('workspace.mode.totalSessions', { count: boundCount })}
+                    >
+                      {boundCount}
                     </span>
                   ) : null}
                 </span>

@@ -1,8 +1,8 @@
 /* Keep the same reading order in the native tree and workspace-only drawer. */
 .rail {
-  --tree-meta: 11.5px;
-  --tree-title: 13px;
-  --tree-host: 11.5px;
+  --tree-meta: var(--fs-2xs);
+  --tree-title: var(--fs-xs);
+  --tree-host: var(--fs-2xs);
 }
 
 .rail .rail-title {
@@ -18,7 +18,7 @@
 
 .rail .rail-search input {
   height: auto;
-  font-size: 12.5px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -69,8 +69,8 @@
   min-height: 24px;
   padding-inline: 4px;
   letter-spacing: 0;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
   color: var(--faint);
 }
 
@@ -139,7 +139,7 @@
 
 .rail .paseo-workspace__name,
 .rail .ws-rail-card__name {
-  font-size: 12.5px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.3;
   color: var(--text-soft);
@@ -170,7 +170,7 @@
   align-items: center;
   gap: 3px;
   color: var(--muted);
-  font-size: max(11px, var(--tree-meta));
+  font-size: var(--tree-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -178,7 +178,7 @@
   height: auto;
   min-height: 18px;
   line-height: 1.35;
-  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
+  font-size: var(--tree-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -202,7 +202,7 @@
   flex: none;
   margin-right: 2px;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -247,14 +247,14 @@
   border-radius: var(--radius-sm);
   background: var(--surface-recessed);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 16px;
 }
 
 .rail .paseo-native-sessions__empty {
   padding: 6px 10px;
   color: var(--faint);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
 }
 
 .rail .paseo-native-sessions__more {
@@ -265,7 +265,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   cursor: pointer;
 }
 
@@ -363,7 +363,7 @@
 }
 
 .rail :is(.session-delegations, .agent-badge, .paseo-session-row__owner, .session-tag) {
-  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
+  font-size: var(--tree-meta);
   line-height: 1.35;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
@@ -383,7 +383,7 @@
   .ws-card-session-row__provider,
   .ws-card-session-row__time
 ) {
-  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
+  font-size: var(--tree-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -431,7 +431,7 @@
 }
 
 .rail .task-ws-item__title {
-  font-size: 13px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text);
 }

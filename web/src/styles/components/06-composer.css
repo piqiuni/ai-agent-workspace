@@ -3,7 +3,7 @@
   container: compose / inline-size;
   flex: none;
   padding: 8px 16px 10px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-subtle);
   background: var(--bg);
 }
 
@@ -41,26 +41,32 @@
 .composer {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  transition: border-color var(--motion-fast, 120ms ease), box-shadow var(--motion-fast, 120ms ease);
+}
+
+.composer:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .composer-input {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
-  max-height: 128px;
-  padding: 5px 2px;
+  min-height: 32px;
+  max-height: 140px;
+  padding: 5px 4px;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
   font-size: var(--fs-input);
-  line-height: 1.5;
+  line-height: 1.55;
   resize: none;
 }
 
@@ -191,31 +197,33 @@
   margin-bottom: 5px;
   color: var(--danger-text);
   font-size: var(--fs-xs);
+  line-height: 1.4;
 }
 
 .composer-capability {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 6px;
   margin-bottom: 5px;
 }
 
 .composer-capability-chip {
   padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--rail);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
   font-size: var(--fs-xs);
-  line-height: 1.5;
+  line-height: 1.45;
   white-space: nowrap;
 }
 
 .composer-capability-chip--warn {
-  border-color: var(--danger-border);
-  color: var(--danger-text-strong);
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
 }
 
 .composer-capability-chip--muted {
-  color: var(--muted);
+  color: var(--faint);
 }
 

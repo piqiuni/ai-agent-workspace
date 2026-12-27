@@ -33,7 +33,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--faint);
-  font-size: 11px;
+  font-size: calc(var(--fs-xs) * 0.88);
   font-weight: 600;
   letter-spacing: 0.01em;
   text-align: left;
@@ -62,7 +62,7 @@
   flex: none;
   color: var(--faint);
   font-family: var(--mono-font);
-  font-size: 10.5px;
+  font-size: calc(var(--fs-xs) * 0.84);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -88,7 +88,7 @@
   min-height: 24px;
   padding: 0 2px;
   color: var(--faint);
-  font-size: 11px;
+  font-size: calc(var(--fs-xs) * 0.88);
   font-weight: 500;
 }
 
@@ -105,7 +105,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--faint);
-  font-size: 11px;
+  font-size: calc(var(--fs-xs) * 0.88);
   font-weight: 500;
   text-align: left;
 }
@@ -184,6 +184,7 @@
 .rail .paseo-workspace__name {
   flex: 0 1 auto;
   min-width: 0;
+  font-weight: 500;
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -203,7 +204,34 @@
 .paseo-workspace__badges {
   flex: none;
   flex-wrap: nowrap;
+  gap: 5px;
   max-width: none;
+  transition: opacity var(--motion-fast);
+}
+
+.rail .paseo-workspace__badges .paseo-workspace__count {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: calc(var(--fs-xs) * 0.84);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail .paseo-workspace__warning {
+  flex: none;
+  color: var(--warn-text);
+  opacity: 0.72;
+}
+
+.paseo-workspace:hover .paseo-workspace__badges,
+.paseo-workspace:focus-within .paseo-workspace__badges,
+.ws-rail-card:hover .ws-rail-card__indicators,
+.ws-rail-card:focus-within .ws-rail-card__indicators,
+.task-ws-item:hover .task-ws-item__count,
+.task-ws-item:focus-within .task-ws-item__count,
+.task-ws-item:hover .task-ws-item__pm-badge,
+.task-ws-item:focus-within .task-ws-item__pm-badge {
+  opacity: 0;
 }
 
 .paseo-workspace__actions {
@@ -268,7 +296,7 @@
   border-radius: var(--radius-pill);
   background: var(--accent-surface);
   color: var(--accent-text);
-  font-size: 10.5px;
+  font-size: calc(var(--fs-xs) * 0.84);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -340,7 +368,7 @@
   border-radius: var(--radius-pill);
   background: var(--accent-surface);
   color: var(--accent-text);
-  font-size: 10px;
+  font-size: calc(var(--fs-xs) * 0.8);
   font-weight: 500;
   line-height: 16px;
   overflow: hidden;
@@ -367,7 +395,7 @@
 .paseo-unmanaged__hint {
   padding: 2px 6px 4px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: calc(var(--fs-xs) * 0.84);
   line-height: 1.35;
 }
 
@@ -397,7 +425,7 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(var(--fs-xs) * 0.8);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -420,7 +448,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: calc(var(--fs-xs) * 0.84);
   cursor: pointer;
 }
 
@@ -498,7 +526,7 @@
   padding: 0 5px;
   border: 0;
   border-radius: var(--radius-pill);
-  font-size: 9.5px;
+  font-size: calc(var(--fs-xs) * 0.76);
   font-weight: 500;
   line-height: 15px;
 }
@@ -511,6 +539,99 @@
   border-radius: 50%;
   background: currentColor;
   opacity: 0.78;
+}
+
+/* 6. R13 indent guide lines & calmed View 2 hierarchy */
+.rail .paseo-workspace-sessions {
+  margin-left: 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.rail .task-ws-list {
+  margin-left: 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.rail .task-ws-sessions {
+  margin-left: 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.rail .ws-card-sessions {
+  margin-left: 13px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.rail .task-ws-item__title {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.rail .task-ws-item.is-selected .task-ws-item__title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rail .task-ws-item.is-ancestor-active .task-ws-item__title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rail .task-ws-item__count {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: calc(var(--fs-xs) * 0.84);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--motion-fast);
+}
+
+.rail .task-ws-item__pm-badge {
+  margin-right: 4px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: calc(var(--fs-xs) * 0.8);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  transition: opacity var(--motion-fast);
+}
+
+.rail .task-ws-item__pm-badge:hover,
+.rail .task-ws-item__pm-badge:focus-visible {
+  background: var(--surface-hover);
+  color: var(--muted);
+}
+
+.rail .ws-rail-card__indicators {
+  gap: 5px;
+  transition: opacity var(--motion-fast);
+}
+
+.rail .ws-rail-card__total-count {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: calc(var(--fs-xs) * 0.84);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail .paseo-session-row__title {
+  font-weight: 500;
+}
+
+.rail .paseo-session-row__meta {
+  font-weight: 400;
+  color: var(--faint);
 }
 
 @media (hover: none), (pointer: coarse) {

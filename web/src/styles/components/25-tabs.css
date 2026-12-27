@@ -4,10 +4,10 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  height: 40px;
-  min-height: 40px;
+  height: 38px;
+  min-height: 38px;
   padding: 0 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
   background: var(--bg);
 }
 
@@ -62,9 +62,9 @@
 .workspace-header--with-tabs .workspace-header__title {
   flex: 0 1 auto;
   max-width: min(300px, 29%);
-  height: 24px;
+  height: 22px;
   padding-right: 10px;
-  border-right: 1px solid var(--line-strong);
+  border-right: 1px solid var(--line);
 }
 
 .workspace-header__tabs {
@@ -80,7 +80,7 @@
 .workspace-header__tabs .workspace-tabs {
   align-items: center;
   height: 100%;
-  min-height: 40px;
+  min-height: 38px;
   padding: 0;
   border-bottom: 0;
   background: transparent;
@@ -109,8 +109,18 @@
 }
 
 .workspace-header__actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.workspace-header__actions .icon-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .workspace-inspector { position: relative; display: flex; align-items: center; }
@@ -140,35 +150,36 @@
   display: flex;
   align-items: center;
   gap: 1px;
-  height: 28px;
+  height: 26px;
   padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
 }
 
 .inspector-switch__button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 24px;
+  width: 24px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 3px;
   background: transparent;
   color: var(--muted);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
 }
 
 .inspector-switch__button:hover:not(:disabled) {
-  background: var(--hover);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
 .inspector-switch__button.is-active {
-  background: var(--hover);
+  background: var(--surface-elevated);
   color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: var(--shadow-selected);
 }
 
 .inspector-switch__button:focus-visible {
@@ -188,7 +199,7 @@
   height: 36px;
   min-height: 36px;
   padding: 0 4px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
   background: var(--rail);
 }
 
@@ -221,31 +232,34 @@
   position: relative;
   display: flex;
   align-items: center;
-  height: 28px;
+  height: 26px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   flex: none;
   max-width: 100%;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
 }
 
 .workspace-tab:hover {
-  background: var(--hover);
+  background: var(--surface-hover);
 }
 
 .workspace-tab.is-active {
   border-color: var(--line);
-  background: var(--surface-raised);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-selected);
 }
 
 .workspace-tab.is-active::after {
   content: "";
   position: absolute;
   bottom: -1px;
-  left: 6px;
-  right: 6px;
-  height: 2px;
+  left: 8px;
+  right: 8px;
+  height: 1.5px;
   border-radius: var(--radius-pill);
   background: var(--accent);
+  opacity: 0.9;
 }
 
 .workspace-tab.is-dormant {
@@ -268,6 +282,7 @@
 
 .workspace-tab.is-active .workspace-tab__main {
   color: var(--text);
+  font-weight: 500;
 }
 
 .workspace-tab__main svg {
@@ -356,14 +371,24 @@
   align-items: center;
   gap: 2px;
   flex: none;
-  height: 24px;
+  height: 22px;
   padding: 0 2px 0 8px;
-  border-left: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line);
 }
 
 .workspace-tabs__actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.workspace-tabs__actions .icon-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .workspace-tabs--compact {

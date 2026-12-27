@@ -229,13 +229,6 @@ export function WorkspaceRailCard({
               ) : null}
             </span>
             <span className="ws-rail-card__indicators">
-              {unreadCount > 0 && !selected ? (
-                <span
-                  className="ws-rail-card__unread"
-                  title={t('rail.workspace.unreadBadge', { count: unreadCount })}
-                  aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
-                />
-              ) : null}
               {approvalCount > 0 ? (
                 <span
                   className="ws-rail-pill ws-rail-pill--approval"
@@ -244,8 +237,7 @@ export function WorkspaceRailCard({
                 >
                   {approvalCount}
                 </span>
-              ) : null}
-              {runningCount > 0 ? (
+              ) : runningCount > 0 ? (
                 <span
                   className="ws-rail-pill ws-rail-pill--running"
                   title={t('rail.workspace.runningBadge', { count: runningCount })}
@@ -253,6 +245,12 @@ export function WorkspaceRailCard({
                 >
                   {runningCount}
                 </span>
+              ) : unreadCount > 0 && !selected ? (
+                <span
+                  className="ws-rail-card__unread"
+                  title={t('rail.workspace.unreadBadge', { count: unreadCount })}
+                  aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
+                />
               ) : null}
               {countValue > 0 ? (
                 <span

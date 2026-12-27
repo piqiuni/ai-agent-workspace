@@ -8,7 +8,6 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
-  MessagesSquare,
   Pin,
   Plus,
   Settings,
@@ -44,75 +43,71 @@ export function WorkspaceBadges({
     0,
   );
 
+  const primaryStatusBadge =
+    approvalCount > 0 ? (
+      <span
+        className="paseo-badge paseo-badge--approval"
+        title={t('rail.workspace.approvalBadge', { count: approvalCount })}
+        aria-label={t('rail.workspace.approvalBadge', { count: approvalCount })}
+      >
+        {approvalCount}
+      </span>
+    ) : runningCount > 0 ? (
+      <span
+        className="paseo-badge paseo-badge--running"
+        title={t('rail.workspace.runningBadge', { count: runningCount })}
+        aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
+      >
+        {runningCount}
+      </span>
+    ) : waitingCount > 0 ? (
+      <span
+        className="paseo-badge paseo-badge--waiting"
+        title={t('rail.workspace.waitingBadge', { count: waitingCount })}
+        aria-label={t('rail.workspace.waitingBadge', { count: waitingCount })}
+      >
+        {waitingCount}
+      </span>
+    ) : swarmActiveCount > 0 ? (
+      <span
+        className="paseo-badge paseo-badge--swarm"
+        title={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
+        aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
+      >
+        {swarmActiveCount}
+      </span>
+    ) : delegationActiveCount > 0 ? (
+      <span
+        className="paseo-badge paseo-badge--delegation"
+        title={t('rail.workspace.activeDelegations', { count: delegationActiveCount })}
+        aria-label={t('rail.workspace.activeDelegations', { count: delegationActiveCount })}
+      >
+        {delegationActiveCount}
+      </span>
+    ) : unreadCount > 0 && !selected ? (
+      <span
+        className="paseo-badge paseo-badge--unread"
+        title={t('rail.workspace.unreadBadge', { count: unreadCount })}
+        aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
+      />
+    ) : heartbeatActive ? (
+      <span
+        className="paseo-heartbeat-dot"
+        title={t('rail.workspace.heartbeatActive')}
+        aria-label={t('rail.workspace.heartbeatActive')}
+        role="img"
+      />
+    ) : null;
+
   return (
     <span className="paseo-workspace__badges">
-      {swarmActiveCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--swarm"
-          title={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
-          aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
-        >
-          {swarmActiveCount}
-        </span>
-      ) : null}
-      {delegationActiveCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--delegation"
-          title={t('rail.workspace.activeDelegations', { count: delegationActiveCount })}
-          aria-label={t('rail.workspace.activeDelegations', { count: delegationActiveCount })}
-        >
-          {delegationActiveCount}
-        </span>
-      ) : null}
-      {heartbeatActive ? (
-        <span
-          className="paseo-heartbeat-dot"
-          title={t('rail.workspace.heartbeatActive')}
-          aria-label={t('rail.workspace.heartbeatActive')}
-          role="img"
-        />
-      ) : null}
-      {waitingCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--waiting"
-          title={t('rail.workspace.waitingBadge', { count: waitingCount })}
-          aria-label={t('rail.workspace.waitingBadge', { count: waitingCount })}
-        >
-          {waitingCount}
-        </span>
-      ) : null}
-      {runningCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--running"
-          title={t('rail.workspace.runningBadge', { count: runningCount })}
-          aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
-        >
-          {runningCount}
-        </span>
-      ) : null}
-      {approvalCount > 0 ? (
-        <span
-          className="paseo-badge paseo-badge--approval"
-          title={t('rail.workspace.approvalBadge', { count: approvalCount })}
-          aria-label={t('rail.workspace.approvalBadge', { count: approvalCount })}
-        >
-          {approvalCount}
-        </span>
-      ) : null}
-      {unreadCount > 0 && !selected ? (
-        <span
-          className="paseo-badge paseo-badge--unread"
-          title={t('rail.workspace.unreadBadge', { count: unreadCount })}
-          aria-label={t('rail.workspace.unreadBadge', { count: unreadCount })}
-        />
-      ) : null}
+      {primaryStatusBadge}
       {sessionCount > 0 ? (
         <span
           className="paseo-workspace__count"
           title={t('rail.workspace.sessionsCount', { count: sessionCount })}
           aria-label={t('rail.workspace.sessionsCount', { count: sessionCount })}
         >
-          <MessagesSquare size={12} aria-hidden="true" />
           {sessionCount}
         </span>
       ) : null}

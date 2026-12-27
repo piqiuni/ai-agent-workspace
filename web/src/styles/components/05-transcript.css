@@ -11,7 +11,7 @@
   min-width: 0;
   color: var(--text);
   font-size: var(--fs-body);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .item-row--user {
@@ -45,7 +45,7 @@
 .item-row--agent {
   color: var(--text);
   font-size: var(--fs-body);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .agent-message {
@@ -88,7 +88,7 @@
 }
 
 .item-row--detail {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
   background: transparent;
 }
 
@@ -96,13 +96,19 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 4px 5px;
-  color: var(--muted);
+  min-height: 30px;
+  padding: 3px 6px;
+  color: var(--faint);
   font-size: var(--fs-xs);
   cursor: pointer;
   list-style: none;
   user-select: text;
+  transition: color var(--motion-fast, 120ms ease), background-color var(--motion-fast, 120ms ease);
+}
+
+.item-row--detail > summary:hover {
+  color: var(--text-soft);
+  background: var(--surface-recessed);
 }
 
 .item-row--detail > summary::-webkit-details-marker,
@@ -112,7 +118,8 @@
 }
 
 .item-row--detail[open] > summary {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--muted);
 }
 
 .summary-chevron,
@@ -209,14 +216,14 @@
 .detail-pre {
   max-height: 320px;
   margin: 0;
-  padding: 7px 8px;
-  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--surface-recessed);
   color: var(--text-soft);
   font-family: var(--mono-font);
   font-size: var(--fs-code);
-  line-height: 1.5;
+  line-height: 1.52;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -224,7 +231,7 @@
 }
 
 .reasoning-text {
-  color: var(--muted);
+  color: var(--faint);
 }
 
 .detail-empty {
