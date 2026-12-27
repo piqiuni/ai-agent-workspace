@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Edit3, Globe, Lock, Plus, RefreshCw, Shield, Terminal, Trash2 } from 'lucide-react';
+import { Edit3, FolderGit2, Globe, Lock, Plus, RefreshCw, Shield, Terminal, Trash2 } from 'lucide-react';
 import {
   api,
+  type McpClient,
+  type McpScope,
   type McpServerView,
   type McpSource,
   type UpsertMcpServerInput,
@@ -21,7 +23,8 @@ export function McpServersTab({
   const [loading, setLoading] = useState(initialServers === undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | McpSource>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | McpScope>('all');
+  const [clientFilter, setClientFilter] = useState<'all' | McpClient>('all');
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<McpServerView | null>(null);
@@ -46,8 +49,8 @@ export function McpServersTab({
   }, [initialServers, loadServers]);
 
   const visibleServers = useMemo(
-    () => filterMcpServers(servers, sourceFilter, query),
-    [servers, sourceFilter, query],
+    () => filterMcpServers(servers, 'all', query, scopeFilter, clientFilter),
+    [servers, query, scopeFilter, clientFilter],
   );
 
   const handleSave = async (
@@ -104,19 +107,41 @@ export function McpServersTab({
       </div>
 
       <div className="mcp-toolbar">
-        <div className="segmented mcp-filter-pills" role="group">
+        <div className="segmented mcp-filter-pills" role="group" data-testid="mcp-scope-filter">
           {(
             [
-              ['all', 'mcpSkills.mcp.filterAll'],
-              ['codex', 'mcpSkills.mcp.filterCodex'],
-              ['claude', 'mcpSkills.mcp.filterClaude'],
+              ['all', 'mcpSkills.scope.all'],
+              ['global', 'mcpSkills.scope.global'],
+              ['project', 'mcpSkills.scope.project'],
             ] as const
           ).map(([value, labelKey]) => (
             <button
               key={value}
               type="button"
-              className={`segment${sourceFilter === value ? ' segment--active' : ''}`}
-              onClick={() => setSourceFilter(value)}
+              data-mcp-scope={value}
+              className={`segment${scopeFilter === value ? ' segment--active' : ''}`}
+              onClick={() => setScopeFilter(value)}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
+
+        <div className="segmented mcp-filter-pills" role="group" data-testid="mcp-client-filter">
+          {(
+            [
+              ['all', 'mcpSkills.client.all'],
+              ['codex', 'mcpSkills.client.codex'],
+              ['claude', 'mcpSkills.client.claude'],
+              ['agy', 'mcpSkills.client.agy'],
+            ] as const
+          ).map(([value, labelKey]) => (
+            <button
+              key={value}
+              type="button"
+              data-mcp-client={value}
+              className={`segment${clientFilter === value ? ' segment--active' : ''}`}
+              onClick={() => setClientFilter(value)}
             >
               {t(labelKey)}
             </button>
@@ -192,11 +217,46 @@ export function McpServersTab({
               <div className="mcp-server-head">
                 <div className="mcp-server-title-row">
                   <span className="mcp-server-name">{server.name}</span>
-                  <span className={`mcp-source-badge mcp-source-badge--${server.source}`}>
-                    {server.source === 'codex'
-                      ? t('mcpSkills.mcp.sourceCodexGlobal')
-                      : t('mcpSkills.mcp.sourceClaudeGlobal')}
+                  <span
+                    className={`mcp-scope-badge mcp-scope-badge--${server.scope ?? 'global'}`}
+                    data-mcp-scope-badge={server.scope ?? 'global'}
+                  >
+                    {(server.scope ?? 'global') === 'project' ? (
+                      <FolderGit2 size={10} aria-hidden="true" />
+                    ) : (
+                      <Globe size={10} aria-hidden="true" />
+                    )}
+                    <span>
+                      {(server.scope ?? 'global') === 'project'
+                        ? t('mcpSkills.scope.projectLabel', {
+                            name: server.workspaceName ?? server.workspaceId ?? '',
+                          })
+                        : t('mcpSkills.scope.global')}
+                    </span>
                   </span>
+                  {(server.clients ?? [server.source]).map((client) => (
+                    <span
+                      key={client}
+                      className={`mcp-source-badge mcp-source-badge--${client}`}
+                      data-mcp-client-badge={client}
+                    >
+                      {t(
+                        client === 'codex'
+                          ? 'mcpSkills.client.codex'
+                          : client === 'claude'
+                            ? 'mcpSkills.client.claude'
+                            : 'mcpSkills.client.agy',
+                      )}
+                    </span>
+                  ))}
+                  {server.readOnly ? (
+                    <span
+                      className="mcp-transport-badge"
+                      title={t('mcpSkills.mcp.readOnlyHint')}
+                    >
+                      {t('mcpSkills.mcp.readOnlyBadge')}
+                    </span>
+                  ) : null}
                   <span className="mcp-transport-badge">
                     {server.transport === 'stdio' ? (
                       <Terminal size={11} aria-hidden="true" />
@@ -219,7 +279,7 @@ export function McpServersTab({
                     className={`button button--small ${
                       server.enabled ? 'button--ghost' : 'button--secondary'
                     }`}
-                    disabled={busy}
+                    disabled={busy || Boolean(server.readOnly)}
                     aria-label={t('mcpSkills.action.toggleEnable')}
                     onClick={() => void handleToggle(server)}
                   >
@@ -228,7 +288,7 @@ export function McpServersTab({
                   <button
                     type="button"
                     className="button button--small button--ghost"
-                    disabled={busy}
+                    disabled={busy || Boolean(server.readOnly)}
                     onClick={() => {
                       setEditing(server);
                       setFormOpen(true);
@@ -240,7 +300,7 @@ export function McpServersTab({
                   <button
                     type="button"
                     className="button button--small button--ghost mcp-danger-btn"
-                    disabled={busy}
+                    disabled={busy || Boolean(server.readOnly)}
                     onClick={() =>
                       setDeleteTargetId((cur) => (cur === server.id ? null : server.id))
                     }

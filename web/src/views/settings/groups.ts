@@ -8,6 +8,7 @@ export type SettingsGroupId =
   | 'storage'
   | 'mcp-skills'
   | 'general'
+  | 'notifications'
   | 'voice'
   | 'shortcuts'
   | 'quick-window'
@@ -75,8 +76,15 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'general',
     labelKey: 'settings.group.general',
     descKey: 'settings.groupDesc.general',
-    meta: '4',
-    sections: ['preferences', 'notifications', 'automation-policy', 'account'],
+    meta: '1',
+    sections: ['preferences'],
+  },
+  {
+    id: 'notifications',
+    labelKey: 'settings.group.notifications',
+    descKey: 'settings.groupDesc.notifications',
+    meta: '2',
+    sections: ['notifications'],
   },
   {
     id: 'voice',
@@ -125,8 +133,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'security',
     labelKey: 'settings.group.security',
     descKey: 'settings.groupDesc.security',
-    meta: '3',
-    sections: ['remote-entry', 'labs', 'users'],
+    meta: '4',
+    sections: ['remote-entry', 'automation-policy', 'labs', 'users'],
   },
 ];
 

@@ -15,6 +15,7 @@ import type { SettingsPanelProps } from './view';
 import { VaultBackupPanel } from './VaultBackupPanel';
 import { ExternalMcpTokensSection } from './ExternalMcpTokensSection';
 import { ToolPolicySettingsCard } from './ToolPolicySettingsCard';
+import { AutomationPolicyPanel } from './AutomationPolicyPanel';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -248,6 +249,8 @@ export function SecurityPanel({ snapshot, actions, onOpenDevices }: SecurityPane
       ) : null}
 
       <ExternalMcpTokensSection />
+
+      <AutomationPolicyPanel />
 
       <ToolPolicySettingsCard hosts={snapshot.hosts} />
 

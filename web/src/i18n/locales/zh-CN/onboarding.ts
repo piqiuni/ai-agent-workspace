@@ -134,4 +134,16 @@ export const onboarding = {
   'onboarding.tour.step.footer.title': '审批收件箱与设置',
   'onboarding.tour.step.footer.desc':
     '底部集中处理待审批请求并打开设置中心；你也可以随时在“设置 → 通用”重放新手向导与本导览。',
+  'onboarding.import.tab': '导入工作区',
+  'onboarding.import.title': '扫描并导入已有 CLI 工作区',
+  'onboarding.import.subtitle': '可选步骤：自动发现本机 Codex、Claude、AGY 与 Paseo 已使用过的项目目录，勾选后一键导入。',
+  'onboarding.import.scanBtn': '重新扫描',
+  'onboarding.import.scanning': '正在扫描已有 CLI 工作区…',
+  'onboarding.import.empty': '未在当前本机 CLI 配置中发现待导入的新工作区，可直接跳过此步。',
+  'onboarding.import.error': '扫描工作区失败：{detail}',
+  'onboarding.import.skipStep': '跳过此步',
+  'onboarding.import.importBtn': '导入已选（{count}）',
+  'onboarding.import.importing': '正在导入…',
+  'onboarding.import.importedNotice': '已导入 {count} 个工作区。',
+  'onboarding.import.filterAll': '全部',
 } as const;

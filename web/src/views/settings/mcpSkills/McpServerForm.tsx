@@ -132,6 +132,7 @@ export function McpServerForm({
           >
             <option value="codex">{t('mcpSkills.mcp.sourceCodexGlobal')}</option>
             <option value="claude">{t('mcpSkills.mcp.sourceClaudeGlobal')}</option>
+            <option value="agy">{t('mcpSkills.mcp.sourceAgyGlobal')}</option>
           </select>
         </label>
 

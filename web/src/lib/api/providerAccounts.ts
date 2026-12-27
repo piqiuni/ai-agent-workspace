@@ -53,14 +53,26 @@ export interface CodexRateLimitsSummary {
   sampledAt: number | null;
 }
 
+export type CodexWireApi = 'responses' | 'chat';
+
+export interface CodexRelayMetadata {
+  baseUrl: string;
+  wireApi: CodexWireApi;
+  defaultModel: string | null;
+  providerKey: string;
+}
+
 export interface CodexAccountSummary {
   id: string;
   label: string;
   email: string | null;
-  authMode: 'chatgpt-oauth' | 'api-key';
+  authMode: 'chatgpt-oauth' | 'api-key' | 'relay';
   planType: string | null;
   accountId: string | null;
   maskedSecret: string | null;
+  relay?: CodexRelayMetadata | null;
+  syncedModelGateway?: boolean;
+  syncedRelayQuota?: boolean;
   isActive: boolean;
   createdAt: number;
   lastUsedAt: number | null;
@@ -71,6 +83,35 @@ export interface CodexAccountsOverview {
   currentPresent: boolean;
   activeAccountId: string | null;
   accounts: CodexAccountSummary[];
+}
+
+export type ClaudeAuthMode = 'claude-oauth' | 'relay';
+export type ClaudeAuthEnvField = 'ANTHROPIC_AUTH_TOKEN' | 'ANTHROPIC_API_KEY';
+
+export interface ClaudeRelayMetadata {
+  baseUrl: string;
+  authField: ClaudeAuthEnvField;
+  defaultModel: string | null;
+}
+
+export interface ClaudeAccountSummary {
+  id: string;
+  label: string;
+  email: string | null;
+  authMode: ClaudeAuthMode;
+  maskedSecret: string | null;
+  relay: ClaudeRelayMetadata | null;
+  syncedModelGateway: boolean;
+  syncedRelayQuota: boolean;
+  isActive: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface ClaudeAccountsOverview {
+  currentPresent: boolean;
+  activeAccountId: string | null;
+  accounts: ClaudeAccountSummary[];
 }
 
 export interface AutoSwitchConfigDto {
@@ -112,6 +153,7 @@ export interface AutoSwitchView {
 export interface ProviderAccountsSnapshot {
   agy: AgyAccountsOverview;
   codex: CodexAccountsOverview;
+  claude?: ClaudeAccountsOverview;
   autoSwitch: AutoSwitchView;
 }
 
@@ -154,6 +196,52 @@ export const providerAccountsApi = {
     request<{ snapshot: ProviderAccountsSnapshot }>(
       '/provider-accounts/codex/api-key',
       jsonBody({ label, apiKey }),
+    ),
+  addCodexRelayAccount: (input: {
+    label: string;
+    baseUrl: string;
+    apiKey: string;
+    wireApi?: CodexWireApi;
+    defaultModel?: string;
+    syncModelGateway?: boolean;
+    syncRelayQuota?: boolean;
+  }) =>
+    request<{ snapshot: ProviderAccountsSnapshot; syncWarnings?: string[] }>(
+      '/provider-accounts/codex/relay',
+      jsonBody(input),
+    ),
+  snapshotCurrentClaudeAccount: (label?: string) =>
+    request<{ snapshot: ProviderAccountsSnapshot }>(
+      '/provider-accounts/claude/snapshot-current',
+      jsonBody({ label }),
+    ),
+  addClaudeRelayAccount: (input: {
+    label: string;
+    baseUrl: string;
+    apiKey: string;
+    authField?: ClaudeAuthEnvField;
+    defaultModel?: string;
+    syncModelGateway?: boolean;
+    syncRelayQuota?: boolean;
+  }) =>
+    request<{ snapshot: ProviderAccountsSnapshot; syncWarnings?: string[] }>(
+      '/provider-accounts/claude/relay',
+      jsonBody(input),
+    ),
+  switchClaudeAccount: (accountId: string) =>
+    request<{ backedUpPrevious: boolean; snapshot: ProviderAccountsSnapshot }>(
+      '/provider-accounts/claude/switch',
+      jsonBody({ accountId }),
+    ),
+  renameClaudeAccount: (id: string, label: string) =>
+    request<{ snapshot: ProviderAccountsSnapshot }>(
+      `/provider-accounts/claude/${encodeURIComponent(id)}`,
+      { method: 'PATCH', ...jsonBody({ label }) },
+    ),
+  deleteClaudeAccount: (id: string, force = false) =>
+    request<{ snapshot: ProviderAccountsSnapshot }>(
+      `/provider-accounts/claude/${encodeURIComponent(id)}${force ? '?force=1' : ''}`,
+      { method: 'DELETE' },
     ),
   switchCodexAccount: (accountId: string) =>
     request<{ backedUpPrevious: boolean; snapshot: ProviderAccountsSnapshot }>(

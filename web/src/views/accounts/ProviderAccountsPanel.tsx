@@ -11,6 +11,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { AgyAccountsSection } from './AgyAccountsSection';
 import { CodexAccountsSection } from './CodexAccountsSection';
+import { ClaudeAccountsSection } from './ClaudeAccountsSection';
 import { AutoSwitchPolicyCard } from './AutoSwitchPolicyCard';
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -159,6 +160,19 @@ export function ProviderAccountsPanel({
             setSnapshot(res.snapshot);
           })
         }
+        onAddRelay={(payload) =>
+          void runAction(async () => {
+            const res = await api.addCodexRelayAccount(payload);
+            setSnapshot(res.snapshot);
+            if (res.syncWarnings && res.syncWarnings.length > 0) {
+              setFeedback(
+                t('settings.accounts.feedbackRelaySyncWarn', {
+                  detail: res.syncWarnings.join('; '),
+                }),
+              );
+            }
+          })
+        }
         onSwitch={(account: CodexAccountSummary) =>
           void runAction(async () => {
             const res = await api.switchCodexAccount(account.id);
@@ -175,6 +189,51 @@ export function ProviderAccountsPanel({
         onDelete={(account: CodexAccountSummary) =>
           void runAction(async () => {
             const res = await api.deleteCodexAccount(account.id);
+            setSnapshot(res.snapshot);
+          })
+        }
+      />
+
+      <ClaudeAccountsSection
+        claude={
+          snapshot.claude ?? { currentPresent: false, activeAccountId: null, accounts: [] }
+        }
+        busy={busy}
+        onSnapshotCurrent={() =>
+          void runAction(async () => {
+            const res = await api.snapshotCurrentClaudeAccount();
+            setSnapshot(res.snapshot);
+          })
+        }
+        onAddRelay={(payload) =>
+          void runAction(async () => {
+            const res = await api.addClaudeRelayAccount(payload);
+            setSnapshot(res.snapshot);
+            if (res.syncWarnings && res.syncWarnings.length > 0) {
+              setFeedback(
+                t('settings.accounts.feedbackRelaySyncWarn', {
+                  detail: res.syncWarnings.join('; '),
+                }),
+              );
+            }
+          })
+        }
+        onSwitch={(account) =>
+          void runAction(async () => {
+            const res = await api.switchClaudeAccount(account.id);
+            setSnapshot(res.snapshot);
+            setFeedback(t('settings.accounts.feedbackClaudeSwitched'));
+          })
+        }
+        onRename={(id, label) =>
+          void runAction(async () => {
+            const res = await api.renameClaudeAccount(id, label);
+            setSnapshot(res.snapshot);
+          })
+        }
+        onDelete={(account) =>
+          void runAction(async () => {
+            const res = await api.deleteClaudeAccount(account.id);
             setSnapshot(res.snapshot);
           })
         }

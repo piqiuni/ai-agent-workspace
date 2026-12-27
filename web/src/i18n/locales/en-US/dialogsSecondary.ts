@@ -58,4 +58,13 @@ export const dialogsSecondary = {
   'dialog.quick.error.hosts': 'Could not load Hosts',
   'dialog.quick.error.search': 'Could not search conversations',
   'dialog.quick.error.send': 'Could not send the message',
+  'dialog.projectImport.sourceAll': 'All',
+  'dialog.projectImport.sourceCodex': 'Codex',
+  'dialog.projectImport.sourceClaude': 'Claude',
+  'dialog.projectImport.sourceAgy': 'AGY',
+  'dialog.projectImport.sourcePaseo': 'Paseo',
+  'dialog.projectImport.discoveryHeading': 'Discovered CLI workspaces',
+  'dialog.projectImport.discoveryEmpty': 'No discovered CLI workspaces match this source filter.',
+  'dialog.projectImport.discoveryAdd': 'Add',
+  'dialog.projectImport.discoveryAdded': 'Added',
 } as const;

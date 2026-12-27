@@ -51,9 +51,9 @@ function sendError(res: Response, error: unknown, fallback: string): void {
   res.status(500).json({ error: fallback, code: "internal_error" });
 }
 
-mcpSkillsRouter.get("/mcp", (_req: Request, res: Response) => {
+mcpSkillsRouter.get("/mcp", (req: Request, res: Response) => {
   try {
-    res.json(listMcpServers());
+    res.json(listMcpServers(userIdOf(req), scopeTargetFromQuery(req)));
   } catch (error) {
     sendError(res, error, "failed to read MCP configuration");
   }
@@ -63,7 +63,7 @@ mcpSkillsRouter.put("/mcp/:source/:name", (req: Request, res: Response) => {
   const source = String(req.params.source ?? "");
   const name = String(req.params.name ?? "");
   if (!isMcpSource(source)) {
-    res.status(400).json({ error: "source must be codex or claude", code: "validation_failed" });
+    res.status(400).json({ error: "source must be codex, claude, or agy", code: "validation_failed" });
     return;
   }
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
@@ -82,7 +82,7 @@ mcpSkillsRouter.delete("/mcp/:source/:name", (req: Request, res: Response) => {
   const source = String(req.params.source ?? "");
   const name = String(req.params.name ?? "");
   if (!isMcpSource(source)) {
-    res.status(400).json({ error: "source must be codex or claude", code: "validation_failed" });
+    res.status(400).json({ error: "source must be codex, claude, or agy", code: "validation_failed" });
     return;
   }
   try {

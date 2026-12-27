@@ -50,13 +50,14 @@ function settingsMarkup(initialGroup?: string): string {
 }
 
 test('settings groups cover every section exactly once', () => {
-  assert.equal(SETTINGS_GROUPS.length, 14);
-  assert.equal(SETTINGS_SECTION_IDS.length, 29);
+  assert.equal(SETTINGS_GROUPS.length, 15);
+  assert.equal(SETTINGS_SECTION_IDS.length, 28);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'provider-accounts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'git-worktrees'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'storage'));
+  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'notifications'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'voice'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'shortcuts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'devices'));
@@ -68,10 +69,11 @@ test('settings groups cover every section exactly once', () => {
 
 test('settings groups render one active tab and one panel', () => {
   const markup = settingsMarkup();
-  assert.equal((markup.match(/role="tab"/g) ?? []).length, 14);
+  assert.equal((markup.match(/role="tab"/g) ?? []).length, 15);
   assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 1);
   assert.match(markup, /aria-label="Hosts &amp; CLIs"/);
   assert.match(markup, /aria-label="Appearance &amp; Interface"/);
+  assert.match(markup, /aria-label="Notifications &amp; Alerts"/);
   assert.match(markup, /aria-label="Voice &amp; Input"/);
   assert.match(markup, /aria-label="Shortcuts"/);
   assert.match(markup, /aria-selected="true"/);
@@ -92,7 +94,7 @@ test('default Hosts group keeps Hosts, Agents, CLI access and Web services', () 
 
 test('initialGroup selects Security and keeps section headings singular', () => {
   const markup = settingsMarkup('security');
-  for (const section of ['remote-entry', 'labs', 'users']) {
+  for (const section of ['remote-entry', 'automation-policy', 'labs', 'users']) {
     assert.equal(
       (markup.match(new RegExp(`data-settings-section="${section}"`, 'g')) ?? []).length,
       1,
@@ -112,13 +114,19 @@ test('initialGroup selects Security and keeps section headings singular', () => 
   assert.match(devicesMarkup, /aria-label="Devices &amp; Pairing"/);
 });
 
-test('general group renders the independent system notification controls', () => {
-  const markup = settingsMarkup('general');
-  assert.match(markup, /data-settings-section="notifications"/);
-  assert.match(markup, /System notifications/);
-  assert.match(markup, /OS notifications/);
-  assert.match(markup, /Tray alerts and system notifications are independent controls\./);
-  assert.match(markup, /Send test/);
+test('notifications group renders tray and independent system notification controls, and general removes duplicates', () => {
+  const notifMarkup = settingsMarkup('notifications');
+  assert.match(notifMarkup, /data-settings-section="tray-alerts"/);
+  assert.match(notifMarkup, /data-settings-section="notifications"/);
+  assert.match(notifMarkup, /System notifications/);
+  assert.match(notifMarkup, /OS notifications/);
+  assert.match(notifMarkup, /Tray alerts and system notifications are independent controls\./);
+  assert.match(notifMarkup, /Send test/);
+
+  const generalMarkup = settingsMarkup('general');
+  assert.doesNotMatch(generalMarkup, /data-settings-section="notifications"/);
+  assert.doesNotMatch(generalMarkup, /data-settings-section="automation-policy"/);
+  assert.doesNotMatch(generalMarkup, /data-settings-section="account"/);
 });
 
 test('device pairing note is rendered once even when a warning repeats it', () => {

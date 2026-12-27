@@ -37,6 +37,8 @@ export interface DeviceStorageReport {
   protectedBytes: number;
   agents: AgentStorageBucket[];
   warnings: string[];
+  stale?: boolean;
+  refreshing?: boolean;
 }
 
 export interface StorageCleanupItemResult {

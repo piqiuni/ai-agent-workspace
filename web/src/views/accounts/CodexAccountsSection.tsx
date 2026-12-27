@@ -1,15 +1,30 @@
 import { useState } from 'react';
 import { CheckCircle2, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { CodexAccountSummary, CodexAccountsOverview } from '../../lib/api';
+import type {
+  CodexAccountSummary,
+  CodexAccountsOverview,
+} from '../../lib/api';
+import type { CodexWireApi } from '../../lib/api/providerAccounts';
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+
+export interface AddCodexRelayPayload {
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  wireApi: CodexWireApi;
+  defaultModel?: string;
+  syncModelGateway: boolean;
+  syncRelayQuota: boolean;
+}
 
 export interface CodexAccountsSectionProps {
   codex: CodexAccountsOverview;
   busy: boolean;
   onSnapshotCurrent: () => void;
   onAddApiKey: (label: string, apiKey: string) => void;
+  onAddRelay?: (payload: AddCodexRelayPayload) => void;
   onSwitch: (account: CodexAccountSummary) => void;
   onRename: (accountId: string, label: string) => void;
   onDelete: (account: CodexAccountSummary) => void;
@@ -20,23 +35,34 @@ export function CodexAccountsSection({
   busy,
   onSnapshotCurrent,
   onAddApiKey,
+  onAddRelay,
   onSwitch,
   onRename,
   onDelete,
 }: CodexAccountsSectionProps) {
   const { t } = useT();
+  const [addMode, setAddMode] = useState<'official' | 'relay'>('official');
   const [label, setLabel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [wireApi, setWireApi] = useState<CodexWireApi>('responses');
+  const [defaultModel, setDefaultModel] = useState('');
+  const [syncModelGateway, setSyncModelGateway] = useState(false);
+  const [syncRelayQuota, setSyncRelayQuota] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
+
+  const modeBadgeLabel = (authMode: CodexAccountSummary['authMode']): string => {
+    if (authMode === 'chatgpt-oauth') return t('settings.accounts.modeOAuth');
+    if (authMode === 'relay') return t('settings.accounts.modeRelay');
+    return t('settings.accounts.modeApiKey');
+  };
 
   return (
     <section className="settings-section" data-testid="codex-accounts-section">
       <div className="settings-section-head">
-        <div className="accounts-head-left">
-          <KeyRound size={14} aria-hidden="true" />
-          <h3 className="settings-section-title">{t('settings.accounts.codexHeading')}</h3>
-        </div>
+        <KeyRound size={14} aria-hidden="true" />
+        <h3 className="settings-section-title">{t('settings.accounts.codexHeading')}</h3>
         <div className="accounts-head-actions">
           <button
             type="button"
@@ -109,11 +135,18 @@ export function CodexAccountsSection({
                     )}
                   </div>
                   <div className="account-card__badges">
-                    <span className="chip">
-                      {acc.authMode === 'chatgpt-oauth'
-                        ? t('settings.accounts.modeOAuth')
-                        : t('settings.accounts.modeApiKey')}
-                    </span>
+                    <span className="chip">{modeBadgeLabel(acc.authMode)}</span>
+                    {acc.relay ? <span className="chip">{acc.relay.wireApi}</span> : null}
+                    {acc.syncedModelGateway ? (
+                      <span className="chip chip--ok">
+                        {t('settings.accounts.relaySyncedGatewayBadge')}
+                      </span>
+                    ) : null}
+                    {acc.syncedRelayQuota ? (
+                      <span className="chip chip--ok">
+                        {t('settings.accounts.relaySyncedQuotaBadge')}
+                      </span>
+                    ) : null}
                     {acc.planType ? <span className="chip">{acc.planType}</span> : null}
                     {acc.isActive ? (
                       <span className="chip chip--ok">
@@ -123,6 +156,15 @@ export function CodexAccountsSection({
                     ) : null}
                   </div>
                 </header>
+
+                {acc.relay ? (
+                  <div className="account-relay-meta">
+                    <code className="account-relay-meta__url">{acc.relay.baseUrl}</code>
+                    {acc.relay.defaultModel ? (
+                      <span className="account-card__sub">{acc.relay.defaultModel}</span>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {acc.rateLimits ? (
                   <div className="account-quotas">
@@ -217,39 +259,154 @@ export function CodexAccountsSection({
       )}
 
       <div className="accounts-add-key-box">
-        <span className="accounts-add-key-box__title">
-          {t('settings.accounts.addApiKeyHeading')}
-        </span>
-        <div className="accounts-add-key-box__row">
-          <input
-            type="text"
-            className="settings-text-input"
-            value={label}
-            placeholder={t('settings.accounts.labelPlaceholder')}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-          <input
-            type="password"
-            className="settings-text-input"
-            value={apiKey}
-            placeholder={t('settings.accounts.apiKeyPlaceholder')}
-            onChange={(e) => setApiKey(e.target.value)}
-          />
-          <button
-            type="button"
-            className="button button--small button--primary"
-            disabled={busy || apiKey.trim().length < 10}
-            data-testid="codex-add-apikey-btn"
-            onClick={() => {
-              onAddApiKey(label.trim(), apiKey.trim());
-              setLabel('');
-              setApiKey('');
-            }}
-          >
-            <Plus size={11} aria-hidden="true" />
-            <span>{t('settings.accounts.addKeyBtn')}</span>
-          </button>
+        <div className="accounts-add-key-box__head">
+          <span className="accounts-add-key-box__title">
+            {addMode === 'relay'
+              ? t('settings.accounts.addRelayHeading')
+              : t('settings.accounts.addApiKeyHeading')}
+          </span>
+          <div className="segmented" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addMode === 'official'}
+              className={`segment${addMode === 'official' ? ' segment--active' : ''}`}
+              data-testid="codex-mode-official"
+              onClick={() => setAddMode('official')}
+            >
+              {t('settings.accounts.codexModeOfficial')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addMode === 'relay'}
+              className={`segment${addMode === 'relay' ? ' segment--active' : ''}`}
+              data-testid="codex-mode-relay"
+              onClick={() => setAddMode('relay')}
+            >
+              {t('settings.accounts.codexModeRelay')}
+            </button>
+          </div>
         </div>
+
+        {addMode === 'official' ? (
+          <div className="accounts-add-key-box__row">
+            <input
+              type="text"
+              className="settings-text-input"
+              value={label}
+              placeholder={t('settings.accounts.labelPlaceholder')}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+            <input
+              type="password"
+              className="settings-text-input"
+              value={apiKey}
+              placeholder={t('settings.accounts.apiKeyPlaceholder')}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+            <button
+              type="button"
+              className="button button--small button--primary"
+              disabled={busy || apiKey.trim().length < 10}
+              data-testid="codex-add-apikey-btn"
+              onClick={() => {
+                onAddApiKey(label.trim(), apiKey.trim());
+                setLabel('');
+                setApiKey('');
+              }}
+            >
+              <Plus size={11} aria-hidden="true" />
+              <span>{t('settings.accounts.addKeyBtn')}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="accounts-relay-form" data-testid="codex-relay-form">
+            <div className="accounts-relay-grid">
+              <input
+                type="text"
+                className="settings-text-input"
+                value={label}
+                placeholder={t('settings.accounts.labelPlaceholder')}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+              <input
+                type="url"
+                className="settings-text-input"
+                value={baseUrl}
+                placeholder={t('settings.accounts.relayBaseUrlPlaceholder')}
+                aria-label={t('settings.accounts.relayBaseUrl')}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+              <input
+                type="password"
+                className="settings-text-input"
+                value={apiKey}
+                placeholder={t('settings.accounts.apiKeyPlaceholder')}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              <select
+                className="settings-select"
+                value={wireApi}
+                aria-label={t('settings.accounts.relayWireApi')}
+                onChange={(e) => setWireApi(e.target.value as CodexWireApi)}
+              >
+                <option value="responses">{t('settings.accounts.relayWireResponses')}</option>
+                <option value="chat">{t('settings.accounts.relayWireChat')}</option>
+              </select>
+              <input
+                type="text"
+                className="settings-text-input"
+                value={defaultModel}
+                placeholder={t('settings.accounts.relayDefaultModelPlaceholder')}
+                aria-label={t('settings.accounts.relayDefaultModel')}
+                onChange={(e) => setDefaultModel(e.target.value)}
+              />
+            </div>
+            <div className="accounts-sync-checks">
+              <label className="accounts-inline-check">
+                <input
+                  type="checkbox"
+                  checked={syncModelGateway}
+                  onChange={(e) => setSyncModelGateway(e.target.checked)}
+                />
+                <span>{t('settings.accounts.relaySyncModelGateway')}</span>
+              </label>
+              <label className="accounts-inline-check">
+                <input
+                  type="checkbox"
+                  checked={syncRelayQuota}
+                  onChange={(e) => setSyncRelayQuota(e.target.checked)}
+                />
+                <span>{t('settings.accounts.relaySyncRelayQuota')}</span>
+              </label>
+              <button
+                type="button"
+                className="button button--small button--primary"
+                disabled={busy || !baseUrl.trim() || apiKey.trim().length < 8}
+                data-testid="codex-add-relay-btn"
+                onClick={() => {
+                  onAddRelay?.({
+                    label: label.trim(),
+                    baseUrl: baseUrl.trim(),
+                    apiKey: apiKey.trim(),
+                    wireApi,
+                    defaultModel: defaultModel.trim() || undefined,
+                    syncModelGateway,
+                    syncRelayQuota,
+                  });
+                  setLabel('');
+                  setBaseUrl('');
+                  setApiKey('');
+                  setDefaultModel('');
+                }}
+              >
+                <Plus size={11} aria-hidden="true" />
+                <span>{t('settings.accounts.addRelayBtn')}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -57,4 +57,13 @@ export const dialogsSecondary = {
   'dialog.quick.error.hosts': '无法加载 Host',
   'dialog.quick.error.search': '无法搜索会话',
   'dialog.quick.error.send': '无法发送消息',
+  'dialog.projectImport.sourceAll': '全部',
+  'dialog.projectImport.sourceCodex': 'Codex',
+  'dialog.projectImport.sourceClaude': 'Claude',
+  'dialog.projectImport.sourceAgy': 'AGY',
+  'dialog.projectImport.sourcePaseo': 'Paseo',
+  'dialog.projectImport.discoveryHeading': '发现的 CLI 工作区',
+  'dialog.projectImport.discoveryEmpty': '当前来源筛选下暂无已发现的 CLI 工作区。',
+  'dialog.projectImport.discoveryAdd': '添加',
+  'dialog.projectImport.discoveryAdded': '已添加',
 } as const;

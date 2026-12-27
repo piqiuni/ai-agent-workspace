@@ -54,6 +54,7 @@ import { MemoryIndexSection } from './settings/projects/MemoryIndexSection';
 import { ProjectListSection } from './settings/projects/ProjectListSection';
 import { WorkspaceDeletionDialog } from './settings/projects/WorkspaceDeletionDialog';
 import { hostKindName } from './settings/projects/types';
+import { DiscoveredWorkspacesStrip } from './settings/projects/DiscoveredWorkspacesStrip';
 import { UserMemoryIndexSection } from './settings/projects/UserMemoryIndexSection';
 import { useUserMemoryIndex } from './settings/projects/useUserMemoryIndex';
 
@@ -580,6 +581,16 @@ export function ProjectWorkspaceSettings({
           </div>
         ) : null}
         <FieldError>{paseoError}</FieldError>
+        <DiscoveredWorkspacesStrip
+          host={localHost ?? hosts[0] ?? null}
+          onQuickAdd={async (cwd, hostId) => {
+            try {
+              const created = await api.createWorkspace({ hostId, cwd, branch: null, kind: rules.preferWorktree ? 'worktree' : 'checkout', parentWorkspaceId: null });
+              await refresh(); onProjectsImported?.();
+              void triggerBackgroundWorkspaceVerify(created.workspace, hostById.get(hostId));
+            } catch (cause) { setError(messageOf(cause, t('settings.projects.error.addWorkspace'))); }
+          }}
+        />
 
         {manualOpen ? (
           <div className="project-manual-drawer" data-testid="manual-add-form">

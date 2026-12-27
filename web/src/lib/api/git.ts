@@ -105,9 +105,16 @@ export interface GitWorktreeEntry {
   isMain: boolean;
 }
 
+export interface GitWorktreeRepoGroup {
+  repoRoot: string;
+  worktrees: GitWorktreeEntry[];
+  error?: string;
+}
+
 export interface GitWorktreesListResponse {
   repoRoot: string | null;
   worktrees: GitWorktreeEntry[];
+  repos?: GitWorktreeRepoGroup[];
 }
 
 export interface GitWorktreeRemoveResponse {
@@ -191,10 +198,11 @@ export const gitApi = {
     });
   },
 
-  async gitWorktrees(hostId: string, cwd: string): Promise<GitWorktreesListResponse> {
-    const query = new URLSearchParams({ cwd });
+  async gitWorktrees(hostId: string, cwd?: string): Promise<GitWorktreesListResponse> {
+    const clean = cwd?.trim();
+    const qs = clean ? `?${new URLSearchParams({ cwd: clean })}` : '';
     return request<GitWorktreesListResponse>(
-      `/hosts/${encodeURIComponent(hostId)}/git/worktrees?${query}`,
+      `/hosts/${encodeURIComponent(hostId)}/git/worktrees${qs}`,
     );
   },
 

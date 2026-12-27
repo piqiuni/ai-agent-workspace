@@ -24,7 +24,8 @@ function scopeQuery(target?: SkillScopeTarget): string {
 }
 
 export const mcpSkillsApi = {
-  mcpServers: () => request<McpListResponse>('/mcp-skills/mcp'),
+  mcpServers: (target?: SkillScopeTarget) =>
+    request<McpListResponse>(`/mcp-skills/mcp${scopeQuery(target)}`),
 
   upsertMcpServer: (source: McpSource, name: string, input: UpsertMcpServerInput) =>
     request<{ server: McpServerView }>(

@@ -2,24 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import '../i18n/dialogCatalogs';
 import { Download, FolderInput, RefreshCw, Search, X } from 'lucide-react';
 import {
-  api,
-  ApiError,
-  type Host,
-  type LogicalProject,
-  type PaseoImportResult,
-  type ProjectInfo,
-  type ProjectImportResult,
-  type SessionSummary,
-  type Workspace,
+  api, ApiError,
+  type Host, type LogicalProject, type PaseoImportResult, type ProjectInfo,
+  type ProjectImportResult, type SessionSummary, type Workspace,
 } from '../lib/api';
+import type { DiscoveredWorkspace, DiscoveredWorkspaceSource } from '../lib/api/projects';
 import {
-  defaultImportSelection,
-  deriveProjectImportCandidates,
-  isSelectableImportCandidate,
-  importCandidateStateLabel,
-  summarizeImportSelection,
-  type ProjectImportCandidate,
-  type ProjectImportHostGroup,
+  defaultImportSelection, deriveProjectImportCandidates, filterGroupsBySource,
+  isSelectableImportCandidate, importCandidateStateLabel, summarizeImportSelection,
+  type ProjectImportCandidate, type ProjectImportHostGroup,
 } from '../lib/projectImport';
 import {
   loadWorkspaceSnapshot,
@@ -109,6 +100,7 @@ export function ProjectImportDialog({
     initialGroups ? defaultImportSelection(initialGroups) : new Set(),
   );
   const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [sourceFilter, setSourceFilter] = useState<'all' | DiscoveredWorkspaceSource>('all');
   const [loading, setLoading] = useState(!initialGroups);
   const [reloadTick, setReloadTick] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -200,29 +192,14 @@ export function ProjectImportDialog({
             const errors: string[] = [];
             let projects: ProjectInfo[] = [];
             let sessions: SessionSummary[] = [];
-            try {
-              projects = (await api.projects(host.id)).projects;
-            } catch (cause) {
-              errors.push(
-                messageOf(
-                  cause,
-                  t('dialog.projectImport.error.hostProjects', { host: host.name }),
-                ),
-              );
-            }
-            try {
-              sessions = (
-                await api.indexedSessions({ host: host.id, archived: 'all', limit: 500 })
-              ).sessions;
-            } catch (cause) {
-              errors.push(
-                messageOf(
-                  cause,
-                  t('dialog.projectImport.error.hostSessions', { host: host.name }),
-                ),
-              );
-            }
-            return { hostId: host.id, projects, sessions, error: errors.join(' · ') };
+            let discovered: DiscoveredWorkspace[] = [];
+            try { projects = (await api.projects(host.id)).projects; }
+            catch (cause) { errors.push(messageOf(cause, t('dialog.projectImport.error.hostProjects', { host: host.name }))); }
+            try { sessions = (await api.indexedSessions({ host: host.id, archived: 'all', limit: 500 })).sessions; }
+            catch (cause) { errors.push(messageOf(cause, t('dialog.projectImport.error.hostSessions', { host: host.name }))); }
+            try { discovered = (await api.discoveredWorkspaces(host.id)).workspaces; }
+            catch { /* discovery endpoint is additive; older hosts still show projects/sessions */ }
+            return { hostId: host.id, projects, sessions, discovered, error: errors.join(' · ') };
           }),
       ),
     ])
@@ -278,21 +255,16 @@ export function ProjectImportDialog({
         }
         const projectsByHost = new Map<string, ProjectInfo[]>();
         const sessionsByHost = new Map<string, SessionSummary[]>();
+        const discoveredByHost = new Map<string, DiscoveredWorkspace[]>();
         const errorsByHost = new Map<string, string>();
         for (const result of hostResults) {
           projectsByHost.set(result.hostId, result.projects);
           sessionsByHost.set(result.hostId, result.sessions);
+          discoveredByHost.set(result.hostId, result.discovered);
           if (result.error) errorsByHost.set(result.hostId, result.error);
         }
         const derived = deriveProjectImportCandidates(
-          {
-            hosts,
-            projectsByHost,
-            sessionsByHost,
-            logicalProjects,
-            workspaces,
-            errorsByHost,
-          },
+          { hosts, projectsByHost, sessionsByHost, discoveredByHost, logicalProjects, workspaces, errorsByHost },
           t,
         );
         setGroups(derived.groups);
@@ -325,8 +297,8 @@ export function ProjectImportDialog({
   );
   const hasSelectable = allSelectableCount > 0;
   const visibleGroups = useMemo(
-    () => filterImportHostGroups(groups, searchQuery),
-    [groups, searchQuery],
+    () => filterImportHostGroups(filterGroupsBySource(groups, sourceFilter), searchQuery),
+    [groups, sourceFilter, searchQuery],
   );
   const visibleCandidates = useMemo(
     () => visibleGroups.flatMap((group) => group.candidates),
@@ -562,14 +534,26 @@ export function ProjectImportDialog({
                       }}
                     />
                   </label>
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      gap: '5px',
-                    }}
-                  >
+                  <div className="segmented" role="group" data-testid="project-import-source-pills">
+                    {([
+                      ['all', 'dialog.projectImport.sourceAll'],
+                      ['codex', 'dialog.projectImport.sourceCodex'],
+                      ['claude', 'dialog.projectImport.sourceClaude'],
+                      ['agy', 'dialog.projectImport.sourceAgy'],
+                      ['paseo', 'dialog.projectImport.sourcePaseo'],
+                    ] as const).map(([id, lk]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-import-source={id}
+                        className={`segment${sourceFilter === id ? ' segment--active' : ''}`}
+                        onClick={() => setSourceFilter(id)}
+                      >
+                        {t(lk)}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '5px' }}>
                     <button
                       type="button"
                       className="button button--small button--ghost"
@@ -674,8 +658,16 @@ export function ProjectImportDialog({
                               <span className="project-import-row__copy">
                                 <span className="project-import-name">{candidate.name}</span>
                                 <span className="project-import-path">{candidate.cwd}</span>
+                                {candidate.discoveryNotes?.length ? (
+                                  <span className="account-card__sub">{candidate.discoveryNotes.join(' · ')}</span>
+                                ) : null}
                               </span>
                               <span className="project-import-row__meta">
+                                {candidate.sources?.map((src) => (
+                                  <span className="chip" key={src} data-source-badge={src}>
+                                    {src.toUpperCase()}
+                                  </span>
+                                ))}
                                 <span
                                   className={`project-import-state project-import-state--${candidate.state}`}
                                 >

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
   AppWindow,
+  Bell,
   Blocks,
   FolderKanban,
   GitBranch,
@@ -30,6 +31,7 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   storage: HardDrive,
   'mcp-skills': Blocks,
   general: Palette,
+  notifications: Bell,
   voice: Mic,
   shortcuts: Keyboard,
   'quick-window': AppWindow,

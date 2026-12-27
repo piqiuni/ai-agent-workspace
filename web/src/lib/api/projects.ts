@@ -15,10 +15,38 @@ import type {
 } from './types';
 import { request, jsonBody } from './core';
 
+export type DiscoveredWorkspaceSource = 'codex' | 'claude' | 'agy' | 'paseo';
+
+export interface DiscoveredWorkspace {
+  cwd: string;
+  name: string;
+  sources: DiscoveredWorkspaceSource[];
+  discoveryNotes: string[];
+  existsOnDisk: boolean;
+  alreadyRegistered: boolean;
+  registeredWorkspaceId: string | null;
+  logicalProjectId: string | null;
+  state: 'new' | 'registered-unassigned' | 'imported';
+}
+
+export interface DiscoveredWorkspacesResponse {
+  hostId: string;
+  hostName: string;
+  scannedAt: number;
+  workspaces: DiscoveredWorkspace[];
+  warnings: string[];
+}
+
 export const projectsApi = {
   async projects(hostId: string): Promise<{ projects: ProjectInfo[] }> {
     return request<{ projects: ProjectInfo[] }>(
       `/hosts/${encodeURIComponent(hostId)}/projects`,
+    );
+  },
+
+  async discoveredWorkspaces(hostId: string): Promise<DiscoveredWorkspacesResponse> {
+    return request<DiscoveredWorkspacesResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/discovered-workspaces`,
     );
   },
 
