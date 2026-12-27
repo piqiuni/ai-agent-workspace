@@ -12,6 +12,7 @@ import { ensureHostEnabled } from "../hostDisabled.js";
 import { isLocalCodexThreadHubOwned } from "../providers/codex/ephemeralTurn.js";
 import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js";
 import { TurnLeaseBusyError, turnLeaseKey } from "../sessions/turnLease.js";
+import { recordSpeedEvent } from "../usage/speedTracker.js";
 import {
   codexVersionFromUserAgent,
   createSshTerminalSpawnDir,
@@ -99,8 +100,29 @@ export async function prepareTerminalLaunch(
   return { cwd, scopeCwd, target };
 }
 
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+
+function estimateTerminalTokens(data: string): number {
+  const clean = data.replace(ANSI_ESCAPE_RE, "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+  if (!clean) return 0;
+  return Math.min(64, Math.max(1, Math.ceil(clean.length / 4)));
+}
+
 function appendOutput(session: TerminalSession, data: string): void {
   session.output = (session.output + data).slice(-MAX_OUTPUT_BYTES);
+  const delta = estimateTerminalTokens(data);
+  if (delta > 0) {
+    recordSpeedEvent({
+      userId: session.userId,
+      hostId: session.host.id,
+      hostName: session.host.config.name,
+      provider: "codex",
+      sessionId: session.threadId,
+      deltaOutputTokens: delta,
+      active: true,
+      activeReason: "streaming",
+    });
+  }
   sendTerminalFrame(session.socket, { type: "output", data });
 }
 
@@ -140,11 +162,29 @@ function launch(session: TerminalSession): void {
   );
   session.process = child;
   session.exited = null;
+  recordSpeedEvent({
+    userId: session.userId,
+    hostId: session.host.id,
+    hostName: session.host.config.name,
+    provider: "codex",
+    sessionId: session.threadId,
+    active: true,
+    lifecycle: true,
+    activeReason: "thinking",
+  });
   child.onData((data) => appendOutput(session, data));
   child.onExit(({ exitCode, signal }) => {
     stopDisconnectWatch(session);
     session.process = null;
     session.exited = { code: exitCode, ...(signal ? { signal } : {}) };
+    recordSpeedEvent({
+      userId: session.userId,
+      hostId: session.host.id,
+      hostName: session.host.config.name,
+      provider: "codex",
+      sessionId: session.threadId,
+      active: false,
+    });
     sendTerminalFrame(session.socket, { type: "exit", ...session.exited });
   });
   if (session.target.kind === "ssh") {
@@ -403,6 +443,14 @@ export function releaseTerminalSession(
   session.socket?.close(1000, "input control returned to chat");
   stopDisconnectWatch(session);
   session.process?.kill();
+  recordSpeedEvent({
+    userId: session.userId,
+    hostId: session.host.id,
+    hostName: session.host.config.name,
+    provider: "codex",
+    sessionId: session.threadId,
+    active: false,
+  });
   sessions.delete(sessionKey(userId, hostId, session.threadId));
   if (session.target.kind === "ssh") removeSshTerminalSpawnDir(session.cwd);
 }

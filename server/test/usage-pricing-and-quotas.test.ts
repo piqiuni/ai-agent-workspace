@@ -49,7 +49,7 @@ const host = dbMod.insertHost(user.id, "host-pricing", {
 });
 
 test("Pricing matching priority: override exact -> override longest prefix -> builtin exact -> builtin prefix -> unpriced", () => {
-  assert.equal(DEFAULT_PRICING_CATALOG.length, 52);
+  assert.equal(DEFAULT_PRICING_CATALOG.length, 57);
 
   const overrides = {
     "claude-sonnet-4": { inputPer1M: 9, cachedInputPer1M: 0.9, cacheWritePer1M: 10, outputPer1M: 30 },

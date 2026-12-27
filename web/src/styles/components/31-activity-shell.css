@@ -249,7 +249,7 @@
 
 .activity-canvas-body {
   flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  padding: 18px 22px 30px; contain: layout style;
+  padding: 18px 22px 30px; contain: layout style; scrollbar-gutter: stable;
   scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 

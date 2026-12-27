@@ -1,22 +1,31 @@
+import type { UsageCursorMap } from "./types.js";
+
 /**
- * ADR 0028 §2.4: Bounded incremental remote Python3 usage summary script.
+ * ADR 0028 §2.4 + R2 Track 4: Bounded incremental remote Python usage summary script.
  *
- * - Reads `{ codex: { [id]: [mtimeMs, size] }, claude: { [id]: [mtimeMs, size] } }`
- *   from stdin so unchanged sessions are skipped on `stat` without opening files.
+ * - Supports embedded base64 cursor payload (when piped via stdin by `collectorRemote.ts`)
+ *   and falls back to reading JSON cursors from `sys.stdin` (for direct `-c` invocations).
+ * - Uses O(1) Head(64KB) + Tail(256KB) fast reader for Codex `.jsonl > 320KB`, skipping
+ *   giant `response_item` payloads once `user_title` is captured.
+ * - Walks `~/.codex/sessions`, `~/.codex/archived_sessions`, `~/.codex/archived`
+ *   (sorting YYYY/MM/DD descending), read-only Codex SQLite fallback, `~/.claude/projects`,
+ *   and `~/.gemini/antigravity-cli/brain`.
+ * - Enforces a 22s soft deadline returning valid partial JSON so cursors persist incrementally.
  * - Strictly sets `follow_symlinks=False` everywhere to prevent symlink escapes.
- * - Never returns message bodies, tool output, env vars, secrets, or raw paths
- *   (only redacted workspace basenames + numeric counters + model + rate_limits).
  */
 export const REMOTE_USAGE_SYNC_SCRIPT = String.raw`
-import datetime, json, os, re, sys
+import base64, datetime, json, os, re, sqlite3, sys, time
 
 MAX_DEPTH = 4
 MAX_PROJECTS = 2000
 MAX_SCAN = 10000
 MAX_CANDIDATES = 5000
-CODEX_MAX_BYTES = 67108864
-CODEX_OVERFLOW_HEAD = 65536
+CODEX_FAST_HEAD = 65536
+CODEX_FAST_TAIL = 262144
+CODEX_FAST_THRESHOLD = CODEX_FAST_HEAD + CODEX_FAST_TAIL
 CLAUDE_MAX_BYTES = 16777216
+AGY_MAX_BYTES = 16777216
+SOFT_DEADLINE_SEC = 22.0
 UUID_RE = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', re.I)
 INTERNAL_TAGS = (
     r'chat-history-summary|chat_history_summary|CONTEXT_SUMMARY|SYSTEM_MESSAGE|'
@@ -84,20 +93,20 @@ def clip_title(raw):
         l.strip() for l in cleaned.splitlines()
         if l.strip() and not l.strip().startswith("<") and not SYS_OPEN_RE.match(l.strip()) and not AGENTS_MD_RE.match(l.strip())
     ]
-    if not lines:
-        return ""
-    return " ".join(lines)[:120]
+    return " ".join(lines)[:120] if lines else ""
 
 def valid_model(v):
     if not isinstance(v, str):
         return None
     s = v.strip()
-    if not s or s.lower() in ("unknown", "null", "none"):
-        return None
-    return s
+    return None if not s or s.lower() in ("unknown", "null", "none") else s[:128]
 
 def extract_codex_model(rec, pl):
     info = pl.get("info") if isinstance(pl.get("info"), dict) else {}
+    bi = pl.get("base_instructions") if isinstance(pl.get("base_instructions"), dict) else {}
+    prov = bi.get("provenance") if isinstance(bi.get("provenance"), dict) else {}
+    st = pl.get("state") if isinstance(pl.get("state"), dict) else {}
+    scollab = st.get("collaboration_mode") if isinstance(st.get("collaboration_mode"), dict) else {}
     settings = pl.get("settings") if isinstance(pl.get("settings"), dict) else {}
     tsettings = pl.get("thread_settings") if isinstance(pl.get("thread_settings"), dict) else {}
     collab = pl.get("collaboration_mode") if isinstance(pl.get("collaboration_mode"), dict) else {}
@@ -107,8 +116,9 @@ def extract_codex_model(rec, pl):
     resp = pl.get("response") if isinstance(pl.get("response"), dict) else {}
     for cand in (
         pl.get("model"), pl.get("model_name"), pl.get("model_slug"), pl.get("default_model"),
+        prov.get("model"), scollab.get("model"), collab.get("model"), csettings.get("model"),
         info.get("model"), info.get("model_name"), info.get("model_slug"),
-        settings.get("model"), tsettings.get("model"), csettings.get("model"),
+        settings.get("model"), tsettings.get("model"),
         usage.get("model"), cfg.get("model"), resp.get("model"),
         rec.get("model"), rec.get("model_name"), rec.get("model_slug"),
     ):
@@ -149,6 +159,12 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
         nonlocal task_started, task_complete, user_msgs, in_t, cached_t, write_t, out_t, reason_t, tot_t, has_sample
         line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else raw_line.strip()
         if not line or line[0] != "{":
+            return
+        if (
+            user_title and '"response_item"' in line and '"token_count"' not in line
+            and '"token_usage_record"' not in line and '"session_meta"' not in line
+            and '"turn_context"' not in line and '"thread_settings_applied"' not in line
+        ):
             return
         try:
             rec = json.loads(line)
@@ -209,15 +225,24 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
                     user_title = cand
             return
         if pt in ("token_count", "token_usage_record") or rt == "token_usage_record":
-            info = pl.get("info") if isinstance(pl.get("info"), dict) else None
             if isinstance(pl.get("rate_limits"), dict):
                 rate_limits = {"raw": pl["rate_limits"], "sampledAt": ts or mtime_ms}
+            is_rec = pt == "token_usage_record" or rt == "token_usage_record"
+            info = pl.get("info") if isinstance(pl.get("info"), dict) else None
             tu = None
-            if info and isinstance(info.get("total_token_usage"), dict):
+            if is_rec:
+                for k in ("thread_token_usage", "turn_token_usage", "usage"):
+                    if isinstance(pl.get(k), dict):
+                        tu = pl[k]
+                        break
+            elif info and isinstance(info.get("total_token_usage"), dict):
                 tu = info["total_token_usage"]
-            elif isinstance(pl.get("usage"), dict):
-                tu = pl["usage"]
-            elif nint(pl.get("input_tokens")) is not None or nint(pl.get("output_tokens")) is not None:
+            else:
+                for k in ("thread_token_usage", "turn_token_usage", "usage"):
+                    if isinstance(pl.get(k), dict):
+                        tu = pl[k]
+                        break
+            if tu is None and (nint(pl.get("input_tokens")) is not None or nint(pl.get("output_tokens")) is not None):
                 tu = pl
             if tu is not None:
                 has_sample = True
@@ -236,14 +261,14 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
                 tot_t = rtot if rtot is not None else (in_t + out_t)
 
     with open(fpath, "rb") as fh:
-        if size <= CODEX_MAX_BYTES:
+        if size <= CODEX_FAST_THRESHOLD:
             for raw_line in fh:
                 feed_line(raw_line)
         else:
-            head_bytes = fh.read(CODEX_OVERFLOW_HEAD)
+            head_bytes = fh.read(CODEX_FAST_HEAD)
             for part in head_bytes.splitlines():
                 feed_line(part)
-            fh.seek(max(CODEX_OVERFLOW_HEAD, size - (CODEX_MAX_BYTES - CODEX_OVERFLOW_HEAD)))
+            fh.seek(max(CODEX_FAST_HEAD, size - CODEX_FAST_TAIL))
             fh.readline()
             for raw_line in fh:
                 feed_line(raw_line)
@@ -265,6 +290,90 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
             "sourceMtimeMs": mtime_ms, "sourceSize": size
         }
     return session, rate_limits
+
+def find_highest_sqlite(codex_home, prefix):
+    pat = re.compile(r'^' + prefix + r'_(\d+)\.sqlite$', re.I)
+    best = None
+    best_num = -1
+    try:
+        for e in os.scandir(codex_home):
+            if e.is_symlink() or not e.is_file(follow_symlinks=False):
+                continue
+            m = pat.match(e.name)
+            if m:
+                n = int(m.group(1))
+                if n >= best_num:
+                    best_num = n
+                    best = e.path
+    except OSError:
+        return None
+    return best
+
+def collect_codex_sqlite(codex_home, codex_cursors, sessions):
+    state_db = find_highest_sqlite(codex_home, "state")
+    if not state_db:
+        return 0
+    by_sid = {s["sessionId"]: s for s in sessions}
+    turn_counts = {}
+    hist_db = find_highest_sqlite(codex_home, "thread_history")
+    if hist_db:
+        try:
+            hconn = sqlite3.connect("file:" + hist_db + "?mode=ro", uri=True, timeout=2.0)
+            for tid, cnt in hconn.execute("SELECT thread_id, COUNT(*) FROM thread_turns GROUP BY thread_id"):
+                if tid and cnt:
+                    turn_counts[str(tid)] = int(cnt)
+            hconn.close()
+        except Exception:
+            pass
+    skipped = 0
+    try:
+        conn = sqlite3.connect("file:" + state_db + "?mode=ro", uri=True, timeout=2.0)
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(threads)")}
+        if "id" not in cols or "tokens_used" not in cols:
+            conn.close()
+            return 0
+        def col(c):
+            return c if c in cols else ("NULL AS " + c)
+        sql = "SELECT id, tokens_used, %s, %s, %s, %s, %s, %s, %s, %s, %s FROM threads WHERE tokens_used > 0" % (
+            col("model"), col("cwd"), col("title"), col("name"), col("first_user_message"),
+            col("created_at"), col("created_at_ms"), col("updated_at"), col("updated_at_ms"),
+        )
+        for row in conn.execute(sql):
+            sid = str(row[0] or "").strip()
+            tok = nint(row[1]) or 0
+            if not sid or tok <= 0:
+                continue
+            model = valid_model(row[2])
+            turns = turn_counts.get(sid, 1)
+            ex = by_sid.get(sid)
+            if ex is not None:
+                if not ex.get("model") and model:
+                    ex["model"] = model
+                    if model not in ex["models"]:
+                        ex["models"].append(model)
+                if turns > ex.get("turnCount", 0):
+                    ex["turnCount"] = turns
+                continue
+            updated_ms = to_ms(row[10] if row[10] is not None else row[9]) or int(time.time() * 1000)
+            started_ms = to_ms(row[8] if row[8] is not None else row[7])
+            cur = codex_cursors.get(sid)
+            if isinstance(cur, list) and len(cur) == 2 and cur[0] == updated_ms and cur[1] == tok:
+                skipped += 1
+                continue
+            title = clip_title(row[4] or row[5] or row[6] or "") or "Codex session"
+            sessions.append({
+                "provider": "codex", "sessionId": sid, "title": title,
+                "workspaceLabel": ws_label(row[3]), "model": model, "models": [model] if model else [],
+                "turnCount": max(1, turns),
+                "inputTokens": tok, "cachedInputTokens": 0, "cacheWriteTokens": 0,
+                "outputTokens": 0, "reasoningTokens": 0, "totalTokens": tok,
+                "startedAt": started_ms, "lastActivityAt": updated_ms,
+                "sourceMtimeMs": updated_ms, "sourceSize": tok
+            })
+        conn.close()
+    except Exception:
+        pass
+    return skipped
 
 def parse_claude_file(fpath, native_id, mtime_ms, size):
     by_msg = {}
@@ -339,77 +448,179 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
         "sourceMtimeMs": mtime_ms, "sourceSize": size
     }
 
+def parse_agy_file(fpath, cid, mtime_ms, size):
+    model = ws = title = user_title = None
+    observed_models = []
+    started = last_act = None
+    model_turns = user_turns = in_t = cr_t = cw_t = out_t = reason_t = dtot = 0
+    with open(fpath, "rb") as fh:
+        if size > AGY_MAX_BYTES:
+            fh.seek(size - AGY_MAX_BYTES)
+            fh.readline()
+        for raw_line in fh:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or line[0] != "{":
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            ts = to_ms(obj.get("created_at") if obj.get("created_at") is not None else obj.get("timestamp"))
+            if ts:
+                started = ts if started is None else min(started, ts)
+                last_act = ts if last_act is None else max(last_act, ts)
+            if not ws:
+                w = obj.get("workspace") or obj.get("cwd") or obj.get("project_path")
+                if isinstance(w, str) and w.strip():
+                    ws = ws_label(w)
+            if not title and isinstance(obj.get("title"), str):
+                title = clip_title(obj["title"]) or None
+            src = str(obj.get("source") or "").upper()
+            tp = str(obj.get("type") or "").upper()
+            if src in ("USER_EXPLICIT", "USER") or tp == "USER_INPUT":
+                user_turns += 1
+                if not user_title and isinstance(obj.get("content"), str):
+                    user_title = clip_title(obj["content"]) or None
+            rm = valid_model(obj.get("model") or obj.get("model_name"))
+            if rm:
+                model = rm
+                if rm not in observed_models:
+                    observed_models.append(rm)
+            it = nint(obj.get("input_tokens") if obj.get("input_tokens") is not None else obj.get("inputTokens")) or 0
+            cr = nint(obj.get("cache_read_tokens") if obj.get("cache_read_tokens") is not None else obj.get("cached_input_tokens")) or 0
+            cw = nint(obj.get("cache_write_tokens") if obj.get("cache_write_tokens") is not None else obj.get("cache_creation_input_tokens")) or 0
+            ot = nint(obj.get("output_tokens") if obj.get("output_tokens") is not None else obj.get("outputTokens")) or 0
+            rt = nint(obj.get("reasoning_tokens") if obj.get("reasoning_tokens") is not None else obj.get("reasoning_output_tokens")) or 0
+            tt = nint(obj.get("total_tokens") if obj.get("total_tokens") is not None else obj.get("totalTokens")) or 0
+            if it > 0 or cr > 0 or cw > 0 or ot > 0 or tt > 0:
+                model_turns += 1
+                in_t += it
+                cr_t += cr
+                cw_t += cw
+                out_t += ot
+                reason_t += rt
+                dtot += max(tt, it + cr + cw + ot)
+    total = max(dtot, in_t + cr_t + cw_t + out_t)
+    if total <= 0:
+        return None
+    return {
+        "provider": "agy", "sessionId": "agy:" + cid,
+        "title": title or user_title or ("AGY session " + cid[:8]),
+        "workspaceLabel": ws, "model": model, "models": observed_models,
+        "turnCount": max(model_turns, user_turns, 1),
+        "inputTokens": in_t, "cachedInputTokens": cr_t, "cacheWriteTokens": cw_t,
+        "outputTokens": out_t, "reasoningTokens": reason_t, "totalTokens": total,
+        "startedAt": started, "lastActivityAt": last_act or mtime_ms,
+        "sourceMtimeMs": mtime_ms, "sourceSize": size
+    }
+
+def load_cursor_payload():
+    embedded = globals().get("_EMBEDDED_PAYLOAD_B64")
+    if isinstance(embedded, str) and embedded:
+        try:
+            return json.loads(base64.b64decode(embedded).decode("utf-8"))
+        except Exception:
+            return {}
+    try:
+        return json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        return {}
+
 def main():
     codex_home = os.path.expanduser(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else os.path.expanduser("~/.codex")
     claude_home = os.path.expanduser(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else os.path.expanduser("~/.claude")
-    try:
-        payload = json.loads(sys.stdin.read() or "{}")
-    except Exception:
-        payload = {}
+    agy_brain = os.path.expanduser(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else os.path.expanduser("~/.gemini/antigravity-cli/brain")
+    payload = load_cursor_payload()
     codex_cursors = payload.get("codex") if isinstance(payload.get("codex"), dict) else {}
     claude_cursors = payload.get("claude") if isinstance(payload.get("claude"), dict) else {}
+    agy_cursors = payload.get("agy") if isinstance(payload.get("agy"), dict) else {}
 
+    deadline = time.monotonic() + SOFT_DEADLINE_SEC
     sessions = []
     quotas = []
     skipped = 0
     partial = False
-
-    codex_root = os.path.join(codex_home, "sessions")
     scanned = 0
     candidates = 0
+
     def walk_codex(directory, depth):
         nonlocal scanned, candidates, skipped, partial
-        if depth > MAX_DEPTH or scanned >= MAX_SCAN or candidates >= MAX_CANDIDATES:
-            partial = True
+        if depth > MAX_DEPTH or scanned >= MAX_SCAN or candidates >= MAX_CANDIDATES or time.monotonic() >= deadline:
+            if time.monotonic() >= deadline or scanned >= MAX_SCAN or candidates >= MAX_CANDIDATES:
+                partial = True
             return
         try:
             with os.scandir(directory) as it:
-                for entry in it:
-                    scanned += 1
-                    if scanned > MAX_SCAN or candidates >= MAX_CANDIDATES:
-                        partial = True
-                        break
-                    try:
-                        if entry.is_symlink():
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            walk_codex(entry.path, depth + 1)
-                            continue
-                        if not entry.is_file(follow_symlinks=False) or not entry.name.lower().endswith(".jsonl"):
-                            continue
-                        candidates += 1
-                        st = entry.stat(follow_symlinks=False)
-                        mtime_ms = int(round(st.st_mtime * 1000))
-                        m = UUID_RE.search(entry.name)
-                        cid = m.group(1) if m else entry.name[:-6]
-                        cur = codex_cursors.get(cid)
-                        if isinstance(cur, list) and len(cur) == 2 and cur[0] == mtime_ms and cur[1] == st.st_size:
-                            skipped += 1
-                            continue
-                        sess, rl = parse_codex_file(entry.path, entry.name, mtime_ms, st.st_size)
-                        if sess:
-                            mcur = codex_cursors.get(sess["sessionId"])
-                            if isinstance(mcur, list) and len(mcur) == 2 and mcur[0] == mtime_ms and mcur[1] == st.st_size:
-                                skipped += 1
-                            else:
-                                sessions.append(sess)
-                        if rl:
-                            quotas.append(rl)
-                    except OSError:
-                        continue
+                entries = list(it)
         except OSError:
-            pass
-    walk_codex(codex_root, 0)
+            return
+        dirs = []
+        files = []
+        for entry in entries:
+            scanned += 1
+            if scanned > MAX_SCAN:
+                partial = True
+                break
+            try:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    dirs.append(entry)
+                elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(".jsonl"):
+                    files.append(entry)
+            except OSError:
+                continue
+        files.sort(key=lambda e: e.name, reverse=True)
+        for entry in files:
+            if candidates >= MAX_CANDIDATES or time.monotonic() >= deadline:
+                partial = True
+                return
+            try:
+                candidates += 1
+                st = entry.stat(follow_symlinks=False)
+                mtime_ms = int(round(st.st_mtime * 1000))
+                m = UUID_RE.search(entry.name)
+                cid = m.group(1) if m else entry.name[:-6]
+                cur = codex_cursors.get(cid)
+                if isinstance(cur, list) and len(cur) == 2 and cur[0] == mtime_ms and cur[1] == st.st_size:
+                    skipped += 1
+                    continue
+                sess, rl = parse_codex_file(entry.path, entry.name, mtime_ms, st.st_size)
+                if sess:
+                    mcur = codex_cursors.get(sess["sessionId"])
+                    if isinstance(mcur, list) and len(mcur) == 2 and mcur[0] == mtime_ms and mcur[1] == st.st_size:
+                        skipped += 1
+                    else:
+                        sessions.append(sess)
+                if rl:
+                    quotas.append(rl)
+            except OSError:
+                continue
+        dirs.sort(key=lambda e: e.name, reverse=True)
+        for sub in dirs:
+            if time.monotonic() >= deadline:
+                partial = True
+                return
+            walk_codex(sub.path, depth + 1)
+
+    for root_name in ("sessions", "archived_sessions", "archived"):
+        if time.monotonic() >= deadline:
+            partial = True
+            break
+        walk_codex(os.path.join(codex_home, root_name), 0)
+
+    if time.monotonic() < deadline:
+        skipped += collect_codex_sqlite(codex_home, codex_cursors, sessions)
 
     claude_root = claude_home if os.path.basename(claude_home).lower() == "projects" else os.path.join(claude_home, "projects")
-    pcount = 0
-    cscanned = 0
-    ccands = 0
+    pcount = cscanned = ccands = 0
     try:
         with os.scandir(claude_root) as projects:
             for proj in projects:
                 pcount += 1
-                if pcount > MAX_PROJECTS or cscanned >= MAX_SCAN or ccands >= MAX_CANDIDATES:
+                if pcount > MAX_PROJECTS or cscanned >= MAX_SCAN or ccands >= MAX_CANDIDATES or time.monotonic() >= deadline:
                     partial = True
                     break
                 try:
@@ -418,7 +629,7 @@ def main():
                     with os.scandir(proj.path) as entries:
                         for entry in entries:
                             cscanned += 1
-                            if cscanned > MAX_SCAN or ccands >= MAX_CANDIDATES:
+                            if cscanned > MAX_SCAN or ccands >= MAX_CANDIDATES or time.monotonic() >= deadline:
                                 partial = True
                                 break
                             try:
@@ -445,6 +656,43 @@ def main():
     except OSError:
         pass
 
+    acount = 0
+    try:
+        with os.scandir(agy_brain) as convs:
+            for conv in convs:
+                acount += 1
+                if acount > MAX_CANDIDATES or time.monotonic() >= deadline:
+                    partial = True
+                    break
+                try:
+                    if conv.is_symlink() or not conv.is_dir(follow_symlinks=False):
+                        continue
+                    logs = os.path.join(conv.path, ".system_generated", "logs")
+                    for fn in ("transcript_full.jsonl", "transcript.jsonl"):
+                        fp = os.path.join(logs, fn)
+                        try:
+                            if os.path.islink(fp) or not os.path.isfile(fp):
+                                continue
+                            st = os.stat(fp)
+                            if st.st_size <= 0:
+                                continue
+                            mtime_ms = int(round(st.st_mtime * 1000))
+                            sid = "agy:" + conv.name
+                            cur = agy_cursors.get(sid)
+                            if isinstance(cur, list) and len(cur) == 2 and cur[0] == mtime_ms and cur[1] == st.st_size:
+                                skipped += 1
+                                break
+                            sess = parse_agy_file(fp, conv.name, mtime_ms, st.st_size)
+                            if sess:
+                                sessions.append(sess)
+                            break
+                        except OSError:
+                            continue
+                except OSError:
+                    continue
+    except OSError:
+        pass
+
     print(json.dumps({
         "sessions": sessions,
         "quotas": quotas,
@@ -455,3 +703,15 @@ def main():
 if __name__ == "__main__":
     main()
 `;
+
+export function buildRemoteUsageSyncScript(
+  codexCursors: UsageCursorMap,
+  claudeCursors: UsageCursorMap,
+  agyCursors: UsageCursorMap = {},
+): string {
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ codex: codexCursors, claude: claudeCursors, agy: agyCursors }),
+    "utf8",
+  ).toString("base64");
+  return `_EMBEDDED_PAYLOAD_B64 = "${payloadB64}"\n${REMOTE_USAGE_SYNC_SCRIPT}`;
+}

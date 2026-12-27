@@ -138,6 +138,16 @@ export function appendChunk(
   const item = itemOfMessage(state, turn, messageId, type);
   item.text = bounded(`${item.text ?? ""}${chunk}`, MAX_ITEM_TEXT);
   state.updatedAt = Date.now();
+  recordSpeedEvent({
+    userId: state.userId,
+    hostId: state.hostId,
+    hostName: state.hostName,
+    provider: "agy",
+    sessionId: state.canonicalId,
+    deltaOutputTokens: Math.max(1, Math.ceil(chunk.length / 4)),
+    active: true,
+    activeReason: "streaming",
+  });
   pushTurnPatch(state, turn);
 }
 
@@ -263,7 +273,16 @@ export function applyUsage(
     ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
   };
   state.updatedAt = Date.now();
-  recordSpeedEvent({ userId: state.userId, hostId: state.hostId, hostName: state.hostName, provider: "agy", sessionId: state.canonicalId, cumulativeTotalTokens: state.usage.used, active: state.status === "running" });
+  recordSpeedEvent({
+    userId: state.userId,
+    hostId: state.hostId,
+    hostName: state.hostName,
+    provider: "agy",
+    sessionId: state.canonicalId,
+    cumulativeOutputTokens: state.usage.outputTokens ?? null,
+    cumulativeTotalTokens: state.usage.used,
+    active: state.status === "running",
+  });
   notify(state, "usage", state.usage);
 }
 

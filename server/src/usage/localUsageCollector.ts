@@ -6,7 +6,7 @@ import { runHostProbeTask } from "../hostProbeScheduler.js";
 import type { HostCollectionResult, UsageCursorMap } from "./types.js";
 import type { LocalUsageProvider, LocalUsageWorkerInput } from "./localUsageWorker.js";
 
-const DEFAULT_LOCAL_USAGE_TIMEOUT_MS = 8_000;
+const DEFAULT_LOCAL_USAGE_TIMEOUT_MS = 25_000;
 
 function resolveWorkerUrl(): URL {
   if (import.meta.url.endsWith(".ts")) {
@@ -37,6 +37,7 @@ function runWorker(
       execArgv,
     });
     let settled = false;
+    let lastPartial: HostCollectionResult | null = null;
     const finish = (outcome: () => void) => {
       if (settled) return;
       settled = true;
@@ -45,6 +46,10 @@ function runWorker(
     };
     const onAbort = () => {
       void worker.terminate().catch(() => undefined);
+      if (lastPartial) {
+        finish(() => resolve(lastPartial!));
+        return;
+      }
       finish(() =>
         reject(signal.reason ?? Object.assign(new Error("local usage scan cancelled"), { name: "AbortError" })),
       );
@@ -54,13 +59,21 @@ function runWorker(
       return;
     }
     signal.addEventListener("abort", onAbort, { once: true });
-    worker.once("message", (message: { ok?: boolean; result?: HostCollectionResult; error?: string }) => {
+    worker.on("message", (message: { ok?: boolean; partial?: boolean; result?: HostCollectionResult; error?: string }) => {
+      if (message.partial && message.result) {
+        lastPartial = message.result;
+        return;
+      }
       if (message.ok && message.result) {
         void worker.terminate().catch(() => undefined);
         finish(() => resolve(message.result!));
       } else {
         void worker.terminate().catch(() => undefined);
-        finish(() => reject(new Error(message.error || "local usage scan failed")));
+        if (lastPartial) {
+          finish(() => resolve(lastPartial!));
+        } else {
+          finish(() => reject(new Error(message.error || "local usage scan failed")));
+        }
       }
     });
     worker.once("error", () => finish(() => reject(new Error("local usage worker failed"))));

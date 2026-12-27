@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { StringDecoder } from "node:string_decoder";
 import { isHarnessContextItem } from "../chatProjection.js";
 import type { HostRow } from "../db/hosts.js";
@@ -22,8 +23,10 @@ const MAX_CODEX_WALK_DEPTH = 4;
 const MAX_LOCAL_CODEX_FILES = 2000;
 const MAX_LOCAL_CODEX_SCAN_ENTRIES = 12_000;
 const CODEX_CHUNK_BYTES = 64 * 1024;
-const MAX_CODEX_SCAN_BYTES = 64 * 1024 * 1024;
-const CODEX_OVERFLOW_HEAD_BYTES = 64 * 1024;
+const CODEX_FAST_HEAD_BYTES = 64 * 1024;
+const CODEX_FAST_TAIL_BYTES = 256 * 1024;
+const CODEX_FAST_THRESHOLD_BYTES = CODEX_FAST_HEAD_BYTES + CODEX_FAST_TAIL_BYTES;
+const CODEX_SOFT_DEADLINE_MS = 22_000;
 const UUID_SUFFIX_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
@@ -143,14 +146,13 @@ function extractUserMessageTitle(content: unknown): string | null {
   return null;
 }
 
-function extractModelCandidate(
-  record: Record<string, unknown>,
-  payload: Record<string, unknown>,
-): string | null {
+function extractModelCandidate(record: Record<string, unknown>, payload: Record<string, unknown>): string | null {
   const info = recordOf(payload.info);
   const infoMeta = recordOf(info?.metadata);
   const settings = recordOf(payload.settings);
   const threadSettings = recordOf(payload.thread_settings);
+  const baseProv = recordOf(recordOf(payload.base_instructions)?.provenance);
+  const stateCollab = recordOf(recordOf(payload.state)?.collaboration_mode);
   const collab = recordOf(payload.collaboration_mode);
   const collabSettings = recordOf(collab?.settings);
   const usage = recordOf(payload.usage);
@@ -158,27 +160,14 @@ function extractModelCandidate(
   const recordMeta = recordOf(record.metadata);
   const config = recordOf(payload.config);
   const response = recordOf(payload.response);
-  const message = recordOf(payload.message);
-  const turnCtx = recordOf(payload.turn_context);
-  const item = recordOf(payload.item);
-  const turn = recordOf(payload.turn);
   return (
-    validModelStr(
-      payload.model ?? payload.model_name ?? payload.model_slug ?? payload.model_id ?? payload.default_model,
-    ) ??
-    validModelStr(
-      info?.model ?? info?.model_name ?? info?.model_slug ?? info?.model_id ?? infoMeta?.model ?? infoMeta?.model_name,
-    ) ??
-    validModelStr(
-      settings?.model ?? settings?.model_name ?? threadSettings?.model ?? threadSettings?.model_name,
-    ) ??
-    validModelStr(
-      collabSettings?.model ?? usage?.model ?? metadata?.model ?? metadata?.model_name ?? config?.model ?? config?.model_name,
-    ) ??
-    validModelStr(
-      response?.model ?? response?.model_name ?? message?.model ?? turnCtx?.model ?? turnCtx?.model_name,
-    ) ??
-    validModelStr(item?.model ?? turn?.model ?? recordMeta?.model ?? recordMeta?.model_name) ??
+    validModelStr(payload.model ?? payload.model_name ?? payload.model_slug ?? payload.model_id ?? payload.default_model) ??
+    validModelStr(baseProv?.model ?? stateCollab?.model ?? collab?.model ?? collabSettings?.model) ??
+    validModelStr(info?.model ?? info?.model_name ?? info?.model_slug ?? info?.model_id ?? infoMeta?.model ?? infoMeta?.model_name) ??
+    validModelStr(settings?.model ?? settings?.model_name ?? threadSettings?.model ?? threadSettings?.model_name) ??
+    validModelStr(usage?.model ?? metadata?.model ?? metadata?.model_name ?? config?.model ?? config?.model_name) ??
+    validModelStr(response?.model ?? response?.model_name ?? recordOf(payload.message)?.model ?? recordOf(payload.turn_context)?.model ?? recordOf(payload.turn_context)?.model_name) ??
+    validModelStr(recordOf(payload.item)?.model ?? recordOf(payload.turn)?.model ?? recordMeta?.model ?? recordMeta?.model_name) ??
     validModelStr(record.model ?? record.model_name ?? record.model_slug ?? record.model_id)
   );
 }
@@ -244,6 +233,17 @@ function createCodexAccumulator(
   const feedLine = (rawLine: string): void => {
     const line = rawLine.trim();
     if (!line || line[0] !== "{") return;
+    if (
+      userTitle &&
+      line.includes("\"response_item\"") &&
+      !line.includes("\"token_count\"") &&
+      !line.includes("\"token_usage_record\"") &&
+      !line.includes("\"session_meta\"") &&
+      !line.includes("\"turn_context\"") &&
+      !line.includes("\"thread_settings_applied\"")
+    ) {
+      return;
+    }
 
     let record: Record<string, unknown>;
     try {
@@ -336,31 +336,25 @@ function createCodexAccumulator(
       if (parsedRl) rateLimits = parsedRl;
 
       const info = recordOf(payload.info);
-      const usageBlock = recordOf(payload.usage);
-      if (info) {
-        const lastUsage = recordOf(info.last_token_usage);
-        const totalUsage = recordOf(info.total_token_usage);
-        const used = nonNegInt(lastUsage?.input_tokens);
-        if (used !== null) {
-          latestUsed = used;
-          peakUsed = peakUsed === null ? used : Math.max(peakUsed, used);
-        }
+      const recordUsage =
+        recordOf(payload.thread_token_usage) ??
+        recordOf(payload.turn_token_usage) ??
+        recordOf(payload.usage);
+      const isUsageRecord = payloadType === "token_usage_record" || topType === "token_usage_record";
+      if (isUsageRecord) {
+        if (recordUsage) applyTotalUsage(recordUsage);
+        else if (nonNegInt(payload.input_tokens) !== null || nonNegInt(payload.output_tokens) !== null) applyTotalUsage(payload);
+      } else if (info) {
+        const used = nonNegInt(recordOf(info.last_token_usage)?.input_tokens);
+        if (used !== null) { latestUsed = used; peakUsed = peakUsed === null ? used : Math.max(peakUsed, used); }
         const win = positiveInt(info.model_context_window);
         if (win !== null) contextSize = win;
-        if (totalUsage) {
-          applyTotalUsage(totalUsage);
-        } else if (
-          nonNegInt(info.input_tokens) !== null ||
-          nonNegInt(info.output_tokens) !== null
-        ) {
-          applyTotalUsage(info);
-        }
-      } else if (usageBlock) {
-        applyTotalUsage(usageBlock);
-      } else if (
-        nonNegInt(payload.input_tokens) !== null ||
-        nonNegInt(payload.output_tokens) !== null
-      ) {
+        const totalUsage = recordOf(info.total_token_usage);
+        if (totalUsage) applyTotalUsage(totalUsage);
+        else if (nonNegInt(info.input_tokens) !== null || nonNegInt(info.output_tokens) !== null) applyTotalUsage(info);
+      } else if (recordUsage) {
+        applyTotalUsage(recordUsage);
+      } else if (nonNegInt(payload.input_tokens) !== null || nonNegInt(payload.output_tokens) !== null) {
         applyTotalUsage(payload);
       }
     }
@@ -463,15 +457,11 @@ export function streamParseCodexRolloutFile(
   const acc = createCodexAccumulator(fallbackSessionId, fileMtimeMs);
   const fd = fs.openSync(filePath, "r");
   try {
-    if (size <= MAX_CODEX_SCAN_BYTES) {
+    if (size <= CODEX_FAST_THRESHOLD_BYTES) {
       streamRangeIntoAccumulator(fd, 0, size, false, acc);
     } else {
-      streamRangeIntoAccumulator(fd, 0, CODEX_OVERFLOW_HEAD_BYTES, false, acc);
-      const tailStart = Math.max(
-        CODEX_OVERFLOW_HEAD_BYTES,
-        size - (MAX_CODEX_SCAN_BYTES - CODEX_OVERFLOW_HEAD_BYTES),
-      );
-      streamRangeIntoAccumulator(fd, tailStart, size, true, acc);
+      streamRangeIntoAccumulator(fd, 0, CODEX_FAST_HEAD_BYTES, false, acc);
+      streamRangeIntoAccumulator(fd, Math.max(CODEX_FAST_HEAD_BYTES, size - CODEX_FAST_TAIL_BYTES), size, true, acc);
     }
   } finally {
     fs.closeSync(fd);
@@ -522,6 +512,7 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
     } catch {
       return;
     }
+    const dirs: Array<{ name: string; path: string }> = [];
     try {
       while (scanned < MAX_LOCAL_CODEX_SCAN_ENTRIES && files.length < MAX_LOCAL_CODEX_FILES) {
         const entry = handle.readSync();
@@ -530,19 +521,14 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
         if (entry.isSymbolicLink()) continue;
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-          walk(fullPath, depth + 1);
+          dirs.push({ name: entry.name, path: fullPath });
           continue;
         }
         if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".jsonl")) continue;
         try {
           const stat = fs.lstatSync(fullPath);
           if (stat.isSymbolicLink() || !stat.isFile()) continue;
-          files.push({
-            filePath: fullPath,
-            fileName: entry.name,
-            mtimeMs: Math.round(stat.mtimeMs),
-            size: stat.size,
-          });
+          files.push({ filePath: fullPath, fileName: entry.name, mtimeMs: Math.round(stat.mtimeMs), size: stat.size });
         } catch {
           continue;
         }
@@ -550,6 +536,8 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
     } finally {
       handle.closeSync();
     }
+    dirs.sort((a, b) => b.name.localeCompare(a.name));
+    for (const sub of dirs) walk(sub.path, depth + 1);
   };
 
   walk(rootDir, 0);
@@ -609,17 +597,130 @@ function collectCodexRolloutRoots(codexHome: string): DiscoveredFile[] {
   return combined.slice(0, MAX_LOCAL_CODEX_FILES);
 }
 
+function findHighestSqliteFile(codexHome: string, prefix: string): string | null {
+  const re = new RegExp(`^${prefix}_(\\d+)\\.sqlite$`, "i");
+  let bestPath: string | null = null;
+  let bestNum = -1;
+  try {
+    for (const entry of fs.readdirSync(codexHome, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      const match = entry.name.match(re);
+      if (!match) continue;
+      const num = Number.parseInt(match[1]!, 10);
+      if (num >= bestNum) {
+        bestNum = num;
+        bestPath = path.join(codexHome, entry.name);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return bestPath;
+}
+
+function loadCodexTurnCounts(codexHome: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  const historyDb = findHighestSqliteFile(codexHome, "thread_history");
+  if (!historyDb) return counts;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(historyDb, { readOnly: true });
+    for (const row of db.prepare("SELECT thread_id, COUNT(*) AS cnt FROM thread_turns GROUP BY thread_id").all() as Array<Record<string, unknown>>) {
+      const id = nonEmptyStr(row.thread_id);
+      const cnt = nonNegInt(row.cnt);
+      if (id && cnt && cnt > 0) counts.set(id, cnt);
+    }
+  } catch {
+    /* optional table/schema */
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+  return counts;
+}
+
+function collectCodexSqliteFallback(
+  host: HostRow,
+  codexHome: string,
+  cursors: UsageCursorMap,
+  sessions: UsageLedgerUpsert[],
+): number {
+  const stateDb = findHighestSqliteFile(codexHome, "state");
+  if (!stateDb) return 0;
+  const bySession = new Map(sessions.map((s) => [s.sessionId, s]));
+  const turnCounts = loadCodexTurnCounts(codexHome);
+  let skipped = 0;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(stateDb, { readOnly: true });
+    const cols = new Set(
+      (db.prepare("PRAGMA table_info(threads)").all() as Array<{ name?: string }>)
+        .map((r) => String(r.name ?? "")),
+    );
+    if (!cols.has("id") || !cols.has("tokens_used")) return 0;
+    const pick = (name: string) => (cols.has(name) ? name : `NULL AS ${name}`);
+    const sql = `SELECT id, tokens_used, ${pick("model")}, ${pick("cwd")}, ${pick("title")}, ${pick("name")}, ${pick("first_user_message")}, ${pick("created_at")}, ${pick("created_at_ms")}, ${pick("updated_at")}, ${pick("updated_at_ms")} FROM threads WHERE tokens_used > 0`;
+    for (const row of db.prepare(sql).all() as Array<Record<string, unknown>>) {
+      const id = nonEmptyStr(row.id);
+      const tokensUsed = nonNegInt(row.tokens_used);
+      if (!id || !tokensUsed || tokensUsed <= 0) continue;
+      const model = validModelStr(row.model);
+      const turns = turnCounts.get(id) ?? 1;
+      const existing = bySession.get(id);
+      if (existing) {
+        if (!existing.model && model) {
+          existing.model = model;
+          existing.models = existing.models?.length ? [...new Set([...existing.models, model])] : [model];
+        }
+        if (turns > existing.turnCount) existing.turnCount = turns;
+        continue;
+      }
+      const updatedMs = parseTimestampMs(row.updated_at_ms ?? row.updated_at) ?? Date.now();
+      const startedMs = parseTimestampMs(row.created_at_ms ?? row.created_at);
+      const cur = cursors[id];
+      if (cur && cur[0] === updatedMs && cur[1] === tokensUsed) {
+        skipped += 1;
+        continue;
+      }
+      const title = cleanCodexTitleCandidate(nonEmptyStr(row.title ?? row.name ?? row.first_user_message) ?? "") ?? "Codex session";
+      sessions.push({
+        hostId: host.id, provider: "codex", sessionId: id, hostName: host.config.name,
+        workspacePath: workspaceLabelFromPath(nonEmptyStr(row.cwd)), title, model, models: model ? [model] : [],
+        parserVersion: PARSER_VERSION, turnCount: Math.max(1, turns),
+        inputTokens: tokensUsed, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: tokensUsed,
+        nativeCostUsd: null, startedAt: startedMs, lastActivityAt: updatedMs, sourceMtimeMs: updatedMs, sourceSize: tokensUsed,
+      });
+    }
+  } catch {
+    /* read-only SQLite fallback is best-effort */
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+  return skipped;
+}
+
 export function collectLocalCodexUsage(
   host: HostRow,
   cursors: UsageCursorMap,
+  options: { softDeadlineMs?: number } = {},
 ): HostCollectionResult {
   const codexHome = resolveLocalCodexHome(host.config.codexHome);
   const files = collectCodexRolloutRoots(codexHome);
   const sessions: UsageLedgerUpsert[] = [];
   const quotas: UsageQuotaUpsert[] = [];
+  const warnings: HostCollectionResult["warnings"] = [];
+  const deadline = Date.now() + (options.softDeadlineMs ?? CODEX_SOFT_DEADLINE_MS);
   let skippedUnchanged = 0;
 
   for (const file of files) {
+    if (Date.now() >= deadline) {
+      warnings.push({
+        hostId: host.id,
+        hostName: sanitizeUsageText(host.config.name, 80) || host.id,
+        code: "partial_scan",
+        message: "Local Codex usage scan hit soft deadline and flushed partial results",
+      });
+      break;
+    }
     const candidateId = extractCodexFilenameSessionId(file.fileName);
     const cursor = cursors[candidateId];
     if (cursor && cursor[0] === file.mtimeMs && cursor[1] === file.size) {
@@ -645,7 +746,11 @@ export function collectLocalCodexUsage(
     }
   }
 
-  return { sessions, quotas, skippedUnchanged, warnings: [] };
+  if (Date.now() < deadline) {
+    skippedUnchanged += collectCodexSqliteFallback(host, codexHome, cursors, sessions);
+  }
+
+  return { sessions, quotas, skippedUnchanged, warnings };
 }
 
 export function findLocalCodexLiveDetail(
