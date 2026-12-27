@@ -47,6 +47,7 @@ const MAX_ALIAS_HOPS = 3;
 const MAX_SPEED_HOSTS = 128;
 const SPEED_POSITIONS = new Set(["pill", "usage", "both", "hidden"]);
 const SPEED_REFRESH_SECONDS = new Set([3, 5, 10, 15, 30, 60]);
+const SPEED_TPS_MODES = new Set(["end_to_end", "post_ttft"]);
 const SUBSCRIPTION_PLAN_RE = /^(?:plus|pro|team|enterprise|business|edu|chatgpt|max)/i;
 const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
 
@@ -67,6 +68,7 @@ export function defaultUsageSpeedPanel(): UsageSpeedPanelConfig {
       quotaBurn: false,
     },
     refreshSec: 3,
+    tpsMode: "end_to_end",
   };
 }
 
@@ -304,7 +306,7 @@ function validateUsageSpeedPanel(
   if (!isPlainRecord(raw)) {
     return { ok: false, error: "speedPanel must be an object" };
   }
-  const allowed = new Set(["enabled", "position", "hostIds", "metrics", "refreshSec"]);
+  const allowed = new Set(["enabled", "position", "hostIds", "metrics", "refreshSec", "tpsMode"]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) {
       return { ok: false, error: `Unknown speedPanel field "${key}"` };
@@ -352,6 +354,10 @@ function validateUsageSpeedPanel(
   ) {
     return { ok: false, error: "speedPanel.refreshSec must be 3, 5, 10, 15, 30, or 60" };
   }
+  const rawTpsMode = raw.tpsMode === undefined || raw.tpsMode === null ? "end_to_end" : raw.tpsMode;
+  if (typeof rawTpsMode !== "string" || !SPEED_TPS_MODES.has(rawTpsMode)) {
+    return { ok: false, error: "speedPanel.tpsMode must be end_to_end or post_ttft" };
+  }
   return {
     ok: true,
     config: {
@@ -360,6 +366,7 @@ function validateUsageSpeedPanel(
       hostIds,
       metrics,
       refreshSec: raw.refreshSec as UsageSpeedPanelConfig["refreshSec"],
+      tpsMode: rawTpsMode as NonNullable<UsageSpeedPanelConfig["tpsMode"]>,
     },
   };
 }

@@ -40,7 +40,7 @@ test('#6 AgentSpeedPill keeps decaying TPS visible when idle and shows avgTps60s
   );
   assert.match(decayingHtml, /data-speed-active="false"/);
   assert.match(decayingHtml, /data-speed-mode="decaying"/);
-  assert.match(decayingHtml, /0 并发 · 12\.4 tok\/s/);
+  assert.match(decayingHtml, /刚完成 · 余波 · 12\.4 tok\/s/);
 
   const activeAvgHtml = renderToStaticMarkup(
     createElement(AgentSpeedPill, {

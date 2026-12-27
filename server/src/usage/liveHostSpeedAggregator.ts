@@ -11,9 +11,10 @@ import { recordSpeedEvent } from "./speedTracker.js";
 import type { UsageProviderId } from "./types.js";
 
 const POLL_INTERVAL_MS = 2_000;
-const ACTIVE_MTIME_WINDOW_MS = 20_000;
+const ACTIVE_MTIME_WINDOW_MS = 90_000;
 const ACTIVE_SESSION_MS = 15_000;
 const MAX_TAIL_READ_BYTES = 32 * 1024;
+const MAX_DISCOVERY_DIRS = 4_096;
 const STOP_GRACE_MS = 10_000;
 const REST_GRACE_MS = 15_000;
 const SSH_RETRY_BACKOFF_MS = 15_000;
@@ -49,12 +50,20 @@ export function buildRemoteSpeedTailScript(config: HostConfig): string {
 
 const REMOTE_SPEED_TAIL_BODY = String.raw`
 import base64, json, os, re, sys, time
+from datetime import datetime
 CFG = json.loads(base64.b64decode(CFG_B64).decode("utf-8"))
 UUID_RE = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', re.I)
-MAX_READ, MTIME_WIN, ACTIVE_WIN, POLL_SEC = 32768, 20.0, 15.0, 2.0
+MAX_READ, MAX_DIRS, MTIME_WIN, ACTIVE_WIN, POLL_SEC = 32768, 4096, 90.0, 15.0, 2.0
 
 def nint(v):
     return int(round(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+def iso_ms(v):
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return int(round(v * 1000 if v < 1e12 else v))
+    if not isinstance(v, str) or not v.strip(): return None
+    try: return int(round(datetime.fromisoformat(v.strip().replace("Z", "+00:00")).timestamp() * 1000))
+    except Exception: return None
 
 def vmodel(v):
     if not isinstance(v, str): return None
@@ -74,46 +83,66 @@ def codex_model(rec, pl):
         if m: return m
     return None
 
+def codex_item_chars(pl):
+    pt = str(pl.get("type") or "")
+    if pt == "agent_message" or (pt == "message" and pl.get("role") == "assistant"):
+        txt = pl.get("text") or pl.get("message") or pl.get("delta")
+        if isinstance(txt, str): return len(txt)
+        c = pl.get("content")
+        return sum(len(x.get("text") or x.get("output_text") or "") for x in c if isinstance(x, dict)) if isinstance(c, list) else (len(c) if isinstance(c, str) else 0)
+    if pt == "reasoning":
+        tot = len(pl.get("text") or pl.get("delta") or "")
+        for k in ("summary", "content"):
+            c = pl.get(k)
+            tot += len(c) if isinstance(c, str) else (sum(len(x.get("text") or "") for x in c if isinstance(x, dict)) if isinstance(c, list) else 0)
+        return tot
+    if pt in ("function_call", "custom_tool_call"):
+        a = pl.get("arguments") if pl.get("arguments") is not None else pl.get("input")
+        if isinstance(a, str): return len(a)
+        try: return len(json.dumps(a)) if a is not None else 0
+        except Exception: return 0
+    return 0
+
 def parse_lines(provider, lines, sid, model):
-    cum_out = cum_tot = None
-    d_out = d_tot = 0
-    by_msg = {}
+    cum_out = cum_tot = turn_out = turn_tot = None; d_out = d_tot = pending_est = est_total = 0
+    turn_started = first_out = last_out = turn_ended = None; saw_token = saw_start = saw_end = False; by_msg = {}
     for idx, line in enumerate(lines):
         s = line.strip()
         if not s or s[0] != "{": continue
         try: rec = json.loads(s)
         except Exception: continue
         if not isinstance(rec, dict): continue
+        ts = iso_ms(rec.get("timestamp"))
         if provider == "codex":
-            pl = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
-            rt, pt = str(rec.get("type") or ""), str(pl.get("type") or "")
-            model = codex_model(rec, pl) or model
-            if (rt == "session_meta" or pt == "session_meta") and isinstance(pl.get("id"), str) and pl["id"].strip():
-                sid = pl["id"].strip()
+            pl = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}; ts = ts or iso_ms(pl.get("timestamp"))
+            rt, pt = str(rec.get("type") or ""), str(pl.get("type") or ""); model = codex_model(rec, pl) or model
+            if (rt == "session_meta" or pt == "session_meta") and isinstance(pl.get("id"), str) and pl["id"].strip(): sid = pl["id"].strip()
+            if pt in ("task_started", "turn_started") or rt in ("task_started", "turn_started"):
+                turn_started = ts or turn_started; turn_ended = first_out = last_out = None; pending_est = est_total = 0; saw_start = True; saw_end = False
+            elif pt in ("task_complete", "turn_aborted", "turn_completed") or rt == "task_complete":
+                turn_ended = ts or turn_ended; saw_end = True
+            elif rt == "response_item":
+                ch = codex_item_chars(pl)
+                if ch > 0:
+                    est = max(1, (ch + 3) // 4); pending_est += est; est_total += est
+                    if ts is not None: first_out = ts if first_out is None else first_out; last_out = ts if last_out is None else max(last_out, ts)
             if pt in ("token_count", "token_usage_record") or rt == "token_usage_record":
-                info = pl.get("info") if isinstance(pl.get("info"), dict) else None
-                tu = None
-                if pt == "token_usage_record" or rt == "token_usage_record":
-                    for k in ("thread_token_usage", "turn_token_usage", "usage"):
-                        if isinstance(pl.get(k), dict): tu = pl[k]; break
-                elif info and isinstance(info.get("total_token_usage"), dict):
-                    tu = info["total_token_usage"]
-                else:
-                    for k in ("thread_token_usage", "turn_token_usage", "usage"):
-                        if isinstance(pl.get(k), dict): tu = pl[k]; break
-                if tu is not None:
-                    co, ct = nint(tu.get("output_tokens")), nint(tu.get("total_tokens"))
-                    if co is not None: cum_out = co
-                    if ct is not None: cum_tot = ct
+                info = pl.get("info") if isinstance(pl.get("info"), dict) else {}; is_rec = pt == "token_usage_record" or rt == "token_usage_record"
+                cu = (pl.get("thread_token_usage") if isinstance(pl.get("thread_token_usage"), dict) else None) if is_rec else ((info.get("total_token_usage") if isinstance(info.get("total_token_usage"), dict) else None) or (pl.get("thread_token_usage") if isinstance(pl.get("thread_token_usage"), dict) else None))
+                tu = (info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else None) or (pl.get("turn_token_usage") if isinstance(pl.get("turn_token_usage"), dict) else None) or (pl.get("usage") if isinstance(pl.get("usage"), dict) else None)
+                if cu is not None: cum_out = nint(cu.get("output_tokens")) if nint(cu.get("output_tokens")) is not None else cum_out; cum_tot = nint(cu.get("total_tokens")) if nint(cu.get("total_tokens")) is not None else cum_tot
+                if tu is not None: turn_out = nint(tu.get("output_tokens")) if nint(tu.get("output_tokens")) is not None else turn_out; turn_tot = nint(tu.get("total_tokens")) if nint(tu.get("total_tokens")) is not None else turn_tot
+                if cu is not None or tu is not None:
+                    saw_token = True; pending_est = 0
+                    if ts is not None: first_out = ts if first_out is None else first_out; last_out = ts if last_out is None else max(last_out, ts)
         elif provider == "claude-code":
-            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
-            model = vmodel(msg.get("model") or rec.get("model")) or model
+            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}; model = vmodel(msg.get("model") or rec.get("model")) or model
             u = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
             if u:
-                mid = str(msg.get("id") or rec.get("requestId") or idx)
                 ot = nint(u.get("output_tokens")) or 0
                 tt = (nint(u.get("input_tokens")) or 0) + (nint(u.get("cache_read_input_tokens")) or 0) + (nint(u.get("cache_creation_input_tokens")) or 0) + ot
-                by_msg[mid] = (ot, tt)
+                by_msg[str(msg.get("id") or rec.get("requestId") or idx)] = (ot, tt)
+                if ts is not None and ot > 0: first_out = ts if first_out is None else first_out; last_out = ts if last_out is None else max(last_out, ts)
         else:
             model = vmodel(rec.get("model") or rec.get("model_name")) or model
             ot = nint(rec.get("output_tokens") if rec.get("output_tokens") is not None else rec.get("outputTokens")) or 0
@@ -121,9 +150,22 @@ def parse_lines(provider, lines, sid, model):
             cr = nint(rec.get("cache_read_tokens") if rec.get("cache_read_tokens") is not None else rec.get("cached_input_tokens")) or 0
             tt = nint(rec.get("total_tokens") if rec.get("total_tokens") is not None else rec.get("totalTokens")) or 0
             d_out += ot; d_tot += max(tt, it + cr + ot)
-    if provider == "claude-code":
-        d_out = sum(v[0] for v in by_msg.values()); d_tot = sum(v[1] for v in by_msg.values())
-    return sid, model, cum_out, cum_tot, d_out, d_tot
+            if ts is not None and ot > 0: first_out = ts if first_out is None else first_out; last_out = ts if last_out is None else max(last_out, ts)
+    if provider == "claude-code": d_out = sum(v[0] for v in by_msg.values()); d_tot = sum(v[1] for v in by_msg.values())
+    return {"sid": sid, "model": model, "cum_out": cum_out, "cum_tot": cum_tot, "turn_out": turn_out, "turn_tot": turn_tot, "d_out": d_out, "d_tot": d_tot, "saw_token": saw_token, "pending_est": pending_est, "est_total": est_total, "turn_started": turn_started, "first_out": first_out, "last_out": last_out, "turn_ended": turn_ended, "saw_start": saw_start, "saw_end": saw_end}
+
+def reconcile_codex(prev, p):
+    if p["saw_start"] and not p["saw_token"]: prev["est_pending"] = 0
+    if p["saw_token"]:
+        if prev["seeded"] and p["cum_out"] is not None and prev["cum_out"] is not None:
+            ao = max(0, p["cum_out"] - prev["cum_out"])
+            at = max(ao, p["cum_tot"] - prev["cum_tot"]) if p["cum_tot"] is not None and prev["cum_tot"] is not None else ao
+        else: ao = p["turn_out"] or 0; at = max(ao, p["turn_tot"] or 0)
+        ro = max(0, ao - prev["est_pending"]); rt = max(ro, at - prev["est_pending"]); prev["est_pending"] = p["pending_est"]
+        if p["cum_out"] is not None: prev["cum_out"] = p["cum_out"]; prev["seeded"] = True
+        if p["cum_tot"] is not None: prev["cum_tot"] = p["cum_tot"]
+        return ro + p["pending_est"], rt + p["pending_est"]
+    prev["est_pending"] += p["est_total"]; return p["est_total"], p["est_total"]
 
 def discover(codex_home, claude_home, agy_brain, cutoff):
     found = []
@@ -149,7 +191,8 @@ def discover(codex_home, claude_home, agy_brain, cutoff):
     croot = claude_home if os.path.basename(claude_home).lower() == "projects" else os.path.join(claude_home, "projects")
     try:
         with os.scandir(croot) as projs:
-            for p in projs:
+            for idx, p in enumerate(projs):
+                if idx >= MAX_DIRS: break
                 try:
                     if p.is_symlink() or not p.is_dir(follow_symlinks=False): continue
                     with os.scandir(p.path) as files:
@@ -163,7 +206,8 @@ def discover(codex_home, claude_home, agy_brain, cutoff):
     except OSError: pass
     try:
         with os.scandir(agy_brain) as convs:
-            for c in convs:
+            for idx, c in enumerate(convs):
+                if idx >= MAX_DIRS: break
                 try:
                     if c.is_symlink() or not c.is_dir(follow_symlinks=False): continue
                     for fn in ("transcript_full.jsonl", "transcript.jsonl"):
@@ -187,31 +231,44 @@ def read_tail(fp, start, end):
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n"); sys.stdout.flush()
 
+def process_file(state, prov, fp, sid, size, mtime, now):
+    prev = state.get(fp); active = mtime >= (now - ACTIVE_WIN)
+    if prev is None or size < prev["offset"]:
+        p = parse_lines(prov, read_tail(fp, 0, size), sid, None); active = False if p["saw_end"] else active
+        state[fp] = {"prov": prov, "offset": size, "mtime": mtime, "last_act": now if active else mtime, "sid": p["sid"], "model": p["model"], "active": active, "seeded": p["cum_out"] is not None, "cum_out": p["cum_out"], "cum_tot": p["cum_tot"], "est_pending": 0}
+        msg = {"provider": prov, "sessionId": p["sid"], "model": p["model"], "seedBaseline": True, "active": active, "timestamp": int(now * 1000)}
+        if prov == "codex": msg["cumulativeOutputTokens"] = p["cum_out"]; msg["cumulativeTotalTokens"] = p["cum_tot"]
+        for k, f in (("turnStartedAt", "turn_started"), ("turnEndedAt", "turn_ended")):
+            if p[f]: msg[k] = p[f]
+        emit(msg)
+    elif size > prev["offset"]:
+        p = parse_lines(prov, read_tail(fp, prev["offset"], size), prev["sid"], prev["model"]); nxt = not p["saw_end"]
+        prev.update({"offset": size, "mtime": max(prev["mtime"], mtime), "last_act": now, "sid": p["sid"], "model": p["model"], "active": nxt})
+        msg = {"provider": prov, "sessionId": p["sid"], "model": p["model"], "active": nxt, "timestamp": int(now * 1000)}
+        do, dt = reconcile_codex(prev, p) if prov == "codex" else (p["d_out"], p["d_tot"])
+        msg["deltaOutputTokens"] = do; msg["deltaTotalTokens"] = dt
+        for k, f in (("turnStartedAt", "turn_started"), ("firstOutputAt", "first_out"), ("lastOutputAt", "last_out"), ("turnEndedAt", "turn_ended")):
+            if p[f]: msg[k] = p[f]
+        emit(msg)
+    elif prev["active"] and max(mtime, prev["last_act"]) < (now - ACTIVE_WIN):
+        prev["active"] = False; emit({"provider": prov, "sessionId": prev["sid"], "model": prev["model"], "active": False, "timestamp": int(now * 1000)})
+
 def main():
     ch, cl, ab = os.path.expanduser(CFG.get("codexHome") or "~/.codex"), os.path.expanduser(CFG.get("claudeHome") or "~/.claude"), os.path.expanduser(CFG.get("agyBrain") or "~/.gemini/antigravity-cli/brain")
     state = {}
     while True:
-        now = time.time(); cutoff = now - MTIME_WIN; seen = set()
-        for prov, fp, sid, size, mtime in discover(ch, cl, ab, cutoff):
-            seen.add(fp); prev = state.get(fp); active = mtime >= (now - ACTIVE_WIN)
-            if prev is None or size < prev["offset"]:
-                rsid, model, co, ct, _, _ = parse_lines(prov, read_tail(fp, 0, size), sid, None)
-                state[fp] = {"offset": size, "mtime": mtime, "sid": rsid, "model": model, "active": active}
-                msg = {"provider": prov, "sessionId": rsid, "model": model, "seedBaseline": True, "active": active, "timestamp": int(now * 1000)}
-                if prov == "codex": msg["cumulativeOutputTokens"] = co; msg["cumulativeTotalTokens"] = ct
-                emit(msg)
-            elif size > prev["offset"]:
-                rsid, model, co, ct, d_out, d_tot = parse_lines(prov, read_tail(fp, prev["offset"], size), prev["sid"], prev["model"])
-                prev.update({"offset": size, "mtime": mtime, "sid": rsid, "model": model, "active": True})
-                msg = {"provider": prov, "sessionId": rsid, "model": model, "active": True, "timestamp": int(now * 1000)}
-                if prov == "codex": msg["cumulativeOutputTokens"] = co; msg["cumulativeTotalTokens"] = ct
-                else: msg["deltaOutputTokens"] = d_out; msg["deltaTotalTokens"] = d_tot
-                emit(msg)
-            elif prev["active"] and not active:
-                prev["active"] = False
-                emit({"provider": prov, "sessionId": prev["sid"], "model": prev["model"], "active": False, "timestamp": int(now * 1000)})
+        now = time.time(); seen = set()
+        for prov, fp, sid, size, mtime in discover(ch, cl, ab, now - MTIME_WIN): seen.add(fp); process_file(state, prov, fp, sid, size, mtime, now)
         for fp in list(state.keys()):
-            if fp not in seen and state[fp]["mtime"] < (now - 300.0): del state[fp]
+            if fp in seen: continue
+            prev = state[fp]
+            if max(prev["mtime"], prev["last_act"]) < (now - 300.0): del state[fp]; continue
+            try:
+                if os.path.islink(fp): del state[fp]; continue
+                st = os.lstat(fp); process_file(state, prev["prov"], fp, prev["sid"], st.st_size, st.st_mtime, now)
+            except OSError:
+                if prev["active"]: prev["active"] = False; emit({"provider": prev["prov"], "sessionId": prev["sid"], "model": prev["model"], "active": False, "timestamp": int(now * 1000)})
+                del state[fp]
         time.sleep(POLL_SEC)
 
 if __name__ == "__main__":
@@ -219,12 +276,23 @@ if __name__ == "__main__":
     except (BrokenPipeError, KeyboardInterrupt, OSError): sys.exit(0)
 `;
 
-interface LocalTailCursor { offset: number; mtimeMs: number; sessionId: string; model: string | null; provider: UsageProviderId; active: boolean; }
+interface LocalTailCursor {
+  filePath: string; userId: string; hostId: string; hostName: string;
+  offset: number; mtimeMs: number; lastActivityAt: number;
+  sessionId: string; model: string | null; provider: UsageProviderId; active: boolean;
+  baselineSeeded: boolean; lastCumOut: number | null; lastCumTot: number | null; estimatedPendingOut: number;
+}
 interface DiscoveredLocalFile { provider: UsageProviderId; filePath: string; sessionId: string; size: number; mtimeMs: number; }
 interface RemoteTailEntry { key: string; userId: string; host: HostRow; child: ChildProcess | null; carry: string; retryAfter: number; stopped: boolean; }
 
 const asRec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const nInt = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+const isoMs = (v: unknown): number | null => {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.round(v < 1e12 ? v * 1000 : v);
+  if (typeof v !== "string" || !v.trim()) return null;
+  const ms = Date.parse(v.trim());
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : null;
+};
 const vModel = (v: unknown): string | null => {
   if (typeof v !== "string") return null;
   const s = v.trim();
@@ -244,63 +312,117 @@ function codexModelFromRecord(rec: Record<string, unknown>, pl: Record<string, u
   );
 }
 
-function parseTailLines(provider: UsageProviderId, lines: string[], curSid: string, curModel: string | null) {
-  let sessionId = curSid;
-  let model = curModel;
-  let cumOut: number | null = null;
-  let cumTot: number | null = null;
-  let deltaOut = 0;
-  let deltaTot = 0;
-  const byMsg = new Map<string, [number, number]>();
+function codexResponseItemChars(pl: Record<string, unknown>): number {
+  const pt = String(pl.type ?? "");
+  if (pt === "agent_message" || (pt === "message" && pl.role === "assistant")) {
+    const direct = pl.text ?? pl.message ?? pl.delta;
+    if (typeof direct === "string") return direct.length;
+    if (typeof pl.content === "string") return pl.content.length;
+    if (Array.isArray(pl.content)) {
+      return pl.content.reduce((sum: number, item) => {
+        const rec = asRec(item);
+        const s = typeof rec?.text === "string" ? rec.text : typeof rec?.output_text === "string" ? rec.output_text : "";
+        return sum + s.length;
+      }, 0);
+    }
+    return 0;
+  }
+  if (pt === "reasoning") {
+    let total = typeof pl.text === "string" ? pl.text.length : typeof pl.delta === "string" ? pl.delta.length : 0;
+    for (const k of ["summary", "content"] as const) {
+      const val = pl[k];
+      if (typeof val === "string") total += val.length;
+      else if (Array.isArray(val)) total += val.reduce((sum: number, item) => sum + (typeof asRec(item)?.text === "string" ? (asRec(item)!.text as string).length : 0), 0);
+    }
+    return total;
+  }
+  if (pt === "function_call" || pt === "custom_tool_call") {
+    const arg = pl.arguments ?? pl.input;
+    if (typeof arg === "string") return arg.length;
+    if (arg !== undefined && arg !== null) try { return JSON.stringify(arg).length; } catch { return 0; }
+  }
+  return 0;
+}
 
+interface ParsedTailResult {
+  sessionId: string; model: string | null; cumOut: number | null; cumTot: number | null;
+  turnOut: number | null; turnTot: number | null; deltaOut: number; deltaTot: number;
+  sawTokenCount: boolean; pendingEstOut: number; estTotalOut: number;
+  turnStartedAt: number | null; firstOutputAt: number | null; lastOutputAt: number | null;
+  turnEndedAt: number | null; sawTurnStart: boolean; sawTurnEnd: boolean;
+}
+
+export function parseTailLines(provider: UsageProviderId, lines: string[], curSid: string, curModel: string | null): ParsedTailResult {
+  let sessionId = curSid; let model = curModel; let cumOut: number | null = null; let cumTot: number | null = null;
+  let turnOut: number | null = null; let turnTot: number | null = null; let deltaOut = 0; let deltaTot = 0;
+  let sawTokenCount = false; let pendingEstOut = 0; let estTotalOut = 0;
+  let turnStartedAt: number | null = null; let firstOutputAt: number | null = null;
+  let lastOutputAt: number | null = null; let turnEndedAt: number | null = null;
+  let sawTurnStart = false; let sawTurnEnd = false;
+  const byMsg = new Map<string, [number, number]>();
+  const markOutTs = (ts: number | null) => {
+    if (ts === null) return;
+    if (firstOutputAt === null) firstOutputAt = ts;
+    lastOutputAt = lastOutputAt === null ? ts : Math.max(lastOutputAt, ts);
+  };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!.trim();
     if (!line || line[0] !== "{") continue;
     let rec: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(line);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      rec = parsed as Record<string, unknown>;
-    } catch { continue; }
+    try { const parsed = JSON.parse(line); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue; rec = parsed as Record<string, unknown>; } catch { continue; }
+    let ts = isoMs(rec.timestamp);
     if (provider === "codex") {
-      const pl = asRec(rec.payload) ?? {};
-      const rt = String(rec.type ?? "");
-      const pt = String(pl.type ?? "");
+      const pl = asRec(rec.payload) ?? {}; ts = ts ?? isoMs(pl.timestamp);
+      const rt = String(rec.type ?? ""); const pt = String(pl.type ?? "");
       model = codexModelFromRecord(rec, pl) ?? model;
       if ((rt === "session_meta" || pt === "session_meta") && typeof pl.id === "string" && pl.id.trim()) sessionId = pl.id.trim();
+      if (pt === "task_started" || pt === "turn_started" || rt === "task_started" || rt === "turn_started") {
+        turnStartedAt = ts ?? turnStartedAt; turnEndedAt = null; firstOutputAt = null; lastOutputAt = null;
+        pendingEstOut = 0; estTotalOut = 0; sawTurnStart = true; sawTurnEnd = false;
+      } else if (pt === "task_complete" || pt === "turn_aborted" || pt === "turn_completed" || rt === "task_complete") {
+        turnEndedAt = ts ?? turnEndedAt; sawTurnEnd = true;
+      } else if (rt === "response_item") {
+        const chars = codexResponseItemChars(pl);
+        if (chars > 0) { const est = Math.max(1, Math.ceil(chars / 4)); pendingEstOut += est; estTotalOut += est; markOutTs(ts); }
+      }
       if (pt === "token_count" || pt === "token_usage_record" || rt === "token_usage_record") {
-        const isRec = rt === "token_usage_record" || pt === "token_usage_record";
-        const u = isRec
-          ? asRec(pl.thread_token_usage) ?? asRec(pl.turn_token_usage) ?? asRec(pl.usage)
-          : asRec(asRec(pl.info)?.total_token_usage) ?? asRec(pl.thread_token_usage) ?? asRec(pl.turn_token_usage) ?? asRec(pl.usage);
-        if (u) {
-          cumOut = nInt(u.output_tokens) ?? cumOut;
-          cumTot = nInt(u.total_tokens) ?? cumTot;
-        }
+        const isRec = rt === "token_usage_record" || pt === "token_usage_record"; const info = asRec(pl.info);
+        const cu = isRec ? asRec(pl.thread_token_usage) : asRec(info?.total_token_usage) ?? asRec(pl.thread_token_usage);
+        const tu = asRec(info?.last_token_usage) ?? asRec(pl.turn_token_usage) ?? asRec(pl.usage);
+        if (cu) { cumOut = nInt(cu.output_tokens) ?? cumOut; cumTot = nInt(cu.total_tokens) ?? cumTot; }
+        if (tu) { turnOut = nInt(tu.output_tokens) ?? turnOut; turnTot = nInt(tu.total_tokens) ?? turnTot; }
+        if (cu || tu) { sawTokenCount = true; pendingEstOut = 0; markOutTs(ts); }
       }
     } else if (provider === "claude-code") {
-      const msg = asRec(rec.message) ?? {};
-      model = vModel(msg.model ?? rec.model) ?? model;
-      const u = asRec(msg.usage);
+      const msg = asRec(rec.message) ?? {}; model = vModel(msg.model ?? rec.model) ?? model; const u = asRec(msg.usage);
       if (u) {
         const outTok = nInt(u.output_tokens) ?? 0;
         const totTok = (nInt(u.input_tokens) ?? 0) + (nInt(u.cache_read_input_tokens) ?? 0) + (nInt(u.cache_creation_input_tokens) ?? 0) + outTok;
         byMsg.set(String(msg.id ?? rec.requestId ?? `l:${i}`), [outTok, totTok]);
+        if (outTok > 0) markOutTs(ts);
       }
     } else {
       model = vModel(rec.model ?? rec.model_name) ?? model;
-      const outTok = nInt(rec.output_tokens ?? rec.outputTokens) ?? 0;
-      const inTok = nInt(rec.input_tokens ?? rec.inputTokens) ?? 0;
-      const crTok = nInt(rec.cache_read_tokens ?? rec.cached_input_tokens) ?? 0;
-      const totTok = nInt(rec.total_tokens ?? rec.totalTokens) ?? 0;
-      deltaOut += outTok;
-      deltaTot += Math.max(totTok, inTok + crTok + outTok);
+      const outTok = nInt(rec.output_tokens ?? rec.outputTokens) ?? 0; const inTok = nInt(rec.input_tokens ?? rec.inputTokens) ?? 0;
+      const crTok = nInt(rec.cache_read_tokens ?? rec.cached_input_tokens) ?? 0; const totTok = nInt(rec.total_tokens ?? rec.totalTokens) ?? 0;
+      deltaOut += outTok; deltaTot += Math.max(totTok, inTok + crTok + outTok);
+      if (outTok > 0) markOutTs(ts);
     }
   }
-  if (provider === "claude-code") {
-    for (const [o, t] of byMsg.values()) { deltaOut += o; deltaTot += t; }
-  }
-  return { sessionId, model, cumOut, cumTot, deltaOut, deltaTot };
+  if (provider === "claude-code") for (const [o, t] of byMsg.values()) { deltaOut += o; deltaTot += t; }
+  return { sessionId, model, cumOut, cumTot, turnOut, turnTot, deltaOut, deltaTot, sawTokenCount, pendingEstOut, estTotalOut, turnStartedAt, firstOutputAt, lastOutputAt, turnEndedAt, sawTurnStart, sawTurnEnd };
+}
+
+function reconcileCodexCursor(cursor: LocalTailCursor, parsed: ParsedTailResult): { deltaOut: number; deltaTot: number } {
+  if (parsed.sawTurnStart && !parsed.sawTokenCount) cursor.estimatedPendingOut = 0;
+  if (!parsed.sawTokenCount) { cursor.estimatedPendingOut += parsed.estTotalOut; return { deltaOut: parsed.estTotalOut, deltaTot: parsed.estTotalOut }; }
+  const authOut = cursor.baselineSeeded && parsed.cumOut !== null && cursor.lastCumOut !== null ? Math.max(0, parsed.cumOut - cursor.lastCumOut) : (parsed.turnOut ?? 0);
+  const authTot = cursor.baselineSeeded && parsed.cumTot !== null && cursor.lastCumTot !== null ? Math.max(authOut, parsed.cumTot - cursor.lastCumTot) : Math.max(authOut, parsed.turnTot ?? 0);
+  const remOut = Math.max(0, authOut - cursor.estimatedPendingOut); const remTot = Math.max(remOut, authTot - cursor.estimatedPendingOut);
+  cursor.estimatedPendingOut = parsed.pendingEstOut;
+  if (parsed.cumOut !== null) { cursor.lastCumOut = parsed.cumOut; cursor.baselineSeeded = true; }
+  if (parsed.cumTot !== null) cursor.lastCumTot = parsed.cumTot;
+  return { deltaOut: remOut + parsed.pendingEstOut, deltaTot: remTot + parsed.pendingEstOut };
 }
 
 function readTailLines(filePath: string, start: number, end: number): string[] {
@@ -354,7 +476,7 @@ function discoverLocalRecentFiles(host: HostRow, cutoffMs: number, agyBrainOverr
 
   const claudeRoot = path.basename(claudeHome).toLowerCase() === "projects" ? claudeHome : path.join(claudeHome, "projects");
   try {
-    for (const proj of fs.readdirSync(claudeRoot, { withFileTypes: true }).slice(0, 64)) {
+    for (const proj of fs.readdirSync(claudeRoot, { withFileTypes: true }).slice(0, MAX_DISCOVERY_DIRS)) {
       if (proj.isSymbolicLink() || !proj.isDirectory()) continue;
       let files: fs.Dirent[];
       try { files = fs.readdirSync(path.join(claudeRoot, proj.name), { withFileTypes: true }); } catch { continue; }
@@ -372,7 +494,7 @@ function discoverLocalRecentFiles(host: HostRow, cutoffMs: number, agyBrainOverr
   } catch { /* absent */ }
 
   try {
-    for (const conv of fs.readdirSync(agyBrain, { withFileTypes: true }).slice(0, 64)) {
+    for (const conv of fs.readdirSync(agyBrain, { withFileTypes: true }).slice(0, MAX_DISCOVERY_DIRS)) {
       if (conv.isSymbolicLink() || !conv.isDirectory()) continue;
       for (const name of ["transcript_full.jsonl", "transcript.jsonl"]) {
         const full = path.join(agyBrain, conv.name, ".system_generated", "logs", name);
@@ -528,6 +650,8 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
                 deltaTotalTokens: nInt(obj.deltaTotalTokens) ?? undefined,
                 cumulativeOutputTokens: nInt(obj.cumulativeOutputTokens), cumulativeTotalTokens: nInt(obj.cumulativeTotalTokens),
                 seedBaseline: obj.seedBaseline === true, active: typeof obj.active === "boolean" ? obj.active : undefined,
+                turnStartedAt: nInt(obj.turnStartedAt), firstOutputAt: nInt(obj.firstOutputAt),
+                lastOutputAt: nInt(obj.lastOutputAt), turnEndedAt: nInt(obj.turnEndedAt),
                 timestamp: nInt(obj.timestamp) ?? nowFn(),
               });
             }
@@ -541,32 +665,46 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
     try { child.stdin?.end(buildRemoteSpeedTailScript(host.config), "utf8"); } catch { /* exited */ }
   };
 
+  const processLocalFile = (userId: string, host: HostRow, file: DiscoveredLocalFile, now: number): void => {
+    const key = `${userId}:${host.id}:${file.filePath}`; const prev = localCursors.get(key); const isActive = file.mtimeMs >= now - ACTIVE_SESSION_MS;
+    if (!prev || file.size < prev.offset) {
+      const parsed = parseTailLines(file.provider, readTailLines(file.filePath, 0, file.size), file.sessionId, null);
+      const seedActive = parsed.sawTurnEnd ? false : isActive;
+      recordSpeedEvent({ userId, hostId: host.id, hostName: host.config.name, provider: file.provider, sessionId: parsed.sessionId, model: parsed.model, ...(file.provider === "codex" ? { cumulativeOutputTokens: parsed.cumOut, cumulativeTotalTokens: parsed.cumTot } : {}), seedBaseline: true, active: seedActive, turnStartedAt: parsed.turnStartedAt, turnEndedAt: parsed.turnEndedAt, timestamp: now });
+      localCursors.set(key, { filePath: file.filePath, userId, hostId: host.id, hostName: host.config.name, offset: file.size, mtimeMs: file.mtimeMs, lastActivityAt: seedActive ? now : file.mtimeMs, sessionId: parsed.sessionId, model: parsed.model, provider: file.provider, active: seedActive, baselineSeeded: parsed.cumOut !== null, lastCumOut: parsed.cumOut, lastCumTot: parsed.cumTot, estimatedPendingOut: 0 });
+    } else if (file.size > prev.offset) {
+      const parsed = parseTailLines(file.provider, readTailLines(file.filePath, prev.offset, file.size), prev.sessionId, prev.model);
+      const nextActive = !parsed.sawTurnEnd;
+      const deltas = file.provider === "codex" ? reconcileCodexCursor(prev, parsed) : { deltaOut: parsed.deltaOut, deltaTot: parsed.deltaTot };
+      recordSpeedEvent({ userId, hostId: host.id, hostName: host.config.name, provider: file.provider, sessionId: parsed.sessionId, model: parsed.model, deltaOutputTokens: deltas.deltaOut, deltaTotalTokens: deltas.deltaTot, active: nextActive, turnStartedAt: parsed.turnStartedAt, firstOutputAt: parsed.firstOutputAt, lastOutputAt: parsed.lastOutputAt, turnEndedAt: parsed.turnEndedAt, timestamp: now });
+      prev.sessionId = parsed.sessionId; prev.model = parsed.model; prev.offset = file.size; prev.mtimeMs = Math.max(prev.mtimeMs, file.mtimeMs); prev.lastActivityAt = now; prev.active = nextActive;
+    } else if (prev.active && Math.max(file.mtimeMs, prev.lastActivityAt) < now - ACTIVE_SESSION_MS) {
+      prev.active = false;
+      recordSpeedEvent({ userId, hostId: host.id, hostName: host.config.name, provider: prev.provider, sessionId: prev.sessionId, model: prev.model, active: false, timestamp: now });
+    }
+  };
+
   const pollLocalHost = (userId: string, host: HostRow, now: number, seenKeys: Set<string>): void => {
     for (const file of discoverLocalRecentFiles(host, now - ACTIVE_MTIME_WINDOW_MS, deps.agyBrainDir)) {
       const key = `${userId}:${host.id}:${file.filePath}`;
-      seenKeys.add(key);
-      const prev = localCursors.get(key);
-      const isActive = file.mtimeMs >= now - ACTIVE_SESSION_MS;
-      if (!prev || file.size < prev.offset) {
-        const parsed = parseTailLines(file.provider, readTailLines(file.filePath, 0, file.size), file.sessionId, null);
-        recordSpeedEvent({
-          userId, hostId: host.id, hostName: host.config.name, provider: file.provider, sessionId: parsed.sessionId, model: parsed.model,
-          ...(file.provider === "codex" ? { cumulativeOutputTokens: parsed.cumOut, cumulativeTotalTokens: parsed.cumTot } : {}),
-          seedBaseline: true, active: isActive, timestamp: now,
-        });
-        localCursors.set(key, { offset: file.size, mtimeMs: file.mtimeMs, sessionId: parsed.sessionId, model: parsed.model, provider: file.provider, active: isActive });
-      } else if (file.size > prev.offset) {
-        const parsed = parseTailLines(file.provider, readTailLines(file.filePath, prev.offset, file.size), prev.sessionId, prev.model);
-        recordSpeedEvent({
-          userId, hostId: host.id, hostName: host.config.name, provider: file.provider, sessionId: parsed.sessionId, model: parsed.model,
-          ...(file.provider === "codex" ? { cumulativeOutputTokens: parsed.cumOut, cumulativeTotalTokens: parsed.cumTot } : { deltaOutputTokens: parsed.deltaOut, deltaTotalTokens: parsed.deltaTot }),
-          active: true, timestamp: now,
-        });
-        prev.sessionId = parsed.sessionId; prev.model = parsed.model; prev.offset = file.size; prev.mtimeMs = file.mtimeMs; prev.active = true;
-      } else if (prev.active && !isActive) {
-        prev.active = false;
-        recordSpeedEvent({ userId, hostId: host.id, hostName: host.config.name, provider: prev.provider, sessionId: prev.sessionId, model: prev.model, active: false, timestamp: now });
+      seenKeys.add(key); processLocalFile(userId, host, file, now);
+    }
+    const deactivate = (key: string, cursor: LocalTailCursor) => {
+      if (cursor.active) {
+        cursor.active = false;
+        recordSpeedEvent({ userId, hostId: host.id, hostName: host.config.name, provider: cursor.provider, sessionId: cursor.sessionId, model: cursor.model, active: false, timestamp: now });
       }
+      localCursors.delete(key);
+    };
+    // Re-stat existing cursors even when NTFS delays mtimeMs flush so appended bytes are read immediately.
+    for (const [key, cursor] of localCursors.entries()) {
+      if (cursor.userId !== userId || cursor.hostId !== host.id || seenKeys.has(key) || now - Math.max(cursor.mtimeMs, cursor.lastActivityAt) > MAX_CURSOR_AGE_MS) continue;
+      try {
+        const st = fs.lstatSync(cursor.filePath);
+        if (st.isSymbolicLink() || !st.isFile()) { deactivate(key, cursor); continue; }
+        seenKeys.add(key);
+        processLocalFile(userId, host, { provider: cursor.provider, filePath: cursor.filePath, sessionId: cursor.sessionId, size: st.size, mtimeMs: Math.round(st.mtimeMs) }, now);
+      } catch { deactivate(key, cursor); }
     }
   };
 
@@ -589,7 +727,7 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
         }
       }
     }
-    for (const [key, cursor] of localCursors.entries()) if (!seenLocalKeys.has(key) && now - cursor.mtimeMs > MAX_CURSOR_AGE_MS) localCursors.delete(key);
+    for (const [key, cursor] of localCursors.entries()) if (!seenLocalKeys.has(key) && now - Math.max(cursor.mtimeMs, cursor.lastActivityAt) > MAX_CURSOR_AGE_MS) localCursors.delete(key);
     for (const [key, entry] of remoteTails.entries()) if (!activeRemoteKeys.has(key)) { killRemoteEntry(entry); remoteTails.delete(key); }
   };
 

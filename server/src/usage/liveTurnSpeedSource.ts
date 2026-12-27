@@ -88,26 +88,39 @@ function extractDeltaText(method: string, params: Record<string, unknown>): stri
 
 function extractTokenUsage(
   params: Record<string, unknown>,
-): { outputTokens: number | null; totalTokens: number | null } | null {
-  const containers = [
-    asRecord(params.tokenUsage),
-    asRecord(asRecord(params.tokenUsage)?.total),
-    asRecord(asRecord(params.tokenUsage)?.last),
-    asRecord(params.usage),
-    asRecord(asRecord(params.info)?.total_token_usage),
-    asRecord(asRecord(params.info)?.last_token_usage),
-  ];
-  for (const box of containers) {
-    if (!box) continue;
+): {
+  outputTokens: number | null;
+  totalTokens: number | null;
+  perTurnOutputTokens: number | null;
+  perTurnTotalTokens: number | null;
+} | null {
+  const tokenUsage = asRecord(params.tokenUsage);
+  const info = asRecord(params.info);
+  const readPair = (box: Record<string, unknown> | null) => {
+    if (!box) return null;
     const rawOut = box.outputTokens ?? box.output_tokens ?? box.completion_tokens;
     const rawTot = box.totalTokens ?? box.total_tokens;
-    const outNum = typeof rawOut === "number" && Number.isFinite(rawOut) ? rawOut : null;
-    const totNum = typeof rawTot === "number" && Number.isFinite(rawTot) ? rawTot : null;
-    if (outNum !== null || totNum !== null) {
-      return { outputTokens: outNum, totalTokens: totNum };
-    }
-  }
-  return null;
+    const outNum = typeof rawOut === "number" && Number.isFinite(rawOut) && rawOut >= 0 ? rawOut : null;
+    const totNum = typeof rawTot === "number" && Number.isFinite(rawTot) && rawTot >= 0 ? rawTot : null;
+    return outNum !== null || totNum !== null ? { outNum, totNum } : null;
+  };
+  const cumPair =
+    readPair(asRecord(tokenUsage?.total)) ??
+    readPair(asRecord(info?.total_token_usage)) ??
+    readPair(asRecord(params.total_token_usage)) ??
+    readPair(tokenUsage) ??
+    readPair(asRecord(params.usage));
+  const lastPair =
+    readPair(asRecord(tokenUsage?.last)) ??
+    readPair(asRecord(info?.last_token_usage)) ??
+    readPair(asRecord(params.last_token_usage));
+  if (!cumPair && !lastPair) return null;
+  return {
+    outputTokens: cumPair?.outNum ?? null,
+    totalTokens: cumPair?.totNum ?? null,
+    perTurnOutputTokens: lastPair?.outNum ?? null,
+    perTurnTotalTokens: lastPair?.totNum ?? null,
+  };
 }
 
 function isTerminalTurnMethod(method: string): boolean {
@@ -168,6 +181,8 @@ export function recordCodexNotificationSpeed(
       ...base,
       cumulativeOutputTokens: usage.outputTokens,
       cumulativeTotalTokens: usage.totalTokens,
+      perTurnOutputTokens: usage.perTurnOutputTokens,
+      perTurnTotalTokens: usage.perTurnTotalTokens,
     });
   }
 }
