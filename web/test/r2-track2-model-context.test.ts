@@ -168,7 +168,7 @@ test('cliModelCatalog resolves concrete models in strict precedence and exact co
   assert.equal(formatEffortPillLabel('max'), 'Max');
 });
 
-test('2-column Paseo-style popover renders CLI rail, conditional search (>5), Default pill, and segmented effort pills', () => {
+test('2-column Paseo-style popover renders CLI rail, persistent search across CLIs, Default pill, and segmented effort pills', () => {
   setLocale('zh-CN');
   const groups: ComposerModelProviderGroup[] = [
     { provider: 'codex', label: 'Codex', enabled: true, models: sixCodexModels },
@@ -208,7 +208,7 @@ test('2-column Paseo-style popover renders CLI rail, conditional search (>5), De
   assert.match(codexPopover, /data-effort-level="max"/);
   assert.match(codexPopover, /data-model-option="gpt-5\.4"[^>]*data-model-provider="codex"/);
 
-  // <=5 models hides search input
+  // With CLI rail, <=5 models keeps search input visible so row Y-coordinates never jump across CLIs
   const claudePopover = renderToStaticMarkup(
     createElement(ComposerModelEffortPopover, {
       open: true,
@@ -227,8 +227,27 @@ test('2-column Paseo-style popover renders CLI rail, conditional search (>5), De
       onClose: () => {},
     }),
   );
-  assert.doesNotMatch(claudePopover, /data-testid="composer-model-filter"/);
+  assert.match(claudePopover, /data-testid="composer-model-filter"/);
   assert.match(claudePopover, /aria-selected="true"[^>]*data-model-option="claude-sonnet-4-6"/);
+
+  // Without CLI rail, <=5 models still hides search input
+  const singleColPopover = renderToStaticMarkup(
+    createElement(ComposerModelEffortPopover, {
+      open: true,
+      models: modelsForProvider('claude-code'),
+      activeProvider: 'claude-code',
+      modelOverride: '',
+      sessionModel: 'claude-sonnet-4-6',
+      effortOverride: '',
+      effortOptions: ['low', 'medium', 'high', 'max'],
+      onSelectModel: () => {},
+      onResetModel: () => {},
+      onChangeEffort: () => {},
+      onResetEffort: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.doesNotMatch(singleColPopover, /data-testid="composer-model-filter"/);
 
   // Unified trigger includes compact badge + concrete model + effort
   const triggerHtml = renderToStaticMarkup(

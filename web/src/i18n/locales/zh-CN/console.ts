@@ -348,6 +348,7 @@ export const console = {
   'console.item.audio': '音频',
   'console.item.attachedImage': '附加图片',
   'console.item.openImage': '打开图片',
+  'console.item.openImageRef': '预览第 {index} 张图片：{name}',
   'console.item.previewImage': '预览图片',
   'console.item.closeViewer': '关闭查看器',
   'console.item.previousImage': '上一张',
