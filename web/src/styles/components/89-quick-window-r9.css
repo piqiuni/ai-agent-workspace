@@ -51,10 +51,10 @@
 .quick-window__suggestion-chip {
   width: fit-content;
   max-width: 100%;
-  padding: 3px 10px;
-  border: 1px solid var(--line-subtle);
+  padding: 4px 11px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: var(--surface-recessed);
+  background: var(--surface-raised);
   color: var(--text-soft);
   font-size: var(--fs-xs);
   font-weight: 400;
@@ -85,8 +85,8 @@
 }
 
 .quick-compose__editor:focus-within {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px var(--focus-soft), var(--shadow-card);
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent-border), var(--shadow-card);
 }
 
 /* Toolbar grouping: left merged chip group, right icon group + send */
@@ -116,12 +116,15 @@
 }
 
 .quick-compose .quick-compose__chip-group .composer-chip {
+  min-height: 26px;
+  padding: 2px 9px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--text-soft);
   font-size: var(--fs-xs);
   font-weight: 500;
+  gap: 5px;
   transition: background 120ms ease, color 120ms ease;
 }
 
@@ -145,10 +148,15 @@
 .quick-compose__icon-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding-right: 10px;
-  margin-right: 4px;
-  border-right: 1px solid var(--line);
+  flex: none;
+  gap: 2px;
+  padding-right: 8px;
+  margin-right: 2px;
+  border-right: 1px solid var(--line-subtle);
+}
+
+.quick-compose .quick-compose__send-btn {
+  margin-left: 2px;
 }
 
 .quick-compose .quick-compose__send-btn:not(:disabled) {

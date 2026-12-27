@@ -415,7 +415,8 @@
   white-space: nowrap;
 }
 
-.quick-compose .quick-compose__toolbar-right > :not(.quick-compose__send-btn) {
+.quick-compose .quick-compose__toolbar-right > :not(.quick-compose__send-btn):not(.quick-compose__icon-group),
+.quick-compose .quick-compose__icon-group > * {
   width: 28px;
   height: 28px;
   min-width: 28px;
