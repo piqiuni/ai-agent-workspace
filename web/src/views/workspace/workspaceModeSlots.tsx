@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SessionSummary, TaskWorkspace } from '../../lib/api';
+import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import type { RailProps } from '../../components/Rail';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
@@ -46,7 +47,7 @@ export interface WorkspaceModeSlotsInput {
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onCloseOtherTabs: (keepId: string) => void;
-  onSelectWorkspaceSession: (hostId: string, sessionId: string) => void;
+  onSelectWorkspaceSession: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   onNewSession: () => void;
   onOpenTerminal: () => void;
   onOpenServices: () => void;
@@ -76,6 +77,7 @@ export function buildWorkspaceModeSlots(
     loadingSessions: railProps.loadingSessions,
     hostFilter: railProps.hostFilter,
     selectedWorkspaceKey: input.activeWorkspaceKey,
+    selectedHostId: railProps.selectedHostId,
     selectedSessionId: railProps.selectedSessionId,
     unread: railProps.unread,
     approvalCounts: railProps.approvalCounts,
@@ -86,6 +88,14 @@ export function buildWorkspaceModeSlots(
     onRetryHost: railProps.onRetryHost,
     onSelectWorkspace: input.onSelectWorkspace,
     onSelectSession: input.onSelectSession,
+    onSelectTaskSession: (tw: TaskWorkspace, session: SessionSummary) => {
+      input.onSelectTaskWorkspace?.(tw);
+      input.onSelectWorkspaceSession(
+        tw.hostId,
+        session.id,
+        taskWorkspaceKeyFor(tw.hostId, tw.id),
+      );
+    },
     onSelectTaskWorkspace: input.onSelectTaskWorkspace,
     onNewSessionForTaskWorkspace: input.onNewSessionForTaskWorkspace,
     onCreateTaskWorkspace: input.onCreateTaskWorkspace,

@@ -3,9 +3,10 @@ import { useState } from 'react';
 import type { SessionSummary } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { formatRelative } from '../../lib/format';
+import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
 import { useT } from '../../i18n/store';
 
-const DEFAULT_VISIBLE_SESSIONS = 8;
+export const DEFAULT_VISIBLE_SESSIONS = 8;
 
 const PROVIDER_BADGE_LABELS: Record<string, string> = {
   codex: 'Codex',
@@ -16,17 +17,20 @@ const PROVIDER_BADGE_LABELS: Record<string, string> = {
 export interface WorkspaceCardSessionListProps {
   ws: PaseoWorkspaceNode;
   sessions: readonly SessionSummary[];
+  selectedHostId?: string | null;
   selectedSessionId?: string | null;
   onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
 }
 
 /**
- * Compact expandable session list shown under workspace cards that have no
- * explicit task workspaces (including remote SSH workspaces such as ZGCA).
+ * Compact expandable session list shown under workspace cards (either all
+ * active sessions when there are no subtasks, or remaining unbound sessions
+ * rendered underneath the subtask list).
  */
 export function WorkspaceCardSessionList({
   ws,
   sessions,
+  selectedHostId,
   selectedSessionId,
   onSelectSession,
 }: WorkspaceCardSessionListProps) {
@@ -35,10 +39,16 @@ export function WorkspaceCardSessionList({
 
   if (sessions.length === 0) return null;
 
+  const activeHostId = selectedHostId === undefined ? ws.hostId : selectedHostId;
   const sorted = sessions
     .slice()
     .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
-  const visible = showAll ? sorted : sorted.slice(0, DEFAULT_VISIBLE_SESSIONS);
+  const activeIdx = sorted.findIndex((session) =>
+    isSessionRowActive(session.hostId ?? ws.hostId, session, activeHostId, selectedSessionId),
+  );
+  const effectiveLimit =
+    activeIdx >= DEFAULT_VISIBLE_SESSIONS ? activeIdx + 1 : DEFAULT_VISIBLE_SESSIONS;
+  const visible = showAll ? sorted : sorted.slice(0, effectiveLimit);
   const hiddenCount = Math.max(0, sorted.length - visible.length);
 
   return (
@@ -50,7 +60,8 @@ export function WorkspaceCardSessionList({
       {visible.map((session) => {
         const provider = session.provider ?? 'codex';
         const providerLabel = PROVIDER_BADGE_LABELS[provider] ?? provider;
-        const active = selectedSessionId === session.id;
+        const rowHostId = session.hostId ?? ws.hostId;
+        const active = isSessionRowActive(rowHostId, session, activeHostId, selectedSessionId);
         const statusClass =
           session.status === 'running'
             ? ' is-running'
@@ -68,12 +79,21 @@ export function WorkspaceCardSessionList({
             type="button"
             className={`ws-card-session-row${active ? ' is-selected' : ''}`}
             data-ws-card-session={session.id}
+            data-context-type="session"
+            data-host-id={rowHostId}
+            data-session-id={session.id}
+            aria-current={active ? 'true' : undefined}
             title={title}
             onClick={() => onSelectSession?.(ws, session)}
           >
             <span className={`ws-card-session-row__dot${statusClass}`} aria-hidden="true" />
             <span className="ws-card-session-row__title">{title}</span>
-            <span className="ws-card-session-row__provider">{providerLabel}</span>
+            <span
+              className="ws-card-session-row__provider"
+              data-provider={provider}
+            >
+              {providerLabel}
+            </span>
             {when ? <span className="ws-card-session-row__time">{when}</span> : null}
           </button>
         );

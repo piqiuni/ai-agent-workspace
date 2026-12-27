@@ -1,6 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FolderPlus } from 'lucide-react';
-import type { Host, LogicalProject, SessionSummary } from '../../lib/api';
+import type { Host, LogicalProject, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
+import { isSessionRowActive, type SessionAliasIndex } from '../../lib/workspaceTabsReconcile';
+import { TaskWorkspaceList } from '../../views/workspace/TaskWorkspaceList';
+import {
+  buildBoundSessionKeySet,
+  isSessionBoundToAnyTask,
+  matchTaskWorkspacesToHostNodes,
+} from '../../views/workspace/taskWorkspaceMatch';
 import {
   formatAbsoluteTimestamp,
   formatRelative,
@@ -41,6 +48,10 @@ export const INLINE_SESSION_PAGE_SIZE = 15;
 export interface PaseoHostTreeProps {
   hostNodes: readonly PaseoHostNode[];
   logicalProjects?: readonly LogicalProject[];
+  workspaces?: readonly Workspace[];
+  taskWorkspaces?: readonly TaskWorkspace[];
+  sessionIndex?: SessionAliasIndex;
+  expandedTasks?: ReadonlySet<string>;
   sidebarGrouping?: SidebarGrouping;
   selectedWorkspaceKey: string | null;
   selectedHostId?: string | null;
@@ -54,8 +65,12 @@ export interface PaseoHostTreeProps {
   onToggleHost: (hostId: string) => void;
   onToggleUnmanaged: (hostId: string) => void;
   onToggleWorkspace?: (workspaceKey: string) => void;
+  onToggleTask?: (taskWorkspaceId: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onSelectSession?: (hostId: string, sessionId: string) => void;
+  onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
+  onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onOpenSessionInNewTab?: (hostId: string, sessionId: string, workspaceKey: string) => void;
   onAddWorkspace: (host: Host) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
@@ -90,6 +105,8 @@ export function providerBadgeOf(session: SessionSummary): { id: string; label: s
 
 function WorkspaceSessionsList({
   node,
+  sessionsOverride,
+  suppressEmpty = false,
   selectedHostId,
   selectedSessionId,
   archivedView,
@@ -100,6 +117,8 @@ function WorkspaceSessionsList({
   onOpenSessionInNewTab,
 }: {
   node: PaseoWorkspaceNode;
+  sessionsOverride?: readonly SessionSummary[];
+  suppressEmpty?: boolean;
   selectedHostId: string | null;
   selectedSessionId: string | null;
   archivedView: boolean;
@@ -114,10 +133,13 @@ function WorkspaceSessionsList({
   ) => void;
 }) {
   const { t } = useT();
-  const sessions = visibleWorkspaceSessions(node.sessions, archivedView);
+  const sessions = sessionsOverride
+    ? visibleWorkspaceSessions(sessionsOverride, archivedView)
+    : visibleWorkspaceSessions(node.sessions, archivedView);
   const projectId = node.logicalProjectId ?? node.workspaceId ?? node.workspaceKey;
 
   if (sessions.length === 0) {
+    if (suppressEmpty) return null;
     return (
       <div
         className="paseo-workspace-sessions"
@@ -131,7 +153,11 @@ function WorkspaceSessionsList({
     );
   }
 
-  const shown = sessions.slice(0, visibleLimit);
+  const activeIdx = sessions.findIndex((session) =>
+    isSessionRowActive(node.hostId, session, selectedHostId, selectedSessionId),
+  );
+  const effectiveLimit = activeIdx >= visibleLimit ? activeIdx + 1 : visibleLimit;
+  const shown = sessions.slice(0, effectiveLimit);
   const remaining = Math.max(0, sessions.length - shown.length);
 
   return (
@@ -142,8 +168,12 @@ function WorkspaceSessionsList({
     >
       {shown.map((session) => {
         const key = `${node.hostId}:${session.id}`;
-        const isSelected =
-          node.hostId === selectedHostId && session.id === selectedSessionId;
+        const isSelected = isSessionRowActive(
+          node.hostId,
+          session,
+          selectedHostId,
+          selectedSessionId,
+        );
         const normalized = normalizeSessionOwnership(session);
         const externalActive =
           normalized.externalBusy === true &&
@@ -301,6 +331,10 @@ function WorkspaceSessionsList({
 export function PaseoHostTree({
   hostNodes,
   logicalProjects = [],
+  workspaces = [],
+  taskWorkspaces = [],
+  sessionIndex,
+  expandedTasks,
   sidebarGrouping = 'by-host',
   selectedWorkspaceKey,
   selectedHostId = null,
@@ -314,8 +348,12 @@ export function PaseoHostTree({
   onToggleHost,
   onToggleUnmanaged,
   onToggleWorkspace,
+  onToggleTask,
   onSelectWorkspace,
   onSelectSession,
+  onSelectTaskWorkspace,
+  onSelectTaskSession,
+  onNewSessionForTaskWorkspace,
   onOpenSessionInNewTab,
   onAddWorkspace,
   onNewSessionForWorkspace,
@@ -395,62 +433,101 @@ export function PaseoHostTree({
     }));
   };
 
+  const taskMatch = useMemo(
+    () =>
+      taskWorkspaces.length > 0
+        ? matchTaskWorkspacesToHostNodes(taskWorkspaces, hostNodes, workspaces, sessionIndex)
+        : null,
+    [taskWorkspaces, hostNodes, workspaces, sessionIndex],
+  );
+
   const renderWorkspaceNode = (
     ws: PaseoWorkspaceNode,
     unmanaged: boolean,
     host: PaseoHostNode['host'],
     showHostBadge: boolean,
     flattenedProjectId: string | null = null,
-  ) => (
-    <WorkspaceTreeRow
-      key={ws.workspaceKey}
-      ws={ws}
-      unmanaged={unmanaged}
-      host={host}
-      showHostBadge={showHostBadge}
-      flattenedProjectId={flattenedProjectId}
-      selected={ws.workspaceKey === selectedWorkspaceKey}
-      expanded={isWorkspaceExpanded(ws.workspaceKey)}
-      verifying={Boolean(
-        ws.workspaceId &&
-          (verifyingWorkspaceIds.has(ws.workspaceId) ||
-            globalVerifyingIds.has(ws.workspaceId)),
-      )}
-      verifyError={ws.workspaceId ? verifyErrors[ws.workspaceId] : undefined}
-      ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
-      onToggleWorkspace={onToggleWorkspace}
-      onSelectWorkspace={onSelectWorkspace}
-      onNewSessionForWorkspace={onNewSessionForWorkspace}
-      onManageWorkspace={onManageWorkspace}
-      onHideUnmanagedWorkspace={unmanaged ? handleHideUnmanaged : undefined}
-      onToggleWorkspaceWarning={onToggleWorkspaceWarning}
-      onToggleWorkspacePin={onToggleWorkspacePin}
-      onRequestArchiveWorkspace={onRequestArchiveWorkspace}
-      onVerifyWorkspace={(workspaceId) => void verifyWorkspaceById(workspaceId)}
-      onVerifyingChange={(id, active) =>
-        setVerifyingWorkspaceIds((current) => {
-          const next = new Set(current);
-          if (active) next.add(id);
-          else next.delete(id);
-          return next;
-        })
-      }
-      onOpenSettings={onOpenSettings}
-      renderSessions={() => (
-        <WorkspaceSessionsList
-          node={ws}
-          selectedHostId={selectedHostId}
-          selectedSessionId={selectedSessionId}
-          archivedView={archivedView}
-          unread={unread}
-          visibleLimit={visibleLimits[ws.workspaceKey] ?? INLINE_SESSION_PAGE_SIZE}
-          onShowMore={() => showMoreFor(ws.workspaceKey)}
-          onSelectSession={onSelectSession}
-          onOpenSessionInNewTab={onOpenSessionInNewTab}
-        />
-      )}
-    />
-  );
+  ) => {
+    const childTasks = taskMatch?.byWorkspaceKey.get(ws.workspaceKey) ?? [];
+    const boundKeys =
+      childTasks.length > 0
+        ? buildBoundSessionKeySet(childTasks, sessionIndex)
+        : null;
+    const unboundSessions = boundKeys
+      ? ws.sessions.filter((session) => !isSessionBoundToAnyTask(ws.hostId, session, boundKeys))
+      : undefined;
+
+    return (
+      <WorkspaceTreeRow
+        key={ws.workspaceKey}
+        ws={ws}
+        unmanaged={unmanaged}
+        host={host}
+        showHostBadge={showHostBadge}
+        flattenedProjectId={flattenedProjectId}
+        selected={ws.workspaceKey === selectedWorkspaceKey}
+        expanded={isWorkspaceExpanded(ws.workspaceKey)}
+        verifying={Boolean(
+          ws.workspaceId &&
+            (verifyingWorkspaceIds.has(ws.workspaceId) ||
+              globalVerifyingIds.has(ws.workspaceId)),
+        )}
+        verifyError={ws.workspaceId ? verifyErrors[ws.workspaceId] : undefined}
+        ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
+        onToggleWorkspace={onToggleWorkspace}
+        onSelectWorkspace={onSelectWorkspace}
+        onNewSessionForWorkspace={onNewSessionForWorkspace}
+        onManageWorkspace={onManageWorkspace}
+        onHideUnmanagedWorkspace={unmanaged ? handleHideUnmanaged : undefined}
+        onToggleWorkspaceWarning={onToggleWorkspaceWarning}
+        onToggleWorkspacePin={onToggleWorkspacePin}
+        onRequestArchiveWorkspace={onRequestArchiveWorkspace}
+        onVerifyWorkspace={(workspaceId) => void verifyWorkspaceById(workspaceId)}
+        onVerifyingChange={(id, active) =>
+          setVerifyingWorkspaceIds((current) => {
+            const next = new Set(current);
+            if (active) next.add(id);
+            else next.delete(id);
+            return next;
+          })
+        }
+        onOpenSettings={onOpenSettings}
+        renderSessions={() => (
+          <>
+            {childTasks.length > 0 ? (
+              <TaskWorkspaceList
+                listKey={ws.workspaceKey}
+                items={childTasks}
+                selectedWorkspaceKey={selectedWorkspaceKey}
+                selectedHostId={selectedHostId}
+                selectedSessionId={selectedSessionId}
+                sessionIndex={sessionIndex}
+                expandedTasks={expandedTasks}
+                includeArchivedSessions={archivedView}
+                onToggleTask={onToggleTask}
+                onSelectTaskWorkspace={onSelectTaskWorkspace}
+                onSelectTaskSession={onSelectTaskSession}
+                onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+              />
+            ) : null}
+            <WorkspaceSessionsList
+              node={ws}
+              sessionsOverride={unboundSessions}
+              suppressEmpty={childTasks.length > 0}
+              selectedHostId={selectedHostId}
+              selectedSessionId={selectedSessionId}
+              archivedView={archivedView}
+              unread={unread}
+              visibleLimit={visibleLimits[ws.workspaceKey] ?? INLINE_SESSION_PAGE_SIZE}
+              onShowMore={() => showMoreFor(ws.workspaceKey)}
+              onSelectSession={onSelectSession}
+              onOpenSessionInNewTab={onOpenSessionInNewTab}
+            />
+          </>
+        )}
+      />
+    );
+  };
 
   if (sidebarGrouping === 'by-project') {
     const rawModel = buildProjectFirstGroups(hostNodes, logicalProjects);
@@ -546,6 +623,34 @@ export function PaseoHostTree({
                 ) : null}
 
                 {activeWorkspaces.map((ws) => renderWorkspaceNode(ws, false, host, false))}
+
+                {taskMatch
+                  ? [...taskMatch.orphansByProjectKey.entries()]
+                      .filter(([key, list]) => list.length > 0 && key.startsWith(`${host.id}::`))
+                      .map(([projectKey, list]) => {
+                        const cwd = list[0]?.projectCwd ?? '';
+                        const label = cwd.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean).at(-1) || cwd;
+                        return (
+                          <TaskWorkspaceList
+                            key={projectKey}
+                            listKey={projectKey}
+                            items={list}
+                            selectedWorkspaceKey={selectedWorkspaceKey}
+                            selectedHostId={selectedHostId}
+                            selectedSessionId={selectedSessionId}
+                            sessionIndex={sessionIndex}
+                            expandedTasks={expandedTasks}
+                            includeArchivedSessions={archivedView}
+                            orphanLabel={label}
+                            orphanCwd={cwd}
+                            onToggleTask={onToggleTask}
+                            onSelectTaskWorkspace={onSelectTaskWorkspace}
+                            onSelectTaskSession={onSelectTaskSession}
+                            onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+                          />
+                        );
+                      })
+                  : null}
 
                 {visibleUnmanaged.length > 0 || hiddenHostUnmanagedCount > 0 ? (
                   <div className="paseo-unmanaged" data-unmanaged-host={host.id}>

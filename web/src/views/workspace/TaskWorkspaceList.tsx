@@ -1,26 +1,50 @@
 import * as React from 'react';
+import { useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, GitBranch, Layers, Plus } from 'lucide-react';
-import type { TaskWorkspace } from '../../lib/api';
+import type { SessionSummary, TaskWorkspace } from '../../lib/api';
 import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import { tagToneIndex } from '../../components/AgentProviderBadge';
 import { IconButton } from '../../components/ui';
+import { formatRelative } from '../../lib/format';
+import {
+  isSessionRowActive,
+  type SessionAliasIndex,
+} from '../../lib/workspaceTabsReconcile';
 import {
   dispatchPmOpenDetail,
   extractWorkItemRefFromTags,
 } from '../console/usePmConsoleCoupling';
 import { useT } from '../../i18n/store';
+import {
+  resolveBoundTaskSessions,
+  taskWorkspaceHasActiveSession,
+} from './taskWorkspaceMatch';
+import { DEFAULT_VISIBLE_SESSIONS } from './WorkspaceCardSessionList';
 import { TaskWorkspaceWorktreeControl } from './TaskWorkspaceWorktree';
+
+const PROVIDER_LABELS: Record<string, string> = {
+  codex: 'Codex',
+  agy: 'AGY',
+  'claude-code': 'Claude',
+};
 
 export interface TaskWorkspaceListProps {
   listKey: string;
   items: readonly TaskWorkspace[];
   selectedWorkspaceKey: string | null;
+  selectedHostId?: string | null;
+  selectedSessionId?: string | null;
+  sessionIndex?: SessionAliasIndex;
+  expandedTasks?: ReadonlySet<string>;
+  includeArchivedSessions?: boolean;
   openTabCounts?: ReadonlyMap<string, number>;
   orphanLabel?: string | null;
   orphanCwd?: string | null;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  onToggleTask?: (taskWorkspaceId: string) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
 }
 
@@ -28,16 +52,49 @@ export function TaskWorkspaceList({
   listKey,
   items,
   selectedWorkspaceKey,
-  openTabCounts,
+  selectedHostId,
+  selectedSessionId,
+  sessionIndex,
+  expandedTasks,
+  includeArchivedSessions = false,
   orphanLabel = null,
   orphanCwd = null,
   collapsed = false,
   onToggleCollapse,
+  onToggleTask,
   onSelectTaskWorkspace,
+  onSelectTaskSession,
   onNewSessionForTaskWorkspace,
 }: TaskWorkspaceListProps) {
   const { t } = useT();
+  const [localExpandedTasks, setLocalExpandedTasks] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const tw of items) {
+      if (taskWorkspaceHasActiveSession(tw, selectedHostId, selectedSessionId, sessionIndex)) {
+        initial.add(tw.id);
+      }
+    }
+    return initial;
+  });
+  const [showAllByTask, setShowAllByTask] = useState<ReadonlySet<string>>(() => new Set());
+
   if (items.length === 0) return null;
+
+  const isTaskExpanded = (twId: string): boolean =>
+    expandedTasks ? expandedTasks.has(twId) : localExpandedTasks.has(twId);
+
+  const toggleTask = (twId: string) => {
+    if (onToggleTask) {
+      onToggleTask(twId);
+      return;
+    }
+    setLocalExpandedTasks((current) => {
+      const next = new Set(current);
+      if (next.has(twId)) next.delete(twId);
+      else next.add(twId);
+      return next;
+    });
+  };
 
   const listNode = (
     <div
@@ -50,9 +107,21 @@ export function TaskWorkspaceList({
         const selected = selectedWorkspaceKey === key;
         const isWorktree = Boolean(tw.worktreePath || tw.branchName);
         const Icon = isWorktree ? GitBranch : Layers;
-        const boundCount = new Set(
+        const boundSessions = resolveBoundTaskSessions(tw, sessionIndex, {
+          includeArchived: includeArchivedSessions,
+        });
+        const uniqueBoundCount = new Set(
           tw.sessions.map((entry) => `${entry.hostId}:${entry.sessionId}`),
         ).size;
+        const boundCount = Math.max(uniqueBoundCount, boundSessions.length);
+        const hasActiveSession = taskWorkspaceHasActiveSession(
+          tw,
+          selectedHostId,
+          selectedSessionId,
+          sessionIndex,
+        );
+        const ancestorActive = !selected && hasActiveSession;
+        const taskExpanded = boundSessions.length > 0 && isTaskExpanded(tw.id);
         const pmRef = extractWorkItemRefFromTags(tw.tags);
         const visibleTags = tw.tags
           .filter(
@@ -62,30 +131,80 @@ export function TaskWorkspaceList({
           .slice(0, 2);
         const dir = tw.worktreePath || tw.projectCwd;
 
+        const showAll = showAllByTask.has(tw.id);
+        const activeIdx = boundSessions.findIndex((session) =>
+          isSessionRowActive(
+            session.hostId ?? tw.hostId,
+            session,
+            selectedHostId,
+            selectedSessionId,
+          ),
+        );
+        const effectiveLimit =
+          activeIdx >= DEFAULT_VISIBLE_SESSIONS ? activeIdx + 1 : DEFAULT_VISIBLE_SESSIONS;
+        const visibleSessions = showAll
+          ? boundSessions
+          : boundSessions.slice(0, effectiveLimit);
+        const hiddenSessionCount = Math.max(0, boundSessions.length - visibleSessions.length);
+
         return (
           <div
             key={tw.id}
-            className={`task-ws-item${selected ? ' is-selected' : ''}${
-              tw.archived ? ' is-archived' : ''
-            }`}
-            data-task-workspace-id={tw.id}
-            data-workspace-key={key}
-            data-context-type="task-workspace"
-            data-context-id={tw.id}
-            data-context-label={tw.title}
-            data-context-path={dir}
-            data-host-id={tw.hostId}
+            className="task-ws-node"
+            data-task-ws-node={tw.id}
           >
-            <button
-              type="button"
-              className="task-ws-item__main"
-              aria-current={selected ? 'true' : undefined}
-              title={`${tw.title}\n${dir}`}
-              onClick={() => onSelectTaskWorkspace?.(tw)}
+            <div
+              className={`task-ws-item${selected ? ' is-selected' : ''}${
+                ancestorActive ? ' is-ancestor-active' : ''
+              }${tw.archived ? ' is-archived' : ''}`}
+              data-task-workspace-id={tw.id}
+              data-workspace-key={key}
+              data-ancestor-active={ancestorActive ? 'true' : undefined}
+              data-context-type="task-workspace"
+              data-context-id={tw.id}
+              data-context-label={tw.title}
+              data-context-path={dir}
+              data-host-id={tw.hostId}
             >
-              <span className="task-ws-item__top">
-                <Icon size={13} aria-hidden="true" className="task-ws-item__icon" />
-                <span className="task-ws-item__title">{tw.title}</span>
+              {boundSessions.length > 0 ? (
+                <button
+                  type="button"
+                  className="task-ws-item__chevron"
+                  aria-expanded={taskExpanded}
+                  aria-label={
+                    taskExpanded
+                      ? t('rail.workspace.collapseSessions', { name: tw.title })
+                      : t('rail.workspace.expandSessions', { name: tw.title })
+                  }
+                  data-task-ws-toggle={tw.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleTask(tw.id);
+                  }}
+                >
+                  {taskExpanded ? (
+                    <ChevronDown size={11} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={11} aria-hidden="true" />
+                  )}
+                </button>
+              ) : (
+                <span
+                  className="task-ws-item__chevron task-ws-item__chevron--spacer"
+                  aria-hidden="true"
+                />
+              )}
+
+              <button
+                type="button"
+                className="task-ws-item__main"
+                aria-current={selected ? 'true' : undefined}
+                title={`${tw.title}\n${dir}`}
+                onClick={() => onSelectTaskWorkspace?.(tw)}
+              >
+                <span className="task-ws-item__top">
+                  <Icon size={12} aria-hidden="true" className="task-ws-item__icon" />
+                  <span className="task-ws-item__title">{tw.title}</span>
                   {visibleTags.length > 0 ? (
                     <span className="task-ws-item__tags">
                       {visibleTags.map((tag) => (
@@ -98,43 +217,123 @@ export function TaskWorkspaceList({
                       ))}
                     </span>
                   ) : null}
-                  <span className="ws-rail-card__counts">
-                    {boundCount > 0 ? (
-                      <span className="ws-rail-card__total-count">
-                        {t('workspace.mode.totalSessions', { count: boundCount })}
-                      </span>
-                    ) : null}
-                  </span>
-              </span>
-            </button>
-            <TaskWorkspaceWorktreeControl workspace={tw} />
-            {pmRef ? (
-              <button
-                type="button"
-                className="task-ws-item__pm-badge"
-                data-pm-work-item-ref={pmRef}
-                aria-label={t('pm.badge.openWorkItem', { ref: pmRef })}
-                title={t('pm.badge.openWorkItem', { ref: pmRef })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  dispatchPmOpenDetail({
-                    workItemRef: pmRef,
-                    projectCwd: tw.projectCwd,
-                    hostId: tw.hostId,
-                  });
-                }}
-              >
-                {pmRef}
+                  {boundCount > 0 ? (
+                    <span className="task-ws-item__count" title={t('workspace.mode.totalSessions', { count: boundCount })}>
+                      {t('workspace.mode.totalSessions', { count: boundCount })}
+                    </span>
+                  ) : null}
+                </span>
               </button>
-            ) : null}
-            {onNewSessionForTaskWorkspace ? (
-              <IconButton
-                className="task-ws-item__new"
-                icon={Plus}
-                iconSize={12}
-                label={t('workspace.mode.newChatInWorkspace', { name: tw.title })}
-                onClick={() => onNewSessionForTaskWorkspace(tw)}
-              />
+
+              {pmRef ? (
+                <button
+                  type="button"
+                  className="task-ws-item__pm-badge"
+                  data-pm-work-item-ref={pmRef}
+                  aria-label={t('pm.badge.openWorkItem', { ref: pmRef })}
+                  title={t('pm.badge.openWorkItem', { ref: pmRef })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    dispatchPmOpenDetail({
+                      workItemRef: pmRef,
+                      projectCwd: tw.projectCwd,
+                      hostId: tw.hostId,
+                    });
+                  }}
+                >
+                  {pmRef}
+                </button>
+              ) : null}
+
+              <span className="task-ws-item__actions">
+                <TaskWorkspaceWorktreeControl workspace={tw} />
+                {onNewSessionForTaskWorkspace ? (
+                  <IconButton
+                    className="task-ws-item__new"
+                    icon={Plus}
+                    iconSize={12}
+                    label={t('workspace.mode.newChatInWorkspace', { name: tw.title })}
+                    onClick={() => onNewSessionForTaskWorkspace(tw)}
+                  />
+                ) : null}
+              </span>
+            </div>
+
+            {taskExpanded ? (
+              <div
+                className="task-ws-sessions"
+                role="group"
+                data-task-ws-sessions={tw.id}
+              >
+                {visibleSessions.map((session) => {
+                  const provider = session.provider ?? 'codex';
+                  const providerLabel = PROVIDER_LABELS[provider] ?? provider;
+                  const rowHostId = session.hostId ?? tw.hostId;
+                  const sessionActive = isSessionRowActive(
+                    rowHostId,
+                    session,
+                    selectedHostId,
+                    selectedSessionId,
+                  );
+                  const statusClass =
+                    session.status === 'running'
+                      ? ' is-running'
+                      : session.status === 'waiting'
+                        ? ' is-waiting'
+                        : session.status === 'error'
+                          ? ' is-error'
+                          : '';
+                  const title =
+                    session.customTitle || session.title || session.preview || session.id;
+                  const when = session.updatedAt ? formatRelative(session.updatedAt) : '';
+
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      className={`task-ws-session-row${sessionActive ? ' is-selected' : ''}`}
+                      data-task-ws-session={session.id}
+                      data-context-type="session"
+                      data-host-id={rowHostId}
+                      data-session-id={session.id}
+                      aria-current={sessionActive ? 'true' : undefined}
+                      title={title}
+                      onClick={() => onSelectTaskSession?.(tw, session)}
+                    >
+                      <span
+                        className={`task-ws-session-row__dot${statusClass}`}
+                        aria-hidden="true"
+                      />
+                      <span className="task-ws-session-row__title">{title}</span>
+                      <span
+                        className="task-ws-session-row__provider"
+                        data-provider={provider}
+                      >
+                        {providerLabel}
+                      </span>
+                      {when ? (
+                        <span className="task-ws-session-row__time">{when}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+                {hiddenSessionCount > 0 ? (
+                  <button
+                    type="button"
+                    className="ws-card-sessions__more"
+                    data-task-ws-sessions-more={tw.id}
+                    onClick={() =>
+                      setShowAllByTask((current) => {
+                        const next = new Set(current);
+                        next.add(tw.id);
+                        return next;
+                      })
+                    }
+                  >
+                    {t('rail.workspace.showMoreSessions', { count: boundSessions.length })}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         );
@@ -155,17 +354,16 @@ export function TaskWorkspaceList({
           title={orphanCwd ?? orphanLabel}
           onClick={onToggleCollapse}
         >
-          {collapsed ? (
-            <ChevronRight size={11} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={11} aria-hidden="true" />
-          )}
-          <Folder size={12} aria-hidden="true" />
+          <span className="task-ws-orphan-head__chevron" aria-hidden="true">
+            {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+          </span>
+          <Folder size={13} aria-hidden="true" />
           <span className="task-ws-orphan-head__name">{orphanLabel}</span>
         </button>
       ) : (
         <div className="task-ws-orphan-head" title={orphanCwd ?? orphanLabel}>
-          <Folder size={12} aria-hidden="true" />
+          <span className="task-ws-orphan-head__chevron" aria-hidden="true" />
+          <Folder size={13} aria-hidden="true" />
           <span className="task-ws-orphan-head__name">{orphanLabel}</span>
         </div>
       )}

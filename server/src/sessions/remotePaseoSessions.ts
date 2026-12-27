@@ -117,7 +117,15 @@ def read_json_records(base_real, rel_path, list_keys):
         return []
     return [x for x in items if isinstance(x, dict)]
 
-base = os.path.expanduser(os.environ.get("PASEO_HOME") or "~/.paseo")
+arg_home = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+env_home = os.environ.get("PASEO_HOME")
+if env_home:
+    base = os.path.expanduser(env_home)
+elif arg_home:
+    candidate = os.path.join(os.path.expanduser(arg_home), ".paseo")
+    base = candidate if os.path.isdir(candidate) else os.path.expanduser("~/.paseo")
+else:
+    base = os.path.expanduser("~/.paseo")
 if not os.path.isdir(base) or os.path.islink(base):
     print(json.dumps({"present": False, "projects": [], "workspaces": [], "agents": []}))
     sys.exit(0)
@@ -406,7 +414,7 @@ export async function fetchRemotePaseoSnapshot(
   const runner = options.runRemoteAsync ?? runRemoteAsync;
   const result = await runner(
     config,
-    ["python3", "-c", REMOTE_PASEO_DISCOVER_SCRIPT],
+    ["python3", "-c", REMOTE_PASEO_DISCOVER_SCRIPT, config.homePath || ""],
     options.timeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS,
     10,
     options.signal,

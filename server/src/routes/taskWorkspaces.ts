@@ -1,7 +1,13 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import type { ProviderId } from "../contracts.js";
-import { getHost, listHosts, listWorkspaces, type HostRow } from "../db.js";
+import {
+  getHost,
+  getPathMappingForWorkspace,
+  listHosts,
+  listWorkspaces,
+  type HostRow,
+} from "../db.js";
 import {
   bindTaskWorkspaceSession,
   createTaskWorkspace,
@@ -41,8 +47,9 @@ export const taskWorkspacesRouter = express.Router();
 
 const PASEO_SYNC_COOLDOWN_MS = 15_000;
 const SSH_PASEO_SYNC_COOLDOWN_MS = 45_000;
+const REMOTE_SYNC_AWAIT_TIMEOUT_MS = 4_000;
 const lastPaseoSyncByHost = new Map<string, number>();
-const inFlightRemoteSyncByHost = new Set<string>();
+const inFlightRemoteSyncByHost = new Map<string, Promise<void>>();
 
 export function resetTaskWorkspacePaseoSyncCache(): void {
   lastPaseoSyncByHost.clear();
@@ -51,69 +58,138 @@ export function resetTaskWorkspacePaseoSyncCache(): void {
 
 const userIdOf = (req: Request): string => (req as AuthenticatedRequest).user!.id;
 
-async function syncRemoteHostPaseoInBackground(
-  userId: string,
-  host: HostRow,
-  allowedProjectCwds: string[],
-  cacheKey: string,
-): Promise<void> {
-  if (inFlightRemoteSyncByHost.has(cacheKey)) return;
-  inFlightRemoteSyncByHost.add(cacheKey);
+async function raceWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const snapshot = await fetchRemotePaseoSnapshot(host.config);
-    if (snapshot.workspaces.length === 0 && snapshot.agents.length === 0) return;
-    await withTaskWorkspaceFence(() => {
-      syncPaseoTaskWorkspacesFromSnapshot(
-        userId,
-        host,
-        { workspaces: snapshot.workspaces, agents: snapshot.agents },
-        { allowedProjectCwds, verifyExistsOnDisk: false },
-      );
-    });
-  } catch {
-    /* read-only remote Paseo sync must never break workspace listing */
+    await Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
   } finally {
-    inFlightRemoteSyncByHost.delete(cacheKey);
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
-function maybeAutoSyncPaseo(userId: string, hostId?: string): void {
+function syncRemoteHostPaseoInBackground(
+  userId: string,
+  host: HostRow,
+  allowedProjectCwds: string[] | undefined,
+  cacheKey: string,
+): Promise<void> {
+  const existing = inFlightRemoteSyncByHost.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const snapshot = await fetchRemotePaseoSnapshot(host.config);
+      lastPaseoSyncByHost.set(cacheKey, Date.now());
+      if (snapshot.workspaces.length === 0 && snapshot.agents.length === 0) return;
+      await withTaskWorkspaceFence(() => {
+        syncPaseoTaskWorkspacesFromSnapshot(
+          userId,
+          host,
+          { workspaces: snapshot.workspaces, agents: snapshot.agents },
+          { allowedProjectCwds, verifyExistsOnDisk: false },
+        );
+      });
+    } catch {
+      /* read-only remote Paseo sync must never break workspace listing; do not stamp cooldown on failure */
+    } finally {
+      inFlightRemoteSyncByHost.delete(cacheKey);
+    }
+  })();
+
+  inFlightRemoteSyncByHost.set(cacheKey, task);
+  return task;
+}
+
+function collectAllowedProjectCwdsByHost(
+  userId: string,
+  existingTaskWorkspaces: ReturnType<typeof listTaskWorkspaces>,
+): { cwdsByHost: Map<string, string[]>; managedCountByHost: Map<string, number> } {
+  const cwdsByHost = new Map<string, Set<string>>();
+  const managedCountByHost = new Map<string, number>();
+  const addCwd = (hostId: string, raw: string | null | undefined) => {
+    const clean = typeof raw === "string" ? raw.trim() : "";
+    if (!clean) return;
+    const set = cwdsByHost.get(hostId) ?? new Set<string>();
+    set.add(clean);
+    cwdsByHost.set(hostId, set);
+  };
+
+  for (const ws of listWorkspaces(userId)) {
+    managedCountByHost.set(ws.hostId, (managedCountByHost.get(ws.hostId) ?? 0) + 1);
+    addCwd(ws.hostId, ws.cwd);
+    const mapping = getPathMappingForWorkspace(userId, ws.id);
+    addCwd(ws.hostId, mapping?.hostRoot);
+  }
+  for (const tw of existingTaskWorkspaces) {
+    addCwd(tw.hostId, tw.projectCwd);
+    addCwd(tw.hostId, tw.worktreePath);
+  }
+
+  const normalized = new Map<string, string[]>();
+  for (const [hostId, set] of cwdsByHost) normalized.set(hostId, [...set]);
+  return { cwdsByHost: normalized, managedCountByHost };
+}
+
+function maybeAutoSyncPaseo(
+  userId: string,
+  hostId: string | undefined,
+  options: { awaitRemote: boolean; existingTaskWorkspaces: ReturnType<typeof listTaskWorkspaces> },
+): Promise<void>[] {
   const now = Date.now();
   const hosts = hostId
     ? ([getHost(userId, hostId)].filter(Boolean) as HostRow[])
     : listHosts(userId);
-  const managedWorkspaces = listWorkspaces(userId);
-  const cwdsByHost = new Map<string, string[]>();
-  for (const ws of managedWorkspaces) {
-    const list = cwdsByHost.get(ws.hostId) ?? [];
-    list.push(ws.cwd);
-    cwdsByHost.set(ws.hostId, list);
+  const { cwdsByHost, managedCountByHost } = collectAllowedProjectCwdsByHost(
+    userId,
+    options.existingTaskWorkspaces,
+  );
+  const rowCountByHost = new Map<string, number>();
+  for (const tw of options.existingTaskWorkspaces) {
+    rowCountByHost.set(tw.hostId, (rowCountByHost.get(tw.hostId) ?? 0) + 1);
   }
+  const awaited: Promise<void>[] = [];
 
   for (const host of hosts) {
     if (isHostDisabled(host.config)) continue;
     if (host.config.kind !== "local" && host.config.kind !== "ssh") continue;
-    const allowedProjectCwds = cwdsByHost.get(host.id) ?? [];
-    // Never silently import brand-new unmanaged folders during auto-sync (Item 19).
-    if (allowedProjectCwds.length === 0) continue;
+    const managedCount = managedCountByHost.get(host.id) ?? 0;
+    const collectedCwds = cwdsByHost.get(host.id) ?? [];
+    // If a host has 0 managed workspaces yet, allow Paseo discovery rather than silently skipping.
+    const allowedProjectCwds =
+      managedCount === 0 || collectedCwds.length === 0 ? undefined : collectedCwds;
 
     const cacheKey = `${userId}:${host.id}`;
+    const hostRowCount = rowCountByHost.get(host.id) ?? 0;
     const cooldown =
       host.config.kind === "ssh" ? SSH_PASEO_SYNC_COOLDOWN_MS : PASEO_SYNC_COOLDOWN_MS;
-    if (now - (lastPaseoSyncByHost.get(cacheKey) ?? 0) < cooldown) continue;
-    lastPaseoSyncByHost.set(cacheKey, now);
+    const inFlight = host.config.kind === "ssh" ? inFlightRemoteSyncByHost.get(cacheKey) : undefined;
+    if (inFlight) {
+      if (options.awaitRemote || hostRowCount === 0) awaited.push(inFlight);
+      continue;
+    }
+    const cooldownActive = now - (lastPaseoSyncByHost.get(cacheKey) ?? 0) < cooldown;
+    if (cooldownActive && !(host.config.kind === "ssh" && options.awaitRemote)) continue;
 
     if (host.config.kind === "local") {
       try {
         syncLocalPaseoTaskWorkspaces(userId, host, { allowedProjectCwds });
+        lastPaseoSyncByHost.set(cacheKey, now);
       } catch {
         /* read-only Paseo sync must never break workspace listing */
       }
       continue;
     }
 
-    void syncRemoteHostPaseoInBackground(userId, host, allowedProjectCwds, cacheKey);
+    const promise = syncRemoteHostPaseoInBackground(userId, host, allowedProjectCwds, cacheKey);
+    if (options.awaitRemote || hostRowCount === 0) awaited.push(promise);
   }
+
+  return awaited;
 }
 
 function sendOpenFolder(res: Response, host: HostRow, targetDir: string): void {
@@ -131,8 +207,6 @@ function sendOpenFolder(res: Response, host: HostRow, targetDir: string): void {
 }
 
 taskWorkspacesRouter.get("/", requireUser, async (req: Request, res: Response) => {
-  await withTaskWorkspaceFence(() => {
-  ensureTaskWorkspacesSchema();
   const userId = userIdOf(req);
   const hostId =
     typeof req.query.hostId === "string" && req.query.hostId.trim()
@@ -141,10 +215,24 @@ taskWorkspacesRouter.get("/", requireUser, async (req: Request, res: Response) =
   const includeArchived =
     req.query.includeArchived === "1" || req.query.includeArchived === "true";
   const syncPaseo = req.query.syncPaseo !== "0" && req.query.syncPaseo !== "false";
+  const awaitRemote = req.query.awaitRemote === "1" || req.query.awaitRemote === "true";
 
-  if (syncPaseo) maybeAutoSyncPaseo(userId, hostId);
-  res.json({ taskWorkspaces: listTaskWorkspaces(userId, { hostId, includeArchived }) });
+  const awaited = await withTaskWorkspaceFence(() => {
+    ensureTaskWorkspacesSchema();
+    if (!syncPaseo) return [] as Promise<void>[];
+    const existingTaskWorkspaces = listTaskWorkspaces(userId, { hostId, includeArchived: true });
+    return maybeAutoSyncPaseo(userId, hostId, { awaitRemote, existingTaskWorkspaces });
   });
+
+  if (awaited.length > 0) {
+    await raceWithTimeout(Promise.allSettled(awaited), REMOTE_SYNC_AWAIT_TIMEOUT_MS);
+  }
+
+  const taskWorkspaces = await withTaskWorkspaceFence(() => {
+    ensureTaskWorkspacesSchema();
+    return listTaskWorkspaces(userId, { hostId, includeArchived });
+  });
+  res.json({ taskWorkspaces });
 });
 
 taskWorkspacesRouter.post("/", requireUser, async (req: Request, res: Response) => {

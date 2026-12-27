@@ -11,8 +11,14 @@ import {
 } from 'lucide-react';
 import type { Host, SessionSummary, TaskWorkspace } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
+import type { SessionAliasIndex } from '../../lib/workspaceTabsReconcile';
 import { IconButton } from '../../components/ui';
 import { HostBadge } from '../../components/rail/HostBadge';
+import {
+  buildBoundSessionKeySet,
+  isSessionBoundToAnyTask,
+  workspaceParentDisambiguator,
+} from './taskWorkspaceMatch';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
 import { useT } from '../../i18n/store';
@@ -49,16 +55,22 @@ export interface WorkspaceRailCardProps {
   unmanaged: boolean;
   host?: Host;
   showHostBadge?: boolean;
+  showDisambiguator?: boolean;
   flattenedProjectId?: string | null;
   selected: boolean;
   selectedWorkspaceKey: string | null;
+  selectedHostId?: string | null;
   selectedSessionId?: string | null;
+  sessionIndex?: SessionAliasIndex;
+  expandedTasks?: ReadonlySet<string>;
   openTabCounts?: ReadonlyMap<string, number>;
   childTasks: readonly TaskWorkspace[];
   collapsed: boolean;
   onToggleCollapse: (workspaceKey: string) => void;
+  onToggleTask?: (taskWorkspaceId: string) => void;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
   onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
+  onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onHideUnmanagedWorkspace?: (node: PaseoWorkspaceNode) => void;
@@ -77,16 +89,22 @@ export function WorkspaceRailCard({
   unmanaged,
   host,
   showHostBadge = false,
+  showDisambiguator = false,
   flattenedProjectId = null,
   selected,
   selectedWorkspaceKey,
+  selectedHostId,
   selectedSessionId,
+  sessionIndex,
+  expandedTasks,
   openTabCounts,
   childTasks,
   collapsed,
   onToggleCollapse,
+  onToggleTask,
   onSelectWorkspace,
   onSelectSession,
+  onSelectTaskSession,
   onNewSessionForWorkspace,
   onManageWorkspace,
   onHideUnmanagedWorkspace,
@@ -98,7 +116,7 @@ export function WorkspaceRailCard({
   const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
   const { runningCount, approvalCount, unreadCount } = ws.status;
   const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
-  const pathHint = formatWorkspacePathHint(ws.cwd);
+  const disambiguator = showDisambiguator ? workspaceParentDisambiguator(ws.cwd) : '';
   const uniqueActiveSessions = (() => {
     const seen = new Set<string>();
     const out: SessionSummary[] = [];
@@ -109,9 +127,21 @@ export function WorkspaceRailCard({
     }
     return out;
   })();
-  const subordinateSessions = childTasks.length === 0 ? uniqueActiveSessions : [];
-  const hasSubItems = childTasks.length > 0 || subordinateSessions.length > 0;
-  const countBadge =
+
+  const boundKeys =
+    childTasks.length > 0
+      ? buildBoundSessionKeySet(childTasks, sessionIndex)
+      : new Set<string>();
+  const unboundActiveSessions =
+    childTasks.length > 0
+      ? uniqueActiveSessions.filter(
+          (session) => !isSessionBoundToAnyTask(ws.hostId, session, boundKeys),
+        )
+      : uniqueActiveSessions;
+  const hasSubItems = childTasks.length > 0 || unboundActiveSessions.length > 0;
+  const countValue =
+    childTasks.length > 0 ? childTasks.length : uniqueActiveSessions.length;
+  const countLabel =
     childTasks.length > 0
       ? t('workspace.mode.childTasksCount', { count: childTasks.length })
       : t('workspace.mode.totalSessions', { count: uniqueActiveSessions.length });
@@ -180,13 +210,18 @@ export function WorkspaceRailCard({
         >
           <span className="ws-rail-card__top">
             <span className="ws-rail-card__identity">
-              <Icon size={14} aria-hidden="true" className="ws-rail-card__icon" />
+              <Icon size={13} aria-hidden="true" className="ws-rail-card__icon" />
               {ws.pinned ? (
                 <span className="ws-pin-badge" title={t('workspace.noProject.pinnedBadge')}>
-                  <Pin size={11} aria-hidden="true" />
+                  <Pin size={10} aria-hidden="true" />
                 </span>
               ) : null}
               <span className="ws-rail-card__name">{ws.name}</span>
+              {disambiguator ? (
+                <span className="ws-rail-card__disambiguator" title={ws.cwd ?? ''}>
+                  {disambiguator}
+                </span>
+              ) : null}
               {showHostBadge && host ? (
                 <HostBadge host={host} className="ws-rail-card__host-badge" />
               ) : null}
@@ -219,18 +254,18 @@ export function WorkspaceRailCard({
                   title={t('rail.workspace.runningBadge', { count: runningCount })}
                   aria-label={t('rail.workspace.runningBadge', { count: runningCount })}
                 >
-                  {t('workspace.mode.activeSessions', { count: runningCount })}
+                  {runningCount}
                 </span>
               ) : null}
-            </span>
-          </span>
-
-          <span className="ws-rail-card__meta">
-            <span className="ws-rail-card__path" title={ws.cwd ?? ''}>
-              {pathHint}
-            </span>
-            <span className="ws-rail-card__counts">
-              <span className="ws-rail-card__total-count">{countBadge}</span>
+              {countValue > 0 ? (
+                <span
+                  className="ws-rail-card__total-count"
+                  title={countLabel}
+                  aria-label={countLabel}
+                >
+                  {countValue}
+                </span>
+              ) : null}
             </span>
           </span>
         </button>
@@ -293,15 +328,22 @@ export function WorkspaceRailCard({
           listKey={ws.workspaceKey}
           items={childTasks}
           selectedWorkspaceKey={selectedWorkspaceKey}
+          selectedHostId={selectedHostId}
+          selectedSessionId={selectedSessionId}
+          sessionIndex={sessionIndex}
+          expandedTasks={expandedTasks}
           openTabCounts={openTabCounts}
+          onToggleTask={onToggleTask}
           onSelectTaskWorkspace={onSelectTaskWorkspace}
+          onSelectTaskSession={onSelectTaskSession}
           onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
         />
       ) : null}
-      {childTasks.length === 0 && subordinateSessions.length > 0 && !collapsed ? (
+      {unboundActiveSessions.length > 0 && !collapsed ? (
         <WorkspaceCardSessionList
           ws={ws}
-          sessions={subordinateSessions}
+          sessions={unboundActiveSessions}
+          selectedHostId={selectedHostId}
           selectedSessionId={selectedSessionId}
           onSelectSession={onSelectSession}
         />

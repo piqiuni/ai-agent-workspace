@@ -305,7 +305,7 @@ export function ConsoleView({
   const activeTaskWorkspaceRef = useRef<string | null>(null);
   const selectTaskWorkspaceRef = useRef<(tw: TaskWorkspace) => void>(() => {});
   const taskWs = useTaskWorkspaces({
-    hosts: visibleHosts, activeWorkspaceKey: workspaceTabs.activeWorkspaceKey, setError,
+    hosts: visibleHosts, activeWorkspaceKey: workspaceTabs.activeWorkspaceKey, sessionsLoaded, setError,
     onSelectTaskWorkspace: (tw) => { draft.clearDraftSession(); selectTaskWorkspaceRef.current(tw); },
     onRefreshProjects: refreshAfterProjectImport,
   });
@@ -397,7 +397,7 @@ export function ConsoleView({
   });
   const railProps = {
     user, hosts: visibleHosts, sessionsByHost, projectsByHost, logicalProjects,
-    workspaces, archivedView, loadingSessions: sessionsLoading, hostFilter,
+    workspaces, taskWorkspaces: taskWs.taskWorkspaces, archivedView, loadingSessions: sessionsLoading, hostFilter,
     providerFilter, statusFilter, projectFilter, search, searchInputRef,
     selectedSessionId, selectedHostId, selectedWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     unread, runningStarts, approvalCounts: paseo.approvalCounts, indexWarning,
@@ -421,17 +421,9 @@ export function ConsoleView({
     onRequestArchiveWorkspace: (node: Parameters<typeof ux.toggleWorkspacePin>[0]) => { if (node.workspaceId) void ux.requestArchiveWithPreflight({ kind: 'workspace', id: node.workspaceId, name: node.name }); },
     onVerifyWorkspace: (workspaceId: string) => { void verifyWorkspaceAndRefresh(workspaceId).catch(() => {}); },
     onCreateTaskWorkspace: taskWs.openCreateDialog,
-    onOpenWorkspace: () => {
-      draft.clearDraftSession();
-      splitPane.closeSecondary();
-      workspaceTabs.deactivate();
-      setSelectedHostId(null);
-      setSelectedSessionId(null);
-      setSession(null);
-      setPreview(null);
-      setArtifactOpen(false);
-      setDrawerOpen(false);
-    },
+    onSelectTaskWorkspace: (tw: TaskWorkspace) => { draft.clearDraftSession(); workspaceMode.selectTaskWorkspace(tw); },
+    onNewSessionForTaskWorkspace: (tw: TaskWorkspace) => { workspaceMode.selectTaskWorkspace(tw); draft.openDraftSession(null, { hostId: tw.hostId, cwd: tw.worktreePath || tw.projectCwd }); },
+    onOpenWorkspace: () => { draft.clearDraftSession(); splitPane.closeSecondary(); workspaceTabs.deactivate(); setSelectedHostId(null); setSelectedSessionId(null); setSession(null); setPreview(null); setArtifactOpen(false); setDrawerOpen(false); },
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
@@ -639,7 +631,7 @@ export function ConsoleView({
         standaloneActions: { onCreate: (hostId) => { void ux.createStandaloneWorkspace(hostId); }, onTogglePin: (node, pinned) => { void ux.toggleWorkspacePin(node, pinned); }, onRequestArchive: (node) => { if (node.workspaceId) void ux.requestArchiveWithPreflight({ kind: 'workspace', id: node.workspaceId, name: node.name }); } },
         onSelectTab: handleSelectTab, onCloseTab: workspaceMode.closeTab,
         onCloseOtherTabs: (keepId) => workspaceMode.closeOtherTabs(keepId, visibleTabItems.map((item) => item.id)),
-        onSelectWorkspaceSession: (hostId, sessionId) => { draft.clearDraftSession(); workspaceMode.openSession(hostId, sessionId); },
+        onSelectWorkspaceSession: (hostId, sessionId, wsKey) => { draft.clearDraftSession(); workspaceMode.openSession(hostId, sessionId, wsKey); },
         onNewSession: () => taskWs.activeTaskWorkspace ? draft.openDraftSession(null, { hostId: taskWs.activeTaskWorkspace.hostId, cwd: taskWs.activeTaskWorkspace.worktreePath || taskWs.activeTaskWorkspace.projectCwd }) : paseo.openNewSessionForActiveWorkspace(),
         onOpenTerminal: () => { draft.clearDraftSession(); openTerminalTab(); }, onOpenServices: () => setServicesOpen(true),
         onSplitTab: splitPane.canSplit ? splitPane.toggleSplit : undefined, onLoadArchived: paseo.loadArchivedSessions,
