@@ -1192,7 +1192,7 @@ test("api", async (t) => {
   assert.equal(claudeCapabilities?.capabilities.send, "supported");
   assert.deepEqual(claudeCapabilities?.nativeInput, {
     slash: "unsupported",
-    mention: "unsupported",
+    mention: "supported",
   });
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
@@ -1270,7 +1270,7 @@ test("api", async (t) => {
   );
   assert.deepEqual((clearedClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
     slash: "unsupported",
-    mention: "unsupported",
+    mention: "supported",
   });
 
   // SSH Hosts require their own explicit remote executable; the descriptor
@@ -1316,7 +1316,7 @@ test("api", async (t) => {
   );
   assert.deepEqual((clearedSshClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
     slash: "unsupported",
-    mention: "unsupported",
+    mention: "supported",
   });
 
   for (const id of [

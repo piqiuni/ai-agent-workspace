@@ -127,7 +127,7 @@ test('#571 Composer removes AGY citation block and forwards citation context on 
   const composerSrc = fs.readFileSync(path.join(srcRoot, 'components/Composer.tsx'), 'utf8');
   assert.doesNotMatch(composerSrc, /mentionSendError\([^,]+,\s*!isAgy/);
   assert.match(composerSrc, /mentionSendError\(pickers\.citations\.length,\s*true,\s*t\)/);
-  assert.match(composerSrc, /context:\s*\{\s*citationSnapshotIds:\s*message\.citationSnapshotIds\s*\}/);
+  assert.match(composerSrc, /buildComposerMessageContext\(\{[\s\S]*citationSnapshotIds:\s*message\.citationSnapshotIds/);
 
   const sessionsApiSrc = fs.readFileSync(path.join(srcRoot, 'lib/api/sessions.ts'), 'utf8');
   assert.match(sessionsApiSrc, /if \(options\?\.context\) payload\.context = options\.context/);
@@ -224,7 +224,7 @@ test('#571 mentionProviderLabel, filtering, and Host+Provider badges work across
     clearFilePicker: () => {},
   };
   const pickerHtml = renderToStaticMarkup(createElement(ComposerPickers, { pickers: fakePickers }));
-  assert.match(pickerHtml, /Filter by title, host, or provider/);
+  assert.match(pickerHtml, /Search files, folders, or conversations/);
   assert.match(pickerHtml, /composer-palette-badge/);
   assert.match(pickerHtml, /Direct Model/);
   assert.match(pickerHtml, /Paseo/);
@@ -245,7 +245,7 @@ test('#571 mentionProviderLabel, filtering, and Host+Provider badges work across
   assert.match(chipHtml, /冻结快照/);
 
   const zhPickerHtml = renderToStaticMarkup(createElement(ComposerPickers, { pickers: fakePickers }));
-  assert.match(zhPickerHtml, /按标题、机器或 Provider 筛选/);
+  assert.match(zhPickerHtml, /搜索文件、文件夹或会话/);
 
   // Parity check for added keys.
   for (const key of [
