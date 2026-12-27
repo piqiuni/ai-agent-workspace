@@ -64,8 +64,9 @@ export function GitWorktreesPanel({
     return [...new Set(out)];
   }, [logicalProjects, selectedHostId]);
 
-  const [cwdInput, setCwdInput] = useState<string>(() => hostWorkspaces[0] ?? '');
+  const [cwdInput, setCwdInput] = useState<string>('');
   const [repoRoot, setRepoRoot] = useState<string | null>(null);
+  const [repos, setRepos] = useState<Array<{ repoRoot: string; worktrees: GitWorktreeEntry[]; error?: string }>>([]);
   const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>(initialWorktrees ?? []);
   const [loadingWt, setLoadingWt] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
@@ -78,12 +79,6 @@ export function GitWorktreesPanel({
       setSelectedHostId(gitHosts[0]!.id);
     }
   }, [gitHosts, selectedHostId]);
-
-  useEffect(() => {
-    if (!cwdInput && hostWorkspaces.length > 0) {
-      setCwdInput(hostWorkspaces[0]!);
-    }
-  }, [hostWorkspaces, cwdInput]);
 
   useEffect(() => {
     if (!autoLoad || initialSettings) return;
@@ -101,16 +96,19 @@ export function GitWorktreesPanel({
     };
   }, [autoLoad, initialSettings]);
 
-  const loadWorktrees = useCallback(async (hostId: string, cwd: string) => {
-    if (!hostId || !cwd.trim()) return;
+  const loadWorktrees = useCallback(async (hostId: string, cwd?: string) => {
+    if (!hostId) return;
     setLoadingWt(true);
     setWtError('');
     setWtNotice('');
     try {
-      const res = await api.gitWorktrees(hostId, cwd.trim());
-      setRepoRoot(res.repoRoot);
+      const cleanCwd = cwd?.trim();
+      const res = await api.gitWorktrees(hostId, cleanCwd || undefined);
+      setRepoRoot(cleanCwd ? res.repoRoot : null);
+      setRepos(res.repos ?? (res.repoRoot ? [{ repoRoot: res.repoRoot, worktrees: res.worktrees }] : []));
       setWorktrees(res.worktrees);
     } catch (cause) {
+      setRepos([]);
       setWorktrees([]);
       setWtError(errMsg(cause, t('settings.gitWorktrees.error.load')));
     } finally {
@@ -119,9 +117,9 @@ export function GitWorktreesPanel({
   }, [t]);
 
   useEffect(() => {
-    if (!autoLoad || initialWorktrees || !selectedHostId || !cwdInput.trim()) return;
-    void loadWorktrees(selectedHostId, cwdInput);
-  }, [autoLoad, initialWorktrees, selectedHostId, cwdInput, loadWorktrees]);
+    if (!autoLoad || initialWorktrees || !selectedHostId) return;
+    void loadWorktrees(selectedHostId, cwdInput || undefined);
+  }, [autoLoad, initialWorktrees, selectedHostId, loadWorktrees]);
 
   const handleSavePrefs = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -139,19 +137,20 @@ export function GitWorktreesPanel({
     }
   };
 
-  const handleRemove = async (entry: GitWorktreeEntry, force: boolean) => {
-    if (!selectedHostId || !cwdInput.trim() || entry.isMain) return;
+  const handleRemove = async (entry: GitWorktreeEntry, force: boolean, repoCwd?: string) => {
+    const targetCwd = (repoCwd ?? cwdInput).trim() || entry.path;
+    if (!selectedHostId || !targetCwd || entry.isMain) return;
     setBusyPath(entry.path);
     setWtError('');
     setWtNotice('');
     try {
       await api.gitRemoveWorktree(selectedHostId, {
-        cwd: cwdInput.trim(),
+        cwd: targetCwd,
         worktreePath: entry.path,
         force,
       });
       setWtNotice(t('settings.gitWorktrees.removedNotice', { path: entry.path }));
-      await loadWorktrees(selectedHostId, cwdInput);
+      await loadWorktrees(selectedHostId, cwdInput || undefined);
     } catch (cause) {
       setWtError(errMsg(cause, t('settings.gitWorktrees.error.remove')));
     } finally {
@@ -159,15 +158,16 @@ export function GitWorktreesPanel({
     }
   };
 
-  const handlePrune = async () => {
-    if (!selectedHostId || !cwdInput.trim()) return;
+  const handlePrune = async (repoCwd?: string) => {
+    const targetCwd = (repoCwd ?? cwdInput).trim() || repoRoot || repos[0]?.repoRoot || '';
+    if (!selectedHostId || !targetCwd) return;
     setPruning(true);
     setWtError('');
     setWtNotice('');
     try {
-      const res = await api.gitPruneWorktrees(selectedHostId, cwdInput.trim());
+      const res = await api.gitPruneWorktrees(selectedHostId, targetCwd);
       setWtNotice(res.output || t('settings.gitWorktrees.prunedNotice'));
-      await loadWorktrees(selectedHostId, cwdInput);
+      await loadWorktrees(selectedHostId, cwdInput || undefined);
     } catch (cause) {
       setWtError(errMsg(cause, t('settings.gitWorktrees.error.prune')));
     } finally {
@@ -291,23 +291,31 @@ export function GitWorktreesPanel({
           <button
             type="button"
             className="button button--ghost button--small"
-            disabled={loadingWt || !selectedHostId || !cwdInput.trim()}
-            onClick={() => void loadWorktrees(selectedHostId, cwdInput)}
+            disabled={loadingWt || !selectedHostId}
+            onClick={() => {
+              setCwdInput('');
+              void loadWorktrees(selectedHostId);
+            }}
           >
             {loadingWt ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
-            <span>{t('common.action.refresh')}</span>
+            <span>{t('settings.gitWorktrees.allReposBtn')}</span>
           </button>
 
           <button
             type="button"
             className="button button--ghost button--small"
-            disabled={pruning || !selectedHostId || !cwdInput.trim()}
+            disabled={pruning || !selectedHostId || (!cwdInput.trim() && !repoRoot && repos.length === 0)}
             onClick={() => void handlePrune()}
           >
             <Scissors size={12} aria-hidden="true" />
             <span>{t('settings.gitWorktrees.prune')}</span>
           </button>
         </div>
+
+        <p className="accounts-note">
+          {t('settings.gitWorktrees.allReposHint')}
+          {repos.length > 0 ? ` · ${t('settings.gitWorktrees.repoCount', { count: repos.length })}` : ''}
+        </p>
 
         {hostWorkspaces.length > 0 ? (
           <div className="git-wt-ws-chips">
@@ -336,8 +344,73 @@ export function GitWorktreesPanel({
         {wtError ? <div className="git-wt-error" role="alert">{wtError}</div> : null}
         {wtNotice ? <div className="git-wt-notice" role="status">{wtNotice}</div> : null}
 
-        {worktrees.length === 0 ? (
-          <p className="git-wt-empty">{t('settings.gitWorktrees.empty')}</p>
+        {worktrees.length === 0 && repos.length === 0 ? (
+          <p className="git-wt-empty">{t('settings.gitWorktrees.noReposFound')}</p>
+        ) : repos.length > 1 ? (
+          <div className="git-wt-repos" data-testid="git-worktrees-repos">
+            {repos.map((group) => (
+              <div key={group.repoRoot} className="git-wt-repo-group" data-repo-root={group.repoRoot}>
+                <p className="git-wt-root">
+                  {t('settings.gitWorktrees.repoRoot', { path: group.repoRoot })}
+                </p>
+                {group.error ? <div className="git-wt-error" role="alert">{group.error}</div> : null}
+                <div className="git-wt-list">
+                  {group.worktrees.map((wt) => (
+                    <div key={wt.path} className="git-wt-row" data-worktree-path={wt.path}>
+                      <div className="git-wt-row__main">
+                        <div className="git-wt-row__top">
+                          <strong data-worktree-branch={wt.branch ?? (wt.detached ? 'detached' : '')}>
+                            {wt.branch ?? (wt.detached
+                              ? t('settings.gitWorktrees.detached')
+                              : t('settings.gitWorktrees.noBranch'))}
+                          </strong>
+                          {wt.isMain ? (
+                            <span className="git-wt-badge git-wt-badge--main">
+                              {t('settings.gitWorktrees.mainBadge')}
+                            </span>
+                          ) : null}
+                          <span
+                            className={`git-wt-badge${wt.dirty ? ' git-wt-badge--warn' : ''}`}
+                            data-worktree-dirty={wt.dirty === null ? 'unknown' : wt.dirty ? 'dirty' : 'clean'}
+                          >
+                            {wt.dirty === null
+                              ? t('settings.gitWorktrees.dirtyUnknown')
+                              : wt.dirty
+                                ? t('settings.gitWorktrees.dirty')
+                                : t('settings.gitWorktrees.clean')}
+                          </span>
+                        </div>
+                        <code className="git-wt-path" title={wt.path}>{wt.path}</code>
+                      </div>
+                      <div className="git-wt-row__actions">
+                        {!wt.isMain ? (
+                          <>
+                            <button
+                              type="button"
+                              className="button button--ghost button--small"
+                              disabled={busyPath === wt.path}
+                              onClick={() => void handleRemove(wt, false, group.repoRoot)}
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                              <span>{t('common.action.remove')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="button button--ghost button--small git-wt-force"
+                              disabled={busyPath === wt.path}
+                              onClick={() => void handleRemove(wt, true, group.repoRoot)}
+                            >
+                              <span>{t('settings.gitWorktrees.forceRemove')}</span>
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="git-wt-list">
             {worktrees.map((wt) => (

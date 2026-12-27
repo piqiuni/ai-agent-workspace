@@ -171,6 +171,30 @@
   color: var(--provider-claude-text);
 }
 
+.mcp-source-badge--agy {
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.mcp-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.mcp-scope-badge--project {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
 .mcp-server-actions {
   display: flex;
   flex-wrap: wrap;

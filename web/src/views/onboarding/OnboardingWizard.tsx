@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, FolderSearch, RefreshCw, X } from 'lucide-react';
 import { useT } from '../../i18n/store';
+import '../../i18n/dialogCatalogs';
 import type { MessageKey } from '../../i18n/types';
 import { api } from '../../lib/api';
+import type { DiscoveredWorkspace, DiscoveredWorkspaceSource } from '../../lib/api/projects';
 import {
   loadFontPreset,
   loadThemeMode,
@@ -11,6 +13,7 @@ import {
   type FontPreset,
   type ThemeMode,
 } from '../../lib/prefs';
+import { Spinner } from '../../components/ui';
 import {
   AppearanceStep,
   CliCheckStep,
@@ -22,7 +25,6 @@ import {
   markOnboardingCompleted,
   ONBOARDING_CLI_ORDER,
   ONBOARDING_REOPEN_EVENT,
-  ONBOARDING_TOTAL_STEPS,
   openSpotlightTour,
   resolveLocalHost,
   shouldAutoOpenOnboarding,
@@ -30,26 +32,32 @@ import {
   type OnboardingStep,
 } from './onboardingState';
 
+export type WizardStep = OnboardingStep | 5;
+const WIZARD_TOTAL_STEPS = 5;
+
 export interface OnboardingWizardProps {
   /** Override auto-open decision for deterministic SSR/unit tests. */
   initialOpen?: boolean;
   /** Override starting step for deterministic SSR/unit tests. */
-  initialStep?: OnboardingStep;
+  initialStep?: WizardStep;
   /** Seed CLI probe items without issuing network calls. */
   initialProbes?: OnboardingCliItem[];
   /** Seed detected host name for deterministic tests. */
   initialHostName?: string | null;
-  /** Disable automatic Step 2 API probing in unit/SSR tests. */
+  /** Seed discovered CLI workspaces without issuing network calls. */
+  initialDiscovered?: DiscoveredWorkspace[];
+  /** Disable automatic API probing in unit/SSR tests. */
   autoProbe?: boolean;
   /** Optional callback fired whenever the wizard closes (skip or finish). */
   onClose?: () => void;
 }
 
-const STEP_TABS: ReadonlyArray<{ step: OnboardingStep; labelKey: MessageKey }> = [
+const STEP_TABS: ReadonlyArray<{ step: WizardStep; labelKey: MessageKey }> = [
   { step: 1, labelKey: 'onboarding.step1.tab' },
   { step: 2, labelKey: 'onboarding.step2.tab' },
-  { step: 3, labelKey: 'onboarding.step3.tab' },
-  { step: 4, labelKey: 'onboarding.step4.tab' },
+  { step: 3, labelKey: 'onboarding.import.tab' },
+  { step: 4, labelKey: 'onboarding.step3.tab' },
+  { step: 5, labelKey: 'onboarding.step4.tab' },
 ];
 
 export function OnboardingWizard({
@@ -57,6 +65,7 @@ export function OnboardingWizard({
   initialStep = 1,
   initialProbes,
   initialHostName = null,
+  initialDiscovered,
   autoProbe = true,
   onClose,
 }: OnboardingWizardProps) {
@@ -64,10 +73,11 @@ export function OnboardingWizard({
   const [open, setOpen] = useState<boolean>(() =>
     initialOpen !== undefined ? initialOpen : shouldAutoOpenOnboarding(),
   );
-  const [step, setStep] = useState<OnboardingStep>(initialStep);
+  const [step, setStep] = useState<WizardStep>(initialStep);
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => loadThemeMode());
   const [fontPreset, setFontPresetState] = useState<FontPreset>(() => loadFontPreset());
 
+  const [hostId, setHostId] = useState<string | null>(null);
   const [hostName, setHostName] = useState<string | null>(initialHostName);
   const [cliItems, setCliItems] = useState<OnboardingCliItem[]>(
     () => initialProbes ?? buildDefaultCliItems(),
@@ -75,6 +85,17 @@ export function OnboardingWizard({
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState('');
   const probedOnceRef = useRef(Boolean(initialProbes));
+
+  const [discovered, setDiscovered] = useState<DiscoveredWorkspace[]>(initialDiscovered ?? []);
+  const [selectedCwds, setSelectedCwds] = useState<Set<string>>(
+    () => new Set((initialDiscovered ?? []).filter((w) => !w.alreadyRegistered).map((w) => w.cwd)),
+  );
+  const [sourceFilter, setSourceFilter] = useState<'all' | DiscoveredWorkspaceSource>('all');
+  const [scanningWs, setScanningWs] = useState(false);
+  const [importingWs, setImportingWs] = useState(false);
+  const [wsNotice, setWsNotice] = useState('');
+  const [wsError, setWsError] = useState('');
+  const scannedOnceRef = useRef(Boolean(initialDiscovered));
 
   const completeAndClose = useCallback(() => {
     markOnboardingCompleted();
@@ -103,10 +124,12 @@ export function OnboardingWizard({
           targetHost = ensured.host;
         }
         if (!targetHost) {
+          setHostId(null);
           setHostName(null);
           setCliItems(buildDefaultCliItems());
           return;
         }
+        setHostId(targetHost.id);
         setHostName(targetHost.name);
 
         const nextItems = buildDefaultCliItems();
@@ -149,6 +172,59 @@ export function OnboardingWizard({
     [t],
   );
 
+  const scanWorkspaces = useCallback(async () => {
+    setScanningWs(true);
+    setWsError('');
+    setWsNotice('');
+    try {
+      let targetHostId = hostId;
+      if (!targetHostId) {
+        const { hosts } = await api.hosts();
+        const targetHost = resolveLocalHost(hosts);
+        if (targetHost) {
+          targetHostId = targetHost.id;
+          setHostId(targetHost.id);
+          setHostName(targetHost.name);
+        }
+      }
+      if (!targetHostId) {
+        setDiscovered([]);
+        return;
+      }
+      const res = await api.discoveredWorkspaces(targetHostId);
+      setDiscovered(res.workspaces);
+      setSelectedCwds(
+        new Set(res.workspaces.filter((w) => !w.alreadyRegistered).map((w) => w.cwd)),
+      );
+    } catch (cause) {
+      const detail = cause instanceof Error && cause.message ? cause.message : String(cause);
+      setWsError(t('onboarding.import.error', { detail }));
+    } finally {
+      setScanningWs(false);
+    }
+  }, [hostId, t]);
+
+  const handleImportSelected = async () => {
+    if (!hostId || selectedCwds.size === 0) return;
+    setImportingWs(true);
+    setWsError('');
+    setWsNotice('');
+    try {
+      const targets = [...selectedCwds].map((cwd) => ({ hostId, cwd }));
+      const res = await api.importProjects({ targetProjectId: null, workspaces: targets });
+      setWsNotice(t('onboarding.import.importedNotice', { count: res.workspaces.length }));
+      setDiscovered((prev) =>
+        prev.map((w) => (selectedCwds.has(w.cwd) ? { ...w, alreadyRegistered: true } : w)),
+      );
+      setSelectedCwds(new Set());
+    } catch (cause) {
+      const detail = cause instanceof Error && cause.message ? cause.message : String(cause);
+      setWsError(t('onboarding.import.error', { detail }));
+    } finally {
+      setImportingWs(false);
+    }
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onReopen = () => {
@@ -166,6 +242,12 @@ export function OnboardingWizard({
   }, [open, step, autoProbe, runCliProbe]);
 
   useEffect(() => {
+    if (!open || step !== 3 || !autoProbe || scannedOnceRef.current) return;
+    scannedOnceRef.current = true;
+    void scanWorkspaces();
+  }, [open, step, autoProbe, scanWorkspaces]);
+
+  useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -176,6 +258,14 @@ export function OnboardingWizard({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, completeAndClose]);
+
+  const visibleDiscovered = useMemo(
+    () =>
+      sourceFilter === 'all'
+        ? discovered
+        : discovered.filter((item) => item.sources.includes(sourceFilter)),
+    [discovered, sourceFilter],
+  );
 
   if (!open) return null;
 
@@ -190,16 +280,15 @@ export function OnboardingWizard({
   };
 
   const goPrev = () => {
-    if (step > 1) setStep((step - 1) as OnboardingStep);
+    if (step > 1) setStep((step - 1) as WizardStep);
   };
 
   const goNext = () => {
-    if (step < ONBOARDING_TOTAL_STEPS) {
-      setStep((step + 1) as OnboardingStep);
-    } else {
-      completeAndClose();
-    }
+    if (step < WIZARD_TOTAL_STEPS) setStep((step + 1) as WizardStep);
+    else completeAndClose();
   };
+
+  const isLastStep = step === WIZARD_TOTAL_STEPS;
 
   return (
     <div
@@ -256,6 +345,110 @@ export function OnboardingWizard({
             />
           ) : null}
           {step === 3 ? (
+            <div className="onboarding-step" data-onboarding-step="3" data-testid="onboarding-import-step">
+              <div className="onboarding-step__header">
+                <div>
+                  <h2 className="onboarding-title">{t('onboarding.import.title')}</h2>
+                  <p className="onboarding-subtitle">{t('onboarding.import.subtitle')}</p>
+                </div>
+                <button
+                  type="button"
+                  className="button button--small"
+                  disabled={scanningWs}
+                  data-testid="onboarding-scan-ws"
+                  onClick={() => void scanWorkspaces()}
+                >
+                  {scanningWs ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
+                  <span>{t('onboarding.import.scanBtn')}</span>
+                </button>
+              </div>
+
+              <div className="segmented" role="group">
+                {(['all', 'codex', 'claude', 'agy', 'paseo'] as const).map((src) => (
+                  <button
+                    key={src}
+                    type="button"
+                    className={`segment${sourceFilter === src ? ' segment--active' : ''}`}
+                    onClick={() => setSourceFilter(src)}
+                  >
+                    {src === 'all' ? t('onboarding.import.filterAll') : src.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              {wsError ? <div className="field-error">{wsError}</div> : null}
+              {wsNotice ? <div className="account-ok-banner">{wsNotice}</div> : null}
+
+              {scanningWs ? (
+                <div className="settings-loading">
+                  <Spinner size={13} />
+                  <span>{t('onboarding.import.scanning')}</span>
+                </div>
+              ) : visibleDiscovered.length === 0 ? (
+                <p className="accounts-empty">{t('onboarding.import.empty')}</p>
+              ) : (
+                <div className="project-import-list">
+                  {visibleDiscovered.map((ws) => (
+                    <label
+                      key={ws.cwd}
+                      className={`project-import-row${ws.alreadyRegistered ? ' project-import-row--locked' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedCwds.has(ws.cwd)}
+                        disabled={ws.alreadyRegistered || importingWs}
+                        onChange={() => {
+                          setSelectedCwds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(ws.cwd)) next.delete(ws.cwd);
+                            else next.add(ws.cwd);
+                            return next;
+                          });
+                        }}
+                      />
+                      <span className="project-import-row__copy">
+                        <span className="project-import-name">{ws.name}</span>
+                        <span className="project-import-path">{ws.cwd}</span>
+                      </span>
+                      <span className="project-import-row__meta">
+                        {ws.sources.map((src) => (
+                          <span className="chip" key={src}>
+                            {src.toUpperCase()}
+                          </span>
+                        ))}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <div className="accounts-sync-checks">
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  data-testid="onboarding-import-skip-step"
+                  onClick={() => setStep(4)}
+                >
+                  {t('onboarding.import.skipStep')}
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--primary"
+                  disabled={importingWs || selectedCwds.size === 0 || !hostId}
+                  data-testid="onboarding-import-confirm"
+                  onClick={() => void handleImportSelected()}
+                >
+                  {importingWs ? <Spinner size={12} /> : <FolderSearch size={12} aria-hidden="true" />}
+                  <span>
+                    {importingWs
+                      ? t('onboarding.import.importing')
+                      : t('onboarding.import.importBtn', { count: selectedCwds.size })}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {step === 4 ? (
             <AppearanceStep
               themeMode={themeMode}
               fontPreset={fontPreset}
@@ -263,13 +456,13 @@ export function OnboardingWizard({
               onSelectFont={handleSelectFont}
             />
           ) : null}
-          {step === 4 ? <ShortcutsStep /> : null}
+          {step === 5 ? <ShortcutsStep /> : null}
         </div>
 
         <footer className="onboarding-modal__foot">
           <div className="onboarding-modal__foot-left">
             <span className="onboarding-step-counter">
-              {t('onboarding.stepCounter', { current: step, total: ONBOARDING_TOTAL_STEPS })}
+              {t('onboarding.stepCounter', { current: step, total: WIZARD_TOTAL_STEPS })}
             </span>
             <button
               type="button"
@@ -292,7 +485,7 @@ export function OnboardingWizard({
                 <span>{t('onboarding.action.back')}</span>
               </button>
             ) : null}
-            {step === ONBOARDING_TOTAL_STEPS ? (
+            {isLastStep ? (
               <button
                 type="button"
                 className="button button--small"
@@ -305,15 +498,13 @@ export function OnboardingWizard({
             <button
               type="button"
               className="button button--small button--accent"
-              data-testid={step === ONBOARDING_TOTAL_STEPS ? 'onboarding-finish' : 'onboarding-next'}
+              data-testid={isLastStep ? 'onboarding-finish' : 'onboarding-next'}
               onClick={goNext}
             >
               <span>
-                {step === ONBOARDING_TOTAL_STEPS
-                  ? t('onboarding.action.finish')
-                  : t('onboarding.action.next')}
+                {isLastStep ? t('onboarding.action.finish') : t('onboarding.action.next')}
               </span>
-              {step === ONBOARDING_TOTAL_STEPS ? (
+              {isLastStep ? (
                 <Check size={13} aria-hidden="true" />
               ) : (
                 <ArrowRight size={13} aria-hidden="true" />

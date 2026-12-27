@@ -231,9 +231,13 @@ async function execGitForHost(
   args: string[],
   timeoutMs = GIT_TIMEOUT_MS,
 ): Promise<{ stdout: string; stderr: string }> {
+  // Containment fence (resolveAuthorizedGitCwd / resolveAuthorizedSshGitCwd)
+  // has already run before reaching here, so safe.directory=* prevents dubious
+  // ownership failures on mounted/shared repos without widening workspace scope.
+  const fencedArgs = ["-c", "safe.directory=*", ...args];
   if (host.config.kind === "local") {
     try {
-      const result = await execFileAsync("git", buildSafeGitArgs(args, { cwd }), {
+      const result = await execFileAsync("git", buildSafeGitArgs(fencedArgs, { cwd }), {
         encoding: "utf8",
         timeout: timeoutMs,
         maxBuffer: GIT_MAX_BUFFER,
@@ -256,7 +260,7 @@ async function execGitForHost(
   }
 
   if (host.config.kind === "ssh") {
-    const remote = await runRemoteAsync(host.config, buildSshGitArgv(cwd, args), timeoutMs, 10);
+    const remote = await runRemoteAsync(host.config, buildSshGitArgv(cwd, fencedArgs), timeoutMs, 10);
     if (!remote.ok) {
       const detail = (remote.stderr || remote.stdout || `exit code ${remote.code ?? "null"}`)
         .trim()

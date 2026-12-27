@@ -1,11 +1,7 @@
-import { LogOut, Type, UserRound } from 'lucide-react';
-import { Spinner } from '../../components/ui';
+import { Type } from 'lucide-react';
 import { THEME_MODES } from '../../lib/prefs';
-import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
-import { NotificationSettingsPanel } from './NotificationSettingsPanel';
-import { AutomationPolicyPanel } from './AutomationPolicyPanel';
 import { openSpotlightTour, reopenOnboardingWizard } from '../onboarding/onboardingState';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -19,7 +15,6 @@ const THEME_LABELS: Record<string, MessageKey> = {
 
 export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
-  const admin = snapshot.user.role === 'admin';
   return (
     <>
       <section className="settings-section" data-settings-section="preferences">
@@ -67,39 +62,10 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
               </button>
             </div>
           </div>
-
-          <div className="settings-pref-row">
-            <span className="settings-pref-label">{t('settings.general.trayAlerts')}</span>
-            <button
-              type="button"
-              className={`toggle${snapshot.attentionMuted ? '' : ' is-on'}`}
-              aria-pressed={!snapshot.attentionMuted}
-              aria-label={
-                snapshot.attentionMuted
-                  ? t('common.action.enableTray')
-                  : t('common.action.muteTray')
-              }
-              title={
-                snapshot.attentionMuted
-                  ? t('common.action.enableTray')
-                  : t('common.action.muteTray')
-              }
-              onClick={() => {
-                const next = !snapshot.attentionMuted;
-                actions.setAttentionMuted(next);
-                actions.onAttentionMutedChange(next);
-              }}
-            >
-              <span className="toggle-knob" aria-hidden="true" />
-            </button>
-          </div>
         </div>
 
         <AppearanceControls snapshot={snapshot} actions={actions} />
       </section>
-
-      <NotificationSettingsPanel />
-      <AutomationPolicyPanel />
 
       <section className="settings-section" data-settings-section="onboarding-guide">
         <div className="settings-section-head">
@@ -126,36 +92,6 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
               </button>
             </div>
           </div>
-        </div>
-      </section>
-
-      <section className="settings-section" data-settings-section="account">
-        <div className="settings-section-head">
-          <UserRound size={14} aria-hidden="true" />
-          <h3 className="settings-section-title">{t('settings.section.account')}</h3>
-        </div>
-        <div className="account-row">
-          <div className="account-avatar">
-            <UserRound size={16} aria-hidden="true" />
-          </div>
-          <div className="account-copy">
-            <div className="account-name">{snapshot.user.username}</div>
-            <div className="account-meta">
-              <span className={`chip${admin ? ' chip--accent' : ''}`}>
-                {snapshot.user.role}
-              </span>
-              <span className="muted">{shortId(snapshot.user.id, 10)}</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="button button--small button--ghost"
-            disabled={snapshot.busy}
-            onClick={actions.signOut}
-          >
-            {snapshot.busy ? <Spinner /> : <LogOut size={13} aria-hidden="true" />}
-            {t('common.action.signOut')}
-          </button>
         </div>
       </section>
     </>

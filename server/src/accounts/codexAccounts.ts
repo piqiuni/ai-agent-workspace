@@ -7,11 +7,32 @@ import { env } from "../env.js";
 import { sniffCodexRolloutRateLimits } from "../usage/subscriptionQuota.js";
 import { sniffCodexRolloutDetailsAsync } from "../usage/codexRolloutSniff.js";
 import { atomicWritePrivateFile } from "./agyAccounts.js";
+import { validateRelayBaseUrl } from "./claudeAccounts.js";
 import {
   ProviderAccountError,
   type CodexAccountSummary,
   type CodexAccountsOverview,
 } from "./types.js";
+
+export type CodexWireApi = "responses" | "chat";
+
+export interface CodexRelayMetadata {
+  baseUrl: string;
+  wireApi: CodexWireApi;
+  defaultModel: string | null;
+  providerKey: string;
+}
+
+export interface ExtendedCodexAccountSummary extends Omit<CodexAccountSummary, "authMode"> {
+  authMode: "chatgpt-oauth" | "api-key" | "relay";
+  relay: CodexRelayMetadata | null;
+  syncedModelGateway: boolean;
+  syncedRelayQuota: boolean;
+}
+
+export interface ExtendedCodexAccountsOverview extends Omit<CodexAccountsOverview, "accounts"> {
+  accounts: ExtendedCodexAccountSummary[];
+}
 
 export interface CodexAccountsOptions {
   codexHome?: string;
@@ -27,10 +48,13 @@ interface CodexVaultIndexEntry {
   id: string;
   label: string;
   email: string | null;
-  authMode: "chatgpt-oauth" | "api-key";
+  authMode: "chatgpt-oauth" | "api-key" | "relay";
   planType: string | null;
   accountId: string | null;
   maskedSecret: string | null;
+  relay?: CodexRelayMetadata | null;
+  syncedModelGateway?: boolean;
+  syncedRelayQuota?: boolean;
   fingerprint: string;
   createdAt: number;
   lastUsedAt: number | null;
@@ -43,6 +67,7 @@ interface CodexVaultIndex {
 }
 
 const VALID_ID_RE = /^[A-Za-z0-9._-]+$/;
+const SOVREL_RELAY_PREFIX = "sovrel_relay_";
 
 function resolveCodexPaths(opts: CodexAccountsOptions = {}) {
   const codexHome = opts.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
@@ -52,10 +77,90 @@ function resolveCodexPaths(opts: CodexAccountsOptions = {}) {
   return {
     codexHome,
     authPath: path.join(codexHome, "auth.json"),
+    configPath: path.join(codexHome, "config.toml"),
     vaultDir,
     backupsDir: path.join(vaultDir, "backups"),
     indexPath: path.join(vaultDir, "accounts.json"),
   };
+}
+
+function escapeTomlStr(value: string): string {
+  return `"${value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t")}"`;
+}
+
+function readActiveModelProvider(configPath: string): string | null {
+  if (!fs.existsSync(configPath)) return null;
+  try {
+    const raw = fs.readFileSync(configPath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("[")) break;
+      const m = /^model_provider\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(trimmed);
+      if (m) return (m[1] ?? m[2] ?? "").trim() || null;
+    }
+  } catch {
+    /* unreadable config */
+  }
+  return null;
+}
+
+function updateCodexConfigForRelay(
+  tomlText: string,
+  providerKey: string,
+  label: string,
+  relay: CodexRelayMetadata,
+): string {
+  const eol = tomlText.includes("\r\n") ? "\r\n" : "\n";
+  const lines = tomlText.length === 0 ? [] : tomlText.split(/\r?\n/);
+  const firstTableIdx = lines.findIndex((ln) => /^\s*\[/.test(ln));
+  const topLines = (firstTableIdx >= 0 ? lines.slice(0, firstTableIdx) : lines).filter(
+    (ln) => !/^\s*model_provider\s*=/.test(ln) && !(relay.defaultModel && /^\s*model\s*=/.test(ln)),
+  );
+  const restLines = firstTableIdx >= 0 ? lines.slice(firstTableIdx) : [];
+
+  const headerLines = [`model_provider = ${escapeTomlStr(providerKey)}`];
+  if (relay.defaultModel) headerLines.push(`model = ${escapeTomlStr(relay.defaultModel)}`);
+
+  // Remove any existing [model_providers.<providerKey>] table before inserting fresh.
+  const keptRest: string[] = [];
+  let skipping = false;
+  const targetHeaderRe = new RegExp(`^\\s*\\[\\s*model_providers\\.(?:"${providerKey}"|'${providerKey}'|${providerKey})\\s*\\]`);
+  for (const ln of restLines) {
+    if (/^\s*\[/.test(ln)) skipping = targetHeaderRe.test(ln);
+    if (!skipping) keptRest.push(ln);
+  }
+  while (keptRest.length > 0 && keptRest[keptRest.length - 1] === "") keptRest.pop();
+  while (topLines.length > 0 && topLines[topLines.length - 1] === "") topLines.pop();
+
+  const block = [
+    `[model_providers.${providerKey}]`,
+    `name = ${escapeTomlStr(label)}`,
+    `base_url = ${escapeTomlStr(relay.baseUrl)}`,
+    `env_key = "OPENAI_API_KEY"`,
+    `wire_api = ${escapeTomlStr(relay.wireApi)}`,
+    "requires_openai_auth = false",
+  ];
+  const merged = [...headerLines, ...topLines, "", ...keptRest, ...(keptRest.length ? [""] : []), ...block];
+  return `${merged.join(eol)}${eol}`;
+}
+
+function clearSovrelRelayFromCodexConfig(tomlText: string): string | null {
+  const eol = tomlText.includes("\r\n") ? "\r\n" : "\n";
+  const lines = tomlText.split(/\r?\n/);
+  const firstTableIdx = lines.findIndex((ln) => /^\s*\[/.test(ln));
+  const top = firstTableIdx >= 0 ? lines.slice(0, firstTableIdx) : lines;
+  const activeMatch = top.find((ln) =>
+    new RegExp(`^\\s*model_provider\\s*=\\s*["']${SOVREL_RELAY_PREFIX}[A-Za-z0-9_]+["']`).test(ln),
+  );
+  if (!activeMatch) return null;
+  const nextTop = top.filter((ln) => ln !== activeMatch);
+  const rest = firstTableIdx >= 0 ? lines.slice(firstTableIdx) : [];
+  return `${[...nextTop, ...rest].join(eol)}${eol}`;
 }
 
 function readJsonSafe(filePath: string): unknown {
@@ -197,10 +302,11 @@ function assertValidId(accountId: string): string {
   return clean;
 }
 
-export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccountsOverview {
+export function listCodexAccounts(opts: CodexAccountsOptions = {}): ExtendedCodexAccountsOverview {
   const paths = resolveCodexPaths(opts);
   const index = loadVaultIndex(paths.indexPath);
   const currentRaw = readJsonSafe(paths.authPath) as Record<string, unknown> | null;
+  const activeProviderKey = readActiveModelProvider(paths.configPath);
 
   let currentFingerprint: string | null = null;
   let currentPresent = false;
@@ -233,8 +339,25 @@ export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccount
       : null;
 
   let activeId: string | null = null;
-  const accounts: CodexAccountSummary[] = index.accounts.map((entry) => {
-    const isActive = Boolean(currentFingerprint && entry.fingerprint === currentFingerprint);
+  const accounts: ExtendedCodexAccountSummary[] = index.accounts.map((entry) => {
+    const matchesKey =
+      entry.authMode === "relay" && entry.relay
+        ? Boolean(
+            activeProviderKey === entry.relay.providerKey &&
+              currentRaw &&
+              typeof currentRaw.OPENAI_API_KEY === "string" &&
+              crypto
+                .createHash("sha256")
+                .update(`relay:${entry.relay.providerKey}:${entry.relay.baseUrl}:${currentRaw.OPENAI_API_KEY.trim()}`)
+                .digest("hex")
+                .slice(0, 24) === entry.fingerprint,
+          )
+        : Boolean(
+            !activeProviderKey?.startsWith(SOVREL_RELAY_PREFIX) &&
+              currentFingerprint &&
+              entry.fingerprint === currentFingerprint,
+          );
+    const isActive = matchesKey;
     if (isActive && !activeId) activeId = entry.id;
     return {
       id: entry.id,
@@ -244,6 +367,9 @@ export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccount
       planType: entry.planType,
       accountId: entry.accountId,
       maskedSecret: entry.maskedSecret,
+      relay: entry.relay ?? null,
+      syncedModelGateway: Boolean(entry.syncedModelGateway),
+      syncedRelayQuota: Boolean(entry.syncedRelayQuota),
       isActive,
       createdAt: entry.createdAt,
       lastUsedAt: entry.lastUsedAt,
@@ -256,7 +382,7 @@ export function listCodexAccounts(opts: CodexAccountsOptions = {}): CodexAccount
 
 export async function listCodexAccountsAsync(
   opts: CodexAccountsOptions = {},
-): Promise<CodexAccountsOverview> {
+): Promise<ExtendedCodexAccountsOverview> {
   const base = listCodexAccounts({ ...opts, skipRateLimitSniff: true });
   if (!base.currentPresent) return base;
   const paths = resolveCodexPaths(opts);
@@ -291,7 +417,7 @@ export async function listCodexAccountsAsync(
 export function snapshotCurrentCodexAccount(
   label?: string,
   opts: CodexAccountsOptions = {},
-): CodexAccountsOverview {
+): ExtendedCodexAccountsOverview {
   const paths = resolveCodexPaths(opts);
   const now = opts.now ?? Date.now();
   const currentRaw = readJsonSafe(paths.authPath) as Record<string, unknown> | null;
@@ -346,7 +472,7 @@ export function snapshotCurrentCodexAccount(
 export function addCodexApiKeyAccount(
   input: { label?: string; apiKey: string },
   opts: CodexAccountsOptions = {},
-): CodexAccountsOverview {
+): ExtendedCodexAccountsOverview {
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   if (!apiKey || apiKey.length < 10) {
     throw new ProviderAccountError(400, "invalid_api_key", "Please provide a valid OpenAI/Codex API key");
@@ -388,23 +514,127 @@ export function addCodexApiKeyAccount(
   return listCodexAccounts({ ...opts, skipRateLimitSniff: true });
 }
 
+export interface AddCodexRelayInput {
+  label?: string;
+  baseUrl: string;
+  apiKey: string;
+  wireApi?: CodexWireApi;
+  defaultModel?: string | null;
+  syncModelGateway?: boolean;
+  syncRelayQuota?: boolean;
+}
+
+export function addCodexRelayAccount(
+  input: AddCodexRelayInput,
+  opts: CodexAccountsOptions = {},
+): { overview: ExtendedCodexAccountsOverview; accountId: string; providerKey: string } {
+  const baseUrl = validateRelayBaseUrl(input.baseUrl);
+  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  if (!apiKey || apiKey.length < 8 || /[\u0000-\u001f\u007f]/.test(apiKey)) {
+    throw new ProviderAccountError(
+      400,
+      "invalid_api_key",
+      "Please provide a valid relay API key",
+    );
+  }
+  const wireApi: CodexWireApi = input.wireApi === "chat" ? "chat" : "responses";
+  const defaultModel =
+    typeof input.defaultModel === "string" && input.defaultModel.trim()
+      ? input.defaultModel.trim().slice(0, 120)
+      : null;
+
+  const paths = resolveCodexPaths(opts);
+  const now = opts.now ?? Date.now();
+  const index = loadVaultIndex(paths.indexPath);
+  const slug = new URL(baseUrl).host.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24) || "custom";
+  const hashSuffix = crypto.createHash("sha256").update(`${baseUrl}:${wireApi}`).digest("hex").slice(0, 6);
+  const providerKey = `${SOVREL_RELAY_PREFIX}${slug}_${hashSuffix}`;
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(`relay:${providerKey}:${baseUrl}:${apiKey}`)
+    .digest("hex")
+    .slice(0, 24);
+  const existing = index.accounts.find((entry) => entry.fingerprint === fingerprint);
+  const id = existing?.id ?? `codex-${crypto.randomUUID().slice(0, 8)}`;
+  const resolvedLabel = (
+    input.label?.trim() ||
+    existing?.label ||
+    `Relay (${new URL(baseUrl).host})`
+  ).slice(0, 80);
+  const relay: CodexRelayMetadata = { baseUrl, wireApi, defaultModel, providerKey };
+
+  fs.mkdirSync(paths.vaultDir, { recursive: true, mode: 0o700 });
+  atomicWritePrivateFile(
+    path.join(paths.vaultDir, `${id}.json`),
+    JSON.stringify({ OPENAI_API_KEY: apiKey, _sovrelRelay: { label: resolvedLabel, ...relay } }, null, 2),
+    0o600,
+  );
+
+  const entry: CodexVaultIndexEntry = {
+    id,
+    label: resolvedLabel,
+    email: null,
+    authMode: "relay",
+    planType: null,
+    accountId: null,
+    maskedSecret: maskApiKey(apiKey),
+    relay,
+    syncedModelGateway: input.syncModelGateway ?? existing?.syncedModelGateway ?? false,
+    syncedRelayQuota: input.syncRelayQuota ?? existing?.syncedRelayQuota ?? false,
+    fingerprint,
+    createdAt: existing?.createdAt ?? now,
+    lastUsedAt: existing?.lastUsedAt ?? null,
+  };
+  saveVaultIndex(paths.vaultDir, paths.indexPath, {
+    version: 1,
+    activeId: index.activeId,
+    accounts: [...index.accounts.filter((item) => item.id !== id), entry],
+  });
+  return {
+    overview: listCodexAccounts({ ...opts, skipRateLimitSniff: true }),
+    accountId: id,
+    providerKey,
+  };
+}
+
+export function markCodexAccountSynced(
+  accountId: string,
+  flags: { modelGateway?: boolean; relayQuota?: boolean },
+  opts: CodexAccountsOptions = {},
+): void {
+  const paths = resolveCodexPaths(opts);
+  const index = loadVaultIndex(paths.indexPath);
+  saveVaultIndex(paths.vaultDir, paths.indexPath, {
+    ...index,
+    accounts: index.accounts.map((entry) =>
+      entry.id === accountId
+        ? {
+            ...entry,
+            syncedModelGateway: flags.modelGateway ?? entry.syncedModelGateway,
+            syncedRelayQuota: flags.relayQuota ?? entry.syncedRelayQuota,
+          }
+        : entry,
+    ),
+  });
+}
+
 export function switchCodexAccount(
   accountId: string,
   opts: CodexAccountsOptions = {},
-): CodexAccountsOverview & { backedUpPrevious: boolean } {
+): ExtendedCodexAccountsOverview & { backedUpPrevious: boolean } {
   const safeId = assertValidId(accountId);
   const paths = resolveCodexPaths(opts);
   const now = opts.now ?? Date.now();
   const index = loadVaultIndex(paths.indexPath);
   const targetEntry = index.accounts.find((entry) => entry.id === safeId);
   const targetPath = path.join(paths.vaultDir, `${safeId}.json`);
-  const targetRaw = readJsonSafe(targetPath);
+  const targetRaw = readJsonSafe(targetPath) as Record<string, unknown> | null;
 
   if (!targetEntry || !targetRaw || typeof targetRaw !== "object" || Array.isArray(targetRaw)) {
     throw new ProviderAccountError(404, "account_not_found", `Codex account "${safeId}" not found in vault`);
   }
 
-  // Mandatory auto-backup of current ~/.codex/auth.json before overwriting!
+  // Mandatory auto-backup of current ~/.codex/auth.json & config.toml before overwriting!
   let backedUpPrevious = false;
   if (fs.existsSync(paths.authPath)) {
     const prevContent = fs.readFileSync(paths.authPath, "utf8");
@@ -415,8 +645,42 @@ export function switchCodexAccount(
     );
     backedUpPrevious = true;
   }
+  const existingConfig = fs.existsSync(paths.configPath)
+    ? fs.readFileSync(paths.configPath, "utf8")
+    : "";
+  if (existingConfig) {
+    atomicWritePrivateFile(
+      path.join(paths.backupsDir, `pre-switch-config-${now}.toml`),
+      existingConfig,
+      0o600,
+    );
+    backedUpPrevious = true;
+  }
 
-  atomicWritePrivateFile(paths.authPath, JSON.stringify(targetRaw, null, 2), 0o600);
+  if (targetEntry.authMode === "relay" && targetEntry.relay) {
+    const apiKey = typeof targetRaw.OPENAI_API_KEY === "string" ? targetRaw.OPENAI_API_KEY.trim() : "";
+    atomicWritePrivateFile(
+      paths.authPath,
+      JSON.stringify({ OPENAI_API_KEY: apiKey }, null, 2),
+      0o600,
+    );
+    const nextToml = updateCodexConfigForRelay(
+      existingConfig,
+      targetEntry.relay.providerKey,
+      targetEntry.label,
+      targetEntry.relay,
+    );
+    atomicWritePrivateFile(paths.configPath, nextToml, 0o600);
+  } else {
+    atomicWritePrivateFile(paths.authPath, JSON.stringify(targetRaw, null, 2), 0o600);
+    if (existingConfig) {
+      const cleaned = clearSovrelRelayFromCodexConfig(existingConfig);
+      if (cleaned !== null) {
+        atomicWritePrivateFile(paths.configPath, cleaned, 0o600);
+      }
+    }
+  }
+
   const nextAccounts = index.accounts.map((entry) =>
     entry.id === safeId ? { ...entry, lastUsedAt: now } : entry,
   );
@@ -435,7 +699,7 @@ export function renameCodexAccount(
   accountId: string,
   label: string,
   opts: CodexAccountsOptions = {},
-): CodexAccountsOverview {
+): ExtendedCodexAccountsOverview {
   const safeId = assertValidId(accountId);
   const cleanLabel = String(label ?? "").trim();
   if (!cleanLabel) {
@@ -459,7 +723,7 @@ export function renameCodexAccount(
 export function deleteCodexAccount(
   accountId: string,
   opts: CodexAccountsOptions & { force?: boolean } = {},
-): CodexAccountsOverview {
+): ExtendedCodexAccountsOverview {
   const safeId = assertValidId(accountId);
   const paths = resolvePathsForDelete(opts);
   const overview = listCodexAccounts({ ...opts, skipRateLimitSniff: true });

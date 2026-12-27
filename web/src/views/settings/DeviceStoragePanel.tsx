@@ -68,6 +68,7 @@ export function DeviceStoragePanel({
   const [policyPreview, setPolicyPreview] = useState<StoragePolicyPreview | null>(null);
   const [policyBusy, setPolicyBusy] = useState(false);
   const [policyConfirm, setPolicyConfirm] = useState(false);
+  const pollAttemptsRef = React.useRef(0);
 
   useEffect(() => {
     if (!selectedHostId && eligibleHosts.length > 0) {
@@ -75,23 +76,28 @@ export function DeviceStoragePanel({
     }
   }, [eligibleHosts, selectedHostId]);
 
-  const loadStorage = useCallback(async (hostId: string, refresh = false) => {
+  const loadStorage = useCallback(async (hostId: string, refresh = false, silent = false) => {
     if (!hostId) return;
-    setLoading(true);
-    setError('');
-    setNotice('');
-    setConfirmOpen(false);
-    setPolicyPreview(null);
-    setPolicyConfirm(false);
+    if (!silent) {
+      setLoading(true);
+      setError('');
+      setNotice('');
+      setConfirmOpen(false);
+      setPolicyPreview(null);
+      setPolicyConfirm(false);
+      pollAttemptsRef.current = 0;
+    }
     try {
       const data = await api.hostStorage(hostId, refresh);
       setReport(data);
-      setSelectedIds([]);
+      if (!silent) setSelectedIds([]);
     } catch (cause) {
-      setReport(null);
-      setError(errMsg(cause, t('settings.storage.error.load')));
+      if (!silent) {
+        setReport(null);
+        setError(errMsg(cause, t('settings.storage.error.load')));
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [t]);
 
@@ -99,6 +105,15 @@ export function DeviceStoragePanel({
     if (!autoLoad || initialReport !== null || !selectedHostId) return;
     void loadStorage(selectedHostId, false);
   }, [autoLoad, initialReport, selectedHostId, loadStorage]);
+
+  useEffect(() => {
+    if (!autoLoad || !selectedHostId || !report?.refreshing || pollAttemptsRef.current >= 20) return;
+    const timer = window.setTimeout(() => {
+      pollAttemptsRef.current += 1;
+      void loadStorage(selectedHostId, false, true);
+    }, 1_500);
+    return () => window.clearTimeout(timer);
+  }, [autoLoad, selectedHostId, report?.refreshing, report?.scannedAt, loadStorage]);
 
   const toggleCategory = (cat: StorageCategoryEntry) => {
     if (!cat.cleanable) return;
@@ -241,6 +256,16 @@ export function DeviceStoragePanel({
         {report ? (
           <span className="storage-agent-card__path">
             {t('settings.storage.methodLabel', { method: report.scanMethod })}
+          </span>
+        ) : null}
+        {report?.refreshing ? (
+          <span className="chip" data-testid="storage-refreshing-badge">
+            <Spinner size={10} />
+            <span>{t('settings.storage.refreshingBadge')}</span>
+          </span>
+        ) : report?.stale ? (
+          <span className="chip" data-testid="storage-stale-badge">
+            {t('settings.storage.staleBadge')}
           </span>
         ) : null}
       </div>

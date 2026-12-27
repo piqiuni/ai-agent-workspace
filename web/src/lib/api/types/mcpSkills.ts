@@ -1,5 +1,12 @@
-export type McpSource = 'codex' | 'claude';
-export type McpSourceLabel = 'codex-global' | 'claude-global';
+export type McpSource = 'codex' | 'claude' | 'agy';
+export type McpScope = 'global' | 'project';
+export type McpClient = 'codex' | 'claude' | 'agy';
+export type McpSourceLabel =
+  | 'codex-global'
+  | 'claude-global'
+  | 'agy-global'
+  | 'codex-project'
+  | 'claude-project';
 export type McpTransport = 'stdio' | 'http' | 'sse';
 
 export interface McpMaskedKeyEntry {
@@ -12,6 +19,12 @@ export interface McpServerView {
   name: string;
   source: McpSource;
   sourceLabel: McpSourceLabel;
+  scope?: McpScope;
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  clients?: McpClient[];
+  origin?: string;
+  readOnly?: boolean;
   transport: McpTransport;
   command: string | null;
   args: string[];
@@ -54,7 +67,8 @@ export interface DeleteMcpServerResponse {
 }
 
 export type SkillScope = 'global' | 'project';
-export type SkillSource = 'agents' | 'codex' | 'claude';
+export type SkillSource = 'agents' | 'codex' | 'claude' | 'agy';
+export type SkillClient = 'codex' | 'claude' | 'agy';
 
 export interface VerifiedLocalWorkspaceSummary {
   id: string;
@@ -69,6 +83,9 @@ export interface SkillSummary {
   source: SkillSource;
   sourceLabel: string;
   workspaceId: string | null;
+  workspaceName?: string | null;
+  clients?: SkillClient[];
+  origin?: string;
   name: string;
   description: string;
   enabled: boolean;

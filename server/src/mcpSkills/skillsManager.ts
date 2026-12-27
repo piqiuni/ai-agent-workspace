@@ -22,9 +22,11 @@ import { BUILTIN_PM_SKILLS } from "../pm/builtinSkills.js";
 export const SKILL_SCOPES = ["global", "project"] as const;
 export type SkillScope = (typeof SKILL_SCOPES)[number];
 
-export const GLOBAL_SKILL_SOURCES = ["agents", "codex", "claude"] as const;
-export const PROJECT_SKILL_SOURCES = ["agents", "claude"] as const;
-export type SkillSource = "agents" | "codex" | "claude";
+export type SkillClient = "codex" | "claude" | "agy";
+
+export const GLOBAL_SKILL_SOURCES = ["agents", "codex", "claude", "agy"] as const;
+export const PROJECT_SKILL_SOURCES = ["agents", "claude", "agy"] as const;
+export type SkillSource = "agents" | "codex" | "claude" | "agy";
 
 export const SKILL_ID_PATTERN = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 export const SKILL_MAX_BYTES = 64 * 1024;
@@ -46,6 +48,9 @@ export interface SkillSummary {
   source: SkillSource;
   sourceLabel: string;
   workspaceId: string | null;
+  workspaceName?: string | null;
+  clients?: SkillClient[];
+  origin?: string;
   name: string;
   description: string;
   enabled: boolean;
@@ -88,9 +93,14 @@ export function isSkillScope(value: string): value is SkillScope {
 
 export function isAllowedSkillSource(scope: SkillScope, source: string): source is SkillSource {
   if (scope === "global") {
-    return source === "agents" || source === "codex" || source === "claude";
+    return source === "agents" || source === "codex" || source === "claude" || source === "agy";
   }
-  return source === "agents" || source === "claude";
+  return source === "agents" || source === "claude" || source === "agy";
+}
+
+function clientsForSource(source: SkillSource): SkillClient[] {
+  if (source === "agents") return ["codex", "claude", "agy"];
+  return [source];
 }
 
 export function assertValidSkillId(id: string): string {
@@ -109,11 +119,27 @@ function globalRootDir(source: SkillSource): string {
   const home = skillsHomeDir();
   if (source === "agents") return path.join(home, ".agents", "skills");
   if (source === "codex") return path.join(home, ".codex", "skills");
+  if (source === "agy") return path.join(home, ".gemini", "config", "skills");
   return path.join(home, ".claude", "skills");
 }
 
-function projectRootDir(workspaceRoot: string, source: "agents" | "claude"): string {
-  return path.join(workspaceRoot, source === "agents" ? ".agents" : ".claude", "skills");
+function globalRootCandidates(source: SkillSource): Array<{ dir: string; origin: string }> {
+  const home = skillsHomeDir();
+  if (source === "agents") return [{ dir: path.join(home, ".agents", "skills"), origin: "~/.agents/skills" }];
+  if (source === "codex") return [{ dir: path.join(home, ".codex", "skills"), origin: "~/.codex/skills" }];
+  if (source === "agy") {
+    return [
+      { dir: path.join(home, ".gemini", "config", "skills"), origin: "~/.gemini/config/skills" },
+      { dir: path.join(home, ".gemini", "antigravity", "skills"), origin: "~/.gemini/antigravity/skills" },
+    ];
+  }
+  return [{ dir: path.join(home, ".claude", "skills"), origin: "~/.claude/skills" }];
+}
+
+function projectRootDir(workspaceRoot: string, source: "agents" | "claude" | "agy"): string {
+  if (source === "agents") return path.join(workspaceRoot, ".agents", "skills");
+  if (source === "agy") return path.join(workspaceRoot, ".gemini", "skills");
+  return path.join(workspaceRoot, ".claude", "skills");
 }
 
 function enabledLocalHosts(userId: string) {
@@ -262,6 +288,7 @@ function readSkillEntry(
   source: SkillSource,
   id: string,
   workspaceId: string | null,
+  meta?: { workspaceName?: string | null; origin?: string },
 ): SkillDetail {
   const skillDir = path.join(rootDir, id);
   const skillFile = path.join(skillDir, SKILL_FILE_NAME);
@@ -279,6 +306,9 @@ function readSkillEntry(
     source,
     sourceLabel: `${scope}:${source}`,
     workspaceId,
+    workspaceName: meta?.workspaceName ?? null,
+    clients: clientsForSource(source),
+    origin: meta?.origin ?? `${scope}:${source}`,
     name: parsed.name ?? id,
     description: parsed.description ?? "",
     enabled,
@@ -295,6 +325,7 @@ function scanSkillRoot(
   source: SkillSource,
   workspaceId: string | null,
   warnings: string[],
+  meta?: { workspaceName?: string | null; origin?: string },
 ): SkillSummary[] {
   let rootStat: fs.Stats;
   try {
@@ -328,7 +359,7 @@ function scanSkillRoot(
     try {
       const dirReal = fs.realpathSync(skillDir);
       if (!isPathWithinRoot(rootReal, dirReal)) continue;
-      const detail = readSkillEntry(rootDir, scope, source, entry.name, workspaceId);
+      const detail = readSkillEntry(rootDir, scope, source, entry.name, workspaceId, meta);
       const { content: _omitted, ...summary } = detail;
       skills.push(summary);
     } catch {
@@ -370,14 +401,29 @@ export function listSkills(userId: string, target: SkillScopeTarget = {}): Skill
   const workspaces = listVerifiedLocalWorkspaces(userId);
 
   for (const source of GLOBAL_SKILL_SOURCES) {
-    skills.push(...scanSkillRoot(globalRootDir(source), "global", source, null, warnings));
+    for (const candidate of globalRootCandidates(source)) {
+      skills.push(
+        ...scanSkillRoot(candidate.dir, "global", source, null, warnings, {
+          origin: candidate.origin,
+        }),
+      );
+    }
   }
 
   let activeWorkspaceId: string | null = null;
   if (target.workspaceId?.trim() || target.workspacePath?.trim()) {
     const verified = resolveAuthorizedProjectScope(userId, target);
     activeWorkspaceId = verified.workspaceId;
+    const wsName =
+      workspaces.find((w) => w.id === verified.workspaceId)?.label ??
+      path.basename(verified.root.replace(/[\\/]+$/, ""));
     for (const source of PROJECT_SKILL_SOURCES) {
+      const origin =
+        source === "agents"
+          ? ".agents/skills"
+          : source === "agy"
+            ? ".gemini/skills"
+            : ".claude/skills";
       skills.push(
         ...scanSkillRoot(
           projectRootDir(verified.root, source),
@@ -385,6 +431,7 @@ export function listSkills(userId: string, target: SkillScopeTarget = {}): Skill
           source,
           verified.workspaceId,
           warnings,
+          { workspaceName: wsName, origin },
         ),
       );
     }
@@ -407,6 +454,17 @@ export function getSkill(
   target: SkillScopeTarget = {},
 ): SkillDetail {
   const id = assertValidSkillId(rawId);
+  if (scope === "global" && source === "agy") {
+    for (const candidate of globalRootCandidates("agy")) {
+      try {
+        return readSkillEntry(candidate.dir, scope, source, id, null, { origin: candidate.origin });
+      } catch (err) {
+        if (err instanceof McpSkillsError && err.status === 404) continue;
+        throw err;
+      }
+    }
+    throw new McpSkillsError("skill not found", 404, "not_found");
+  }
   const { rootDir, workspaceId } = resolveTargetRoot(userId, scope, source, target);
   return readSkillEntry(rootDir, scope, source, id, workspaceId);
 }

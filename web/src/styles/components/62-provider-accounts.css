@@ -232,6 +232,55 @@
   font-weight: 600;
 }
 
+.accounts-add-key-box__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.accounts-relay-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.accounts-relay-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.accounts-sync-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.accounts-sync-checks .button {
+  margin-left: auto;
+}
+
+.account-relay-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-relay-meta__url {
+  padding: 2px 6px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
 .accounts-policy-card {
   display: flex;
   flex-direction: column;

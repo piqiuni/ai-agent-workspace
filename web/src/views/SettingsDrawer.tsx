@@ -44,6 +44,7 @@ import { GitWorktreesPanel } from './settings/GitWorktreesPanel';
 import { DeviceStoragePanel } from './settings/DeviceStoragePanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
+import { NotificationsGroupPanel } from './settings/NotificationsGroupPanel';
 import { VoiceSettingsPanel } from './settings/VoiceSettingsPanel';
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
 import { QuickWindowSettingsPanel } from './settings/quickWindow/QuickWindowSettingsPanel';
@@ -89,6 +90,8 @@ const SEARCH_ENTRIES: readonly {
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography density layout sidebar' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
+  { group: 'notifications', labelKey: 'settings.notifications.heading', keywords: 'notification tray alert os toast mute' },
+  { group: 'notifications', labelKey: 'settings.notifications.traySectionHeading', keywords: 'tray badge alert mute reminder' },
   { group: 'voice', labelKey: 'settings.voice.heading', keywords: 'voice input microphone speech stt whisper api cli local opt-in' },
   { group: 'voice', labelKey: 'settings.voice.duplex.heading', keywords: 'voice duplex hands-free tts speech audio vad' },
   { group: 'shortcuts', labelKey: 'settings.group.shortcuts', keywords: 'shortcut keybinding hotkey keyboard ctrl alt f2 split terminal' },
@@ -103,6 +106,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
   { group: 'devices', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke phone remote' },
   { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
+  { group: 'security', labelKey: 'settings.automation.heading', keywords: 'automation desktop browser cdp bridge approval security' },
   { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
   { group: 'security', labelKey: 'vault.title', keywords: 'vault backup restore export import sha256' },
 ];
@@ -116,6 +120,9 @@ const SEARCH_TARGETS: Partial<Record<MessageKey, string>> = {
   'settings.general.skinHeading': '.skin-grid',
   'settings.general.typographyHeading': '#settings-ui-font-size',
   'settings.general.codeHeading': '[data-testid="code-display-settings-card"]',
+  'settings.notifications.heading': '[data-settings-section="notifications"]',
+  'settings.notifications.traySectionHeading': '[data-settings-section="tray-alerts"]',
+  'settings.automation.heading': '[data-settings-section="automation-policy"]',
   'settings.voice.heading': '[data-settings-section="voice-input"]',
   'settings.voice.duplex.heading': '[data-settings-section="voice-duplex"]',
   'account.profile.heading': '[data-settings-section="account-profile"]',
@@ -469,6 +476,8 @@ export function SettingsDrawer({
       <McpSkillsPanel key={mcpDestination.revision} initialTab={mcpDestination.tab} />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'notifications' ? (
+      <NotificationsGroupPanel snapshot={snapshot} actions={actions} />
     ) : group === 'voice' ? (
       <VoiceSettingsPanel />
     ) : group === 'shortcuts' ? (

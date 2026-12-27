@@ -2,6 +2,7 @@ import type {
   GitHubAuthConfigUpdateRequest,
   GitHubAuthConfigUpdateResponse,
   GitHubAuthStatusResponse,
+  GitHubCliStatusResponse,
   GitHubDeviceFlowMode,
   GitHubDevicePollResponse,
   GitHubDeviceStartResponse,
@@ -12,6 +13,10 @@ import { jsonBody, request } from './core';
 export const githubAuthApi = {
   async githubAuthStatus(): Promise<GitHubAuthStatusResponse> {
     return request<GitHubAuthStatusResponse>('/auth/github/status');
+  },
+
+  async githubCliStatus(): Promise<GitHubCliStatusResponse> {
+    return request<GitHubCliStatusResponse>('/auth/github/cli-status');
   },
 
   async updateGitHubAuthConfig(

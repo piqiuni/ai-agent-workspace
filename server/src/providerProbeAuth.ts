@@ -67,11 +67,10 @@ export function classifyJsonAuthStatus(stdout: string): ProviderLoginStatus | nu
 
 /**
  * Classify `agy login --status` (AGY 1.6.4+):
- * Exit 0 with signed-in identity text -> `authenticated`;
+ * Exit 0 (including empty stdout on headless builds) -> `authenticated`;
  * Exit 1 (when not an unsupported-flag/usage error) -> `unauthenticated`;
- * Unsupported flag/usage errors (typically exit 2) -> `unknown` so older CLIs
- * fall back to `auth status` / `whoami` / local markers.
- * Raw stdout/stderr never leave this function.
+ * Unsupported flag/usage errors (typically exit 2) -> `unknown` so callers fall
+ * back to filesystem auth markers. Raw stdout/stderr never leave this function.
  */
 export function classifyAgyLoginStatusResult(result: RemoteAsyncResult): ProviderLoginStatus {
   if (result.timedOut || result.code === null) return "unknown";
@@ -88,7 +87,7 @@ export function classifyAgyLoginStatusResult(result: RemoteAsyncResult): Provide
     return "unauthenticated";
   }
   const stdoutTrimmed = result.stdout.trim();
-  if (result.ok && result.code === 0 && stdoutTrimmed && !/^error:/i.test(stdoutTrimmed)) {
+  if (result.ok && result.code === 0 && !/^error:/i.test(stdoutTrimmed)) {
     return "authenticated";
   }
   return "unknown";
@@ -175,10 +174,21 @@ export function checkLocalClaudeAuthMarkers(envMap: NodeJS.ProcessEnv): Provider
   return "unauthenticated";
 }
 
+function dirHasNonEmptyFile(dirPath: string): boolean {
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    return entries.some(
+      (entry) => entry.isFile() && nonEmptyFileExists(path.join(dirPath, entry.name)),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Local-only fallback for AGY auth status when the CLI binary does not support
- * `login --status`, `auth status`, or `whoami`. Checks file presence/size and
- * env presence only, never reading secret file contents.
+ * `login --status`. Checks file presence/size and env presence only, never
+ * reading secret file contents.
  */
 export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatus {
   const apiKeys = [envMap.GEMINI_API_KEY, envMap.GOOGLE_API_KEY, envMap.AGY_API_KEY];
@@ -188,15 +198,26 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
   const home = resolveLocalHome(envMap);
   const localAppData = (envMap.LOCALAPPDATA || "").trim();
   const candidates: string[] = [];
+  const authDirs: string[] = [];
   if (home) {
     candidates.push(
       path.join(home, ".gemini", "oauth_creds.json"),
       path.join(home, ".gemini", "google_accounts.json"),
       path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+      path.join(home, ".gemini", "antigravity-cli", "jetski-standalone-oauth-token"),
       path.join(home, ".gemini", "antigravity-cli", "jetski_state.pbtxt"),
+      path.join(home, ".gemini", "antigravity-cli", "auth", "antigravity-oauth-token"),
+      path.join(home, ".gemini", "antigravity-cli", "auth", "jetski-standalone-oauth-token"),
       path.join(home, ".gemini", "antigravity", "antigravity_state.pbtxt"),
+      path.join(home, ".gemini", "antigravity", "antigravity-oauth-token"),
+      path.join(home, ".gemini", "antigravity", "jetski-standalone-oauth-token"),
       path.join(home, ".agy", "auth.json"),
       path.join(home, ".agy", "credentials.json"),
+    );
+    authDirs.push(
+      path.join(home, ".gemini", "antigravity-cli", "auth"),
+      path.join(home, ".gemini", "antigravity", "auth"),
+      path.join(home, ".agy", "auth"),
     );
   }
   if (localAppData) {
@@ -205,10 +226,50 @@ export function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLog
       path.join(localAppData, "agy", "credentials.json"),
       path.join(localAppData, "agy", "state.json"),
     );
+    authDirs.push(path.join(localAppData, "agy", "auth"));
   }
-  return candidates.some((candidate) => nonEmptyFileExists(candidate))
-    ? "authenticated"
-    : "unauthenticated";
+  if (candidates.some((candidate) => nonEmptyFileExists(candidate))) {
+    return "authenticated";
+  }
+  return authDirs.some((dir) => dirHasNonEmptyFile(dir)) ? "authenticated" : "unauthenticated";
+}
+
+const SSH_POSIX_AGY_MARKER_SCRIPT = [
+  'for p in "$HOME/.gemini/oauth_creds.json" "$HOME/.gemini/google_accounts.json"',
+  '  "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"',
+  '  "$HOME/.gemini/antigravity-cli/jetski-standalone-oauth-token"',
+  '  "$HOME/.gemini/antigravity-cli/jetski_state.pbtxt"',
+  '  "$HOME/.gemini/antigravity-cli/auth"/*',
+  '  "$HOME/.gemini/antigravity/antigravity_state.pbtxt"',
+  '  "$HOME/.gemini/antigravity/antigravity-oauth-token"',
+  '  "$HOME/.gemini/antigravity/jetski-standalone-oauth-token"',
+  '  "$HOME/.gemini/antigravity/auth"/*',
+  '  "$HOME/.agy/auth.json" "$HOME/.agy/credentials.json" "$HOME/.agy/auth"/*; do',
+  '  [ -f "$p" ] || continue',
+  '  sz=$(wc -c < "$p" 2>/dev/null || echo 0)',
+  '  if [ "$sz" -gt 2 ] 2>/dev/null; then printf "ok\\n"; exit 0; fi',
+  "done",
+  "exit 1",
+].join(" ");
+
+/**
+ * Single boolean-only POSIX SSH check for non-empty AGY auth marker files
+ * under `~/.gemini/antigravity*` and `~/.agy/*`. Never reads or echoes file
+ * contents back to the caller.
+ */
+export async function probeSshPosixAgyAuthMarkers(
+  runCommand: BoundAuthProbeRunner,
+): Promise<ProviderLoginStatus> {
+  const result = await runCommand(
+    ["sh", "-c", SSH_POSIX_AGY_MARKER_SCRIPT],
+    AUTH_PROBE_TIMEOUT_MS,
+  );
+  if (result.timedOut || result.code === null) return "unknown";
+  if (result.ok && result.code === 0 && result.stdout.trim() === "ok") {
+    return "authenticated";
+  }
+  if (result.code === 1) return "unauthenticated";
+  return "unknown";
 }
 
 export async function probeClaudeLoginStatus(
@@ -236,25 +297,21 @@ export async function probeAgyLoginStatus(
   runCommand: BoundAuthProbeRunner,
   envMap: NodeJS.ProcessEnv,
 ): Promise<ProviderLoginStatus> {
-  // AGY 1.6.4+ official status check (works identically over local and SSH).
-  const loginStatusResult = await runCommand([binary, "login", "--status"], AUTH_PROBE_TIMEOUT_MS);
+  // AGY 1.6.4+ official status check. Clear DBUS_SESSION_BUS_ADDRESS on POSIX
+  // SSH hosts so headless sessions never stall waiting on a keyring daemon.
+  const loginCommand =
+    config.kind === "ssh"
+      ? ["env", "DBUS_SESSION_BUS_ADDRESS=", binary, "login", "--status"]
+      : [binary, "login", "--status"];
+  const loginStatusResult = await runCommand(loginCommand, AUTH_PROBE_TIMEOUT_MS);
   const fromLoginStatus = classifyAgyLoginStatusResult(loginStatusResult);
   if (fromLoginStatus !== "unknown") return fromLoginStatus;
 
-  const authResult = await runCommand([binary, "auth", "status"], AUTH_PROBE_TIMEOUT_MS);
-  if (!authResult.timedOut && authResult.code !== null) {
-    const fromJson = classifyJsonAuthStatus(authResult.stdout);
-    if (fromJson) return fromJson;
-    const fromText = classifyLoginStatus(authResult);
-    if (fromText !== "unknown") return fromText;
-  }
-
-  const whoamiResult = await runCommand([binary, "whoami"], AUTH_PROBE_TIMEOUT_MS);
-  const fromWhoami = classifyWhoamiStatus(whoamiResult);
-  if (fromWhoami !== "unknown") return fromWhoami;
-
   if (config.kind === "local") {
     return checkLocalAgyAuthMarkers(envMap);
+  }
+  if (config.kind === "ssh") {
+    return probeSshPosixAgyAuthMarkers(runCommand);
   }
   return "unknown";
 }

@@ -136,4 +136,16 @@ export const onboarding: Record<keyof typeof zhOnboarding, string> = {
   'onboarding.tour.step.footer.title': 'Approval Inbox & Settings',
   'onboarding.tour.step.footer.desc':
     'Review pending approvals and open Settings here. Replay the setup wizard or this tour anytime under Settings → General.',
+  'onboarding.import.tab': 'Import Workspaces',
+  'onboarding.import.title': 'Scan & Import Existing CLI Workspaces',
+  'onboarding.import.subtitle': 'Optional step: discover repositories already used by Codex, Claude, AGY, and Paseo on this machine.',
+  'onboarding.import.scanBtn': 'Rescan',
+  'onboarding.import.scanning': 'Scanning existing CLI workspaces…',
+  'onboarding.import.empty': 'No new CLI workspaces were detected. You can skip this step and add projects later.',
+  'onboarding.import.error': 'Failed to scan workspaces: {detail}',
+  'onboarding.import.skipStep': 'Skip this step',
+  'onboarding.import.importBtn': 'Import selected ({count})',
+  'onboarding.import.importing': 'Importing…',
+  'onboarding.import.importedNotice': 'Imported {count} workspace(s).',
+  'onboarding.import.filterAll': 'All',
 };

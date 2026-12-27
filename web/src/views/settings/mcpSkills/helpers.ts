@@ -1,6 +1,9 @@
 import type {
+  McpClient,
+  McpScope,
   McpServerView,
   McpSource,
+  SkillClient,
   SkillScope,
   SkillSummary,
 } from '../../../lib/api';
@@ -33,14 +36,22 @@ export function filterMcpServers(
   servers: readonly McpServerView[],
   sourceFilter: 'all' | McpSource,
   query: string,
+  scopeFilter: 'all' | McpScope = 'all',
+  clientFilter: 'all' | McpClient = 'all',
 ): McpServerView[] {
   const q = query.trim().toLowerCase();
   return servers.filter((server) => {
+    const scope = server.scope ?? 'global';
+    const clients = server.clients ?? [server.source];
     if (sourceFilter !== 'all' && server.source !== sourceFilter) return false;
+    if (scopeFilter !== 'all' && scope !== scopeFilter) return false;
+    if (clientFilter !== 'all' && !clients.includes(clientFilter)) return false;
     if (!q) return true;
     const haystack = [
       server.name,
       server.sourceLabel,
+      server.workspaceName ?? '',
+      server.origin ?? '',
       server.command ?? '',
       ...server.args,
       server.url ?? '',
@@ -57,16 +68,22 @@ export function filterSkills(
   skills: readonly SkillSummary[],
   scopeFilter: 'all' | SkillScope,
   query: string,
+  clientFilter: 'all' | SkillClient = 'all',
 ): SkillSummary[] {
   const q = query.trim().toLowerCase();
   return skills.filter((skill) => {
+    const clients: readonly SkillClient[] =
+      skill.clients ?? (skill.source === 'agents' ? ['codex', 'claude', 'agy'] : [skill.source]);
     if (scopeFilter !== 'all' && skill.scope !== scopeFilter) return false;
+    if (clientFilter !== 'all' && !clients.includes(clientFilter)) return false;
     if (!q) return true;
     const haystack = [
       skill.id,
       skill.name,
       skill.description,
       skill.sourceLabel,
+      skill.workspaceName ?? '',
+      skill.origin ?? '',
       skill.preview,
     ]
       .join(' ')
@@ -101,6 +118,8 @@ export function buildSkillScaffold(params: {
   ].join('\n');
 }
 
-export function skillKey(skill: Pick<SkillSummary, 'scope' | 'source' | 'id' | 'workspaceId'>): string {
-  return `${skill.scope}:${skill.source}:${skill.workspaceId ?? ''}:${skill.id}`;
+export function skillKey(
+  skill: Pick<SkillSummary, 'scope' | 'source' | 'id' | 'workspaceId' | 'origin'>,
+): string {
+  return `${skill.scope}:${skill.source}:${skill.workspaceId ?? ''}:${skill.origin ?? ''}:${skill.id}`;
 }

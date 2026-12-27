@@ -11,6 +11,7 @@ import {
   type PathMappingRow,
   type WorkspaceRow,
 } from "../db.js";
+import { listTaskWorkspaces } from "../db/taskWorkspaces.js";
 import {
   commitGitChanges,
   createSessionWorktree,
@@ -101,8 +102,33 @@ function requireLocalHost(req: Request, res: Response): { userId: string; host: 
 }
 
 /**
+ * Collect all registered workspace and active task_workspace root directories
+ * authorized for Git operations on a Host.
+ */
+export function listAuthorizedGitRootsForHost(userId: string, hostId: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return;
+    const key = process.platform === "win32" ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(trimmed);
+  };
+  for (const ws of listWorkspaces(userId)) {
+    if (ws.hostId === hostId) push(ws.cwd);
+  }
+  for (const tw of listTaskWorkspaces(userId, { hostId, includeArchived: false })) {
+    push(tw.projectCwd);
+    if (tw.worktreePath) push(tw.worktreePath);
+  }
+  return out;
+}
+
+/**
  * Authorize a local Git cwd strictly inside a verified or registered Workspace
- * on the selected Host, rejecting sensitive/broad system directories.
+ * or active task_workspace on the selected Host, rejecting sensitive/broad dirs.
  */
 export async function resolveAuthorizedGitCwd(
   userId: string,
@@ -128,9 +154,9 @@ export async function resolveAuthorizedGitCwd(
     }
   }
 
-  // Fallback for registered (not yet explicitly verified) local Workspaces:
-  // still strictly require real directory containment inside a registered
-  // non-sensitive Workspace root on this Host.
+  // Fallback for registered (not yet explicitly verified) local Workspaces and
+  // active task_workspaces: still strictly require real directory containment
+  // inside a non-sensitive root on this Host.
   const semantics = localHostSemantics(host);
   let normalized: string;
   try {
@@ -154,17 +180,31 @@ export async function resolveAuthorizedGitCwd(
   }
 
   let matchedWorkspace: WorkspaceRow | null = null;
+  let matchedTaskRoot = false;
   let bestRootLength = -1;
   for (const ws of hostWorkspaces) {
     const wsReal = canonicalLocalDirectory(ws.cwd, semantics);
     if (!wsReal || isSensitiveOrBroadPath(wsReal, semantics)) continue;
     if (isHostPathWithinScope(wsReal, realTarget, semantics) && wsReal.length > bestRootLength) {
       matchedWorkspace = ws;
+      matchedTaskRoot = false;
       bestRootLength = wsReal.length;
     }
   }
+  for (const tw of listTaskWorkspaces(userId, { hostId: host.id, includeArchived: false })) {
+    for (const root of [tw.projectCwd, tw.worktreePath]) {
+      if (!root) continue;
+      const rootReal = canonicalLocalDirectory(root, semantics);
+      if (!rootReal || isSensitiveOrBroadPath(rootReal, semantics)) continue;
+      if (isHostPathWithinScope(rootReal, realTarget, semantics) && rootReal.length > bestRootLength) {
+        matchedWorkspace = null;
+        matchedTaskRoot = true;
+        bestRootLength = rootReal.length;
+      }
+    }
+  }
 
-  if (!matchedWorkspace) {
+  if (!matchedWorkspace && !matchedTaskRoot) {
     throw new WorkspaceScopeError(
       "path_outside_scope",
       "cwd must be inside a registered or verified Workspace on this Host",
@@ -220,10 +260,10 @@ gitRouter.get("/:id/git/status", requireUser, async (req: Request, res: Response
   if (!ctx) return;
   try {
     if (ctx.host.config.kind === "ssh") {
-      const hostWorkspaces = listWorkspaces(ctx.userId)
-        .filter((ws) => ws.hostId === ctx.host.id)
-        .map((ws) => ws.cwd);
-      const cwd = resolveAuthorizedSshGitCwd(String(req.query.cwd ?? ""), hostWorkspaces);
+      const cwd = resolveAuthorizedSshGitCwd(
+        String(req.query.cwd ?? ""),
+        listAuthorizedGitRootsForHost(ctx.userId, ctx.host.id),
+      );
       res.json(await inspectSshGitStatus(ctx.host, cwd));
       return;
     }
@@ -244,10 +284,10 @@ gitRouter.get("/:id/git/diff", requireUser, async (req: Request, res: Response) 
     : undefined;
   try {
     if (ctx.host.config.kind === "ssh") {
-      const hostWorkspaces = listWorkspaces(ctx.userId)
-        .filter((ws) => ws.hostId === ctx.host.id)
-        .map((ws) => ws.cwd);
-      const cwd = resolveAuthorizedSshGitCwd(String(req.query.cwd ?? ""), hostWorkspaces);
+      const cwd = resolveAuthorizedSshGitCwd(
+        String(req.query.cwd ?? ""),
+        listAuthorizedGitRootsForHost(ctx.userId, ctx.host.id),
+      );
       res.json(await inspectSshGitDiff(ctx.host, cwd, scopeRaw, fileRaw));
       return;
     }
@@ -320,7 +360,7 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
       const hostWorkspaces = listWorkspaces(ctx.userId);
       const sshCwd = resolveAuthorizedSshGitCwd(
         String(body.cwd ?? ""),
-        hostWorkspaces.filter((w) => w.hostId === ctx.host.id).map((w) => w.cwd),
+        listAuthorizedGitRootsForHost(ctx.userId, ctx.host.id),
       );
       const sourceWorkspace = hostWorkspaces.find((w) => w.hostId === ctx.host.id && w.cwd === sshCwd) ?? null;
       const created = await createSshSessionWorktree(ctx.host, sshCwd, {

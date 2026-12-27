@@ -273,6 +273,9 @@ export function LoginView({
             <div className="login-divider">
               <span>{t('account.login.divider')}</span>
             </div>
+            <p className="account-card-desc" data-testid="login-github-relay-hint">
+              {t('account.login.relayHint')}
+            </p>
             <button
               type="button"
               className="button login-github-button"

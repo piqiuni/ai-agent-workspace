@@ -8,10 +8,19 @@ export interface GitHubLinkedAccount {
   linkedAt: number;
 }
 
+export type GitHubClientIdSource = 'db' | 'env' | 'default' | 'none';
+
+export interface GitHubCliStatusResponse {
+  available: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
 export interface GitHubAuthStatusResponse {
   configured: boolean;
   deviceFlowEnabled: boolean;
   oauthFlowEnabled: boolean;
+  clientIdSource?: GitHubClientIdSource;
   clientId?: string;
   callbackUrl?: string;
   linkedAccount?: GitHubLinkedAccount | null;
@@ -27,6 +36,7 @@ export interface GitHubAuthConfigUpdateResponse {
   configured: boolean;
   deviceFlowEnabled: boolean;
   oauthFlowEnabled: boolean;
+  clientIdSource?: GitHubClientIdSource;
   clientId: string;
   callbackUrl: string;
 }

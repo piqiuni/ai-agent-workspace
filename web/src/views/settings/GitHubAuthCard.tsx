@@ -15,6 +15,7 @@ import {
   api,
   ApiError,
   type GitHubAuthStatusResponse,
+  type GitHubCliStatusResponse,
   type GitHubDeviceStartResponse,
   type GitHubLinkedAccount,
 } from '../../lib/api';
@@ -27,6 +28,7 @@ import '../../i18n/accountCatalogs';
 export interface GitHubAuthCardProps {
   isAdmin?: boolean;
   initialStatus?: GitHubAuthStatusResponse | null;
+  initialGhStatus?: GitHubCliStatusResponse | null;
   initialFlow?: GitHubDeviceStartResponse | null;
   onLinkedChange?: (linked: GitHubLinkedAccount | null) => void;
 }
@@ -40,11 +42,13 @@ function errorMessage(cause: unknown, fallback: string): string {
 export function GitHubAuthCard({
   isAdmin = false,
   initialStatus = null,
+  initialGhStatus = null,
   initialFlow = null,
   onLinkedChange,
 }: GitHubAuthCardProps) {
   const { t } = useT();
   const [status, setStatus] = useState<GitHubAuthStatusResponse | null>(initialStatus);
+  const [ghStatus, setGhStatus] = useState<GitHubCliStatusResponse | null>(initialGhStatus);
   const [loading, setLoading] = useState(initialStatus === null);
   const [configOpen, setConfigOpen] = useState(false);
   const [clientId, setClientId] = useState(initialStatus?.clientId ?? '');
@@ -84,6 +88,22 @@ export function GitHubAuthCard({
       active = false;
     };
   }, [initialStatus]);
+
+  useEffect(() => {
+    if (initialGhStatus !== null) return;
+    let active = true;
+    void api
+      .githubCliStatus()
+      .then((res) => {
+        if (active) setGhStatus(res);
+      })
+      .catch(() => {
+        if (active) setGhStatus({ available: false, authenticated: false, username: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialGhStatus]);
 
   useEffect(() => {
     if (!flow) return;
@@ -257,6 +277,49 @@ export function GitHubAuthCard({
       <div className="account-security-banner">
         <ShieldCheck size={14} aria-hidden="true" />
         <span>{t('account.github.securityNote')}</span>
+      </div>
+
+      {!loading && !status?.configured ? (
+        <div className="account-config-box" data-testid="github-relay-setup-guide">
+          <h4>{t('account.github.setupGuideTitle')}</h4>
+          <ol className="account-card-desc">
+            <li>{t('account.github.setupGuideStep1')}</li>
+            <li>{t('account.github.setupGuideStep2')}</li>
+            <li>{t('account.github.setupGuideStep3')}</li>
+          </ol>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            onClick={() =>
+              desktopBridge.openExternal('https://github.com/settings/applications/new')
+            }
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+            <span>{t('account.github.setupGuideOpen')}</span>
+          </button>
+        </div>
+      ) : null}
+
+      <div className="account-card" data-testid="github-local-gh-status">
+        <div className="settings-pref-row">
+          <div className="settings-row-copy">
+            <span className="settings-pref-label">{t('account.github.ghCliHeading')}</span>
+            <span className="settings-pref-note">{t('account.github.ghCliDesc')}</span>
+          </div>
+          <span
+            className={`account-pill${
+              ghStatus?.authenticated ? ' account-pill--ok' : ''
+            }`}
+          >
+            {ghStatus === null
+              ? t('account.github.ghCliChecking')
+              : !ghStatus.available
+                ? t('account.github.ghCliMissing')
+                : ghStatus.authenticated
+                  ? t('account.github.ghCliSignedIn', { user: ghStatus.username ?? 'github' })
+                  : t('account.github.ghCliSignedOut')}
+          </span>
+        </div>
       </div>
 
       {loading ? (

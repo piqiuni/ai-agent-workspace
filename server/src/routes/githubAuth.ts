@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import { promisify } from "node:util";
 import express, { type Request, type Response } from "express";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -30,6 +32,51 @@ import {
   type GitHubProfile,
 } from "../auth/githubOAuth.js";
 
+/**
+ * Public Client ID of the official "Sovrel" GitHub OAuth App (Device Flow).
+ * Leave empty until registered; NEVER embed a `client_secret` here.
+ * Precedence: saved DB `clientId` -> `CODEX_HUB_GITHUB_CLIENT_ID` env -> this constant.
+ */
+export const DEFAULT_SOVREL_GITHUB_CLIENT_ID = "";
+
+const execFileAsync = promisify(execFile);
+
+export interface LocalGhCliStatus {
+  available: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
+export async function probeLocalGhCliStatus(): Promise<LocalGhCliStatus> {
+  try {
+    const result = await execFileAsync("gh", ["auth", "status"], {
+      encoding: "utf8",
+      timeout: 3_000,
+      windowsHide: true,
+    });
+    const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    const userMatch = /Logged in to [^\s]+ (?:account|as) ([A-Za-z0-9._-]+)/i.exec(text);
+    return {
+      available: true,
+      authenticated: true,
+      username: userMatch?.[1] ?? null,
+    };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    if (err.code === "ENOENT") {
+      return { available: false, authenticated: false, username: null };
+    }
+    const text = `${err.stdout ?? ""}\n${err.stderr ?? ""}`;
+    const loggedIn = /Logged in to/i.test(text);
+    const userMatch = /Logged in to [^\s]+ (?:account|as) ([A-Za-z0-9._-]+)/i.exec(text);
+    return {
+      available: true,
+      authenticated: loggedIn,
+      username: loggedIn ? (userMatch?.[1] ?? null) : null,
+    };
+  }
+}
+
 export interface GitHubAuthRouterOptions {
   database?: DatabaseSync;
   fetchFn?: FetchLike;
@@ -37,7 +84,9 @@ export interface GitHubAuthRouterOptions {
   timeoutMs?: number;
   getClientSecret?: () => string;
   getEnvClientId?: () => string;
+  getDefaultClientId?: () => string;
   getAllowRegistration?: () => boolean;
+  probeGhCliStatus?: () => Promise<LocalGhCliStatus>;
 }
 
 function serializeLinkedAccount(link: GitHubOAuthLinkRow | null) {
@@ -63,15 +112,25 @@ function uniqueUsernameForGitHub(login: string): string {
   return `gh-${crypto.randomUUID().slice(0, 12)}`;
 }
 
-function resolveEffectiveClientId(database: DatabaseSync, envClientId: string): {
+function resolveEffectiveClientId(
+  database: DatabaseSync,
+  envClientId: string,
+  defaultClientId: string,
+): {
   clientId: string;
   callbackUrl: string;
+  clientIdSource: "db" | "env" | "default" | "none";
 } {
   const stored = getGitHubAuthConfig(database);
-  const clientId = stored.clientId.trim() || envClientId.trim();
+  const storedId = stored.clientId.trim();
+  const envId = envClientId.trim();
+  const defId = defaultClientId.trim();
+  const clientId = storedId || envId || defId;
+  const clientIdSource = storedId ? "db" : envId ? "env" : defId ? "default" : "none";
   return {
     clientId,
     callbackUrl: stored.callbackUrl.trim(),
+    clientIdSource,
   };
 }
 
@@ -142,7 +201,10 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
     options.getClientSecret ?? (() => String(process.env.CODEX_HUB_GITHUB_CLIENT_SECRET ?? "").trim());
   const getEnvClientId =
     options.getEnvClientId ?? (() => String(process.env.CODEX_HUB_GITHUB_CLIENT_ID ?? "").trim());
+  const getDefaultClientId =
+    options.getDefaultClientId ?? (() => DEFAULT_SOVREL_GITHUB_CLIENT_ID);
   const getAllowRegistration = options.getAllowRegistration ?? (() => env.allowRegistration);
+  const probeGh = options.probeGhCliStatus ?? probeLocalGhCliStatus;
 
   const service = new GitHubOAuthService({
     fetchFn: options.fetchFn,
@@ -157,9 +219,17 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
     next();
   });
 
+  router.get("/cli-status", requireUser, async (_req: Request, res: Response) => {
+    res.json(await probeGh());
+  });
+
   router.get("/status", (req: Request, res: Response) => {
     const user = currentUser(req);
-    const { clientId, callbackUrl } = resolveEffectiveClientId(database, getEnvClientId());
+    const { clientId, callbackUrl, clientIdSource } = resolveEffectiveClientId(
+      database,
+      getEnvClientId(),
+      getDefaultClientId(),
+    );
     const configured = clientId.length > 0;
     const deviceFlowEnabled = configured;
     const oauthFlowEnabled = configured && callbackUrl.length > 0 && getClientSecret().length > 0;
@@ -169,6 +239,7 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
         configured,
         deviceFlowEnabled,
         oauthFlowEnabled,
+        clientIdSource,
       });
       return;
     }
@@ -179,6 +250,7 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
       configured,
       deviceFlowEnabled,
       oauthFlowEnabled,
+      clientIdSource,
       ...(isAdminUser ? { clientId, callbackUrl } : {}),
       linkedAccount: serializeLinkedAccount(link),
     });
@@ -206,7 +278,7 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
       updatedBy: user.id,
       now: nowFn(),
     });
-    const effective = resolveEffectiveClientId(database, getEnvClientId());
+    const effective = resolveEffectiveClientId(database, getEnvClientId(), getDefaultClientId());
     const configured = effective.clientId.length > 0;
     res.json({
       ok: true,
@@ -214,13 +286,14 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
       deviceFlowEnabled: configured,
       oauthFlowEnabled:
         configured && effective.callbackUrl.length > 0 && getClientSecret().length > 0,
+      clientIdSource: effective.clientIdSource,
       clientId: saved.clientId,
       callbackUrl: saved.callbackUrl,
     });
   });
 
   router.post("/device/start", async (req: Request, res: Response) => {
-    const { clientId } = resolveEffectiveClientId(database, getEnvClientId());
+    const { clientId } = resolveEffectiveClientId(database, getEnvClientId(), getDefaultClientId());
     if (!clientId) {
       res.status(400).json({
         error: "GitHub OAuth Client ID is not configured",
@@ -363,7 +436,11 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
       res.status(401).json({ error: "unauthenticated", code: "unauthenticated" });
       return;
     }
-    const { clientId, callbackUrl } = resolveEffectiveClientId(database, getEnvClientId());
+    const { clientId, callbackUrl } = resolveEffectiveClientId(
+      database,
+      getEnvClientId(),
+      getDefaultClientId(),
+    );
     if (!clientId || !callbackUrl || !getClientSecret()) {
       res.status(400).json({
         error: "Standard GitHub OAuth requires Client ID, callback URL, and server client secret",

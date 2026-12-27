@@ -41,6 +41,7 @@ import {
 } from "../workspacePayload.js";
 import { registerWorkspaceDeletionRoutes } from "./workspaceDeletion.js";
 import { registerWorkspaceIdentityAuditRoute } from "./workspaceIdentityAudit.js";
+import { discoverHostWorkspaces } from "../workspaceDiscovery.js";
 
 export const projectsRouter = express.Router();
 
@@ -194,6 +195,23 @@ export function listLogicalProjects(userId: string) {
       .map((workspace) => publicById.get(workspace.id)!),
   }));
 }
+
+projectsRouter.get("/hosts/:id/discovered-workspaces", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const host = getHost(userId, String(req.params.id ?? ""));
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+  const existingWorkspaces = listWorkspaces(userId).filter((ws) => ws.hostId === host.id);
+  const result = await discoverHostWorkspaces(host, existingWorkspaces);
+  res.setHeader("Cache-Control", "no-store");
+  res.json(result);
+});
 
 projectsRouter.get("/projects", requireUser, (req: Request, res: Response) => {
   res.json({ projects: listLogicalProjects(userIdOf(req)) });

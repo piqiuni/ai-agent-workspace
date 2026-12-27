@@ -6,6 +6,7 @@ import type {
   SessionSummary,
   Workspace,
 } from './api';
+import type { DiscoveredWorkspace, DiscoveredWorkspaceSource } from './api/projects';
 import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 import { normalizeWorkspacePath } from './workspaceTabs';
@@ -27,6 +28,8 @@ export interface ProjectImportCandidate {
   registeredWorkspaceId: string | null;
   logicalProjectId: string | null;
   sessionCount: number;
+  sources?: DiscoveredWorkspaceSource[];
+  discoveryNotes?: string[];
 }
 
 export interface ProjectImportHostGroup {
@@ -53,6 +56,7 @@ export interface ProjectImportCandidateInput {
   hosts: readonly Host[];
   projectsByHost: ReadonlyMap<string, ProjectInfo[]>;
   sessionsByHost: ReadonlyMap<string, SessionSummary[]>;
+  discoveredByHost?: ReadonlyMap<string, DiscoveredWorkspace[]>;
   logicalProjects: readonly LogicalProject[];
   workspaces: readonly Workspace[];
   errorsByHost?: ReadonlyMap<string, string>;
@@ -132,6 +136,8 @@ export function deriveProjectImportCandidates(
       cwd: string,
       name: string,
       nativeProjectId: string | null,
+      extraSources?: readonly DiscoveredWorkspaceSource[],
+      extraNotes?: readonly string[],
     ): void => {
       if (!cwd || !isAbsoluteImportPath(cwd)) return;
       if (isBroadImportRoot(cwd, homePath)) {
@@ -144,7 +150,20 @@ export function deriveProjectImportCandidates(
         return;
       }
       const key = `${host.id}:${normalizeImportPath(cwd)}`;
-      if (byPath.has(key)) return;
+      const existingCandidate = byPath.get(key);
+      if (existingCandidate) {
+        if (extraSources?.length) {
+          existingCandidate.sources = [
+            ...new Set([...(existingCandidate.sources ?? []), ...extraSources]),
+          ].sort();
+        }
+        if (extraNotes?.length) {
+          existingCandidate.discoveryNotes = [
+            ...new Set([...(existingCandidate.discoveryNotes ?? []), ...extraNotes]),
+          ].sort();
+        }
+        return;
+      }
       byPath.set(key, {
         key,
         hostId: host.id,
@@ -156,6 +175,8 @@ export function deriveProjectImportCandidates(
         registeredWorkspaceId: null,
         logicalProjectId: null,
         sessionCount: 0,
+        ...(extraSources?.length ? { sources: [...new Set(extraSources)].sort() } : {}),
+        ...(extraNotes?.length ? { discoveryNotes: [...new Set(extraNotes)].sort() } : {}),
       });
     };
 
@@ -169,12 +190,28 @@ export function deriveProjectImportCandidates(
     for (const project of nativeProjects) {
       for (const root of project.roots) add(root, project.name, project.id);
     }
+    for (const disc of input.discoveredByHost?.get(host.id) ?? []) {
+      add(disc.cwd, disc.name, null, disc.sources, disc.discoveryNotes);
+    }
     for (const session of sessions) {
       const cwd = session.cwd;
       if (!cwd) continue;
+      const inferredSource: DiscoveredWorkspaceSource[] =
+        session.provider === 'codex'
+          ? ['codex']
+          : session.provider === 'claude-code'
+            ? ['claude']
+            : session.provider === 'agy'
+              ? ['agy']
+              : [];
       if (nativeRoots.some((root) => containsPath(root, cwd))) continue;
       if (registeredRoots.some((root) => containsPath(root, cwd))) continue;
-      add(cwd, folderName(cwd, chatsFallback), session.nativeProjectId ?? session.projectId ?? null);
+      add(
+        cwd,
+        folderName(cwd, chatsFallback),
+        session.nativeProjectId ?? session.projectId ?? null,
+        inferredSource,
+      );
     }
 
     for (const candidate of byPath.values()) {
@@ -297,6 +334,19 @@ export function summarizeImportSelection(
     reuseCount: selected.filter((candidate) => candidate.state === 'registered-unassigned').length,
     total: selected.length,
   };
+}
+
+export function filterGroupsBySource(
+  groups: readonly ProjectImportHostGroup[],
+  source: 'all' | DiscoveredWorkspaceSource,
+): ProjectImportHostGroup[] {
+  if (source === 'all') return [...groups];
+  return groups
+    .map((group) => ({
+      ...group,
+      candidates: group.candidates.filter((c) => (c.sources ?? []).includes(source)),
+    }))
+    .filter((group) => group.candidates.length > 0);
 }
 
 export function importCandidateStateLabel(
