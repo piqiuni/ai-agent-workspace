@@ -27,6 +27,12 @@
   padding: 4px 4px 6px;
 }
 
+.settings-quick-popover__divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--line-subtle);
+}
+
 .settings-quick-popover__row {
   display: flex;
   flex-direction: column;

@@ -204,15 +204,23 @@
 .paseo-workspace__badges {
   flex: none;
   flex-wrap: nowrap;
-  gap: 5px;
+  gap: 8px;
   max-width: none;
   transition: opacity var(--motion-fast);
 }
 
+.rail .paseo-workspace__badges .paseo-badge--running,
+.rail .paseo-workspace__badges .paseo-badge--waiting,
+.rail .paseo-workspace__badges .paseo-badge--approval {
+  box-shadow: inset 0 0 0 1px var(--line-subtle);
+}
+
 .rail .paseo-workspace__badges .paseo-workspace__count {
+  min-width: 14px;
+  text-align: right;
   color: var(--faint);
   font-family: var(--mono-font);
-  font-size: calc(var(--fs-xs) * 0.84);
+  font-size: var(--fs-2xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }

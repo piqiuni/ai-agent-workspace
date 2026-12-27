@@ -391,6 +391,8 @@ export function SettingsQuickPopover({
           </div>
         </div>
 
+        <div className="settings-quick-popover__divider" role="separator" />
+
         <div className="settings-quick-popover__row">
           <span className="settings-quick-popover__label">{t('shell.settingsMenu.density')}</span>
           <div
@@ -458,6 +460,8 @@ export function SettingsQuickPopover({
             </button>
           </div>
         </div>
+
+        <div className="settings-quick-popover__divider" role="separator" />
 
         <div className="settings-quick-popover__row">
           <span className="settings-quick-popover__label">
