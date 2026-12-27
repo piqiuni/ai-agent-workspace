@@ -52,7 +52,43 @@ export function clearRemoteAgyDiscoveryCache(): void {
 }
 
 const REMOTE_AGY_DISCOVER_SCRIPT = String.raw`
-import json, os, sqlite3, sys, urllib.parse
+import json, os, re, sqlite3, sys, urllib.parse
+
+SWARM_RE = re.compile(r"\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b", re.I)
+SUBAGENT_MSG_RE = re.compile(r"\[Message\]\s+timestamp=\S+(?:\s+sender=\S+)?(?:\s+priority=\S+)?\s+content=", re.I)
+SUBAGENT_REM_RE = re.compile(r"<subagent_reminder\b", re.I)
+SUBAGENT_PROSE_RE = re.compile(r"\bYou are running as a subagent\b", re.I)
+
+def is_truthy(val):
+    return val in (1, True, "1") or str(val or "").lower() == "true"
+
+def is_internal_transcript(fpath):
+    has_sub = False
+    try:
+        with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+            total = 0
+            for idx, line in enumerate(f):
+                if idx >= 40 or total >= 131072:
+                    break
+                total += len(line)
+                s = line.strip()
+                if not s or s[0] != "{":
+                    continue
+                try:
+                    obj = json.loads(s)
+                except Exception:
+                    continue
+                src = str(obj.get("source") or "").upper()
+                typ = str(obj.get("type") or "").upper()
+                if src in ("USER_EXPLICIT", "USER") or typ == "USER_INPUT":
+                    return False
+                if (src == "SYSTEM" or typ == "SYSTEM_MESSAGE") and isinstance(obj.get("content"), str):
+                    c = obj["content"]
+                    if SWARM_RE.search(c) or SUBAGENT_MSG_RE.search(c) or SUBAGENT_REM_RE.search(c) or SUBAGENT_PROSE_RE.search(c):
+                        has_sub = True
+    except Exception:
+        return False
+    return has_sub
 
 def decode_uri(u):
     if not isinstance(u, str):
@@ -84,11 +120,16 @@ if os.path.isfile(db_path):
         except Exception:
             pass
         try:
-            for cid, title, preview, uris, parent in cur.execute(
-                "SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id FROM conversation_summaries"
-            ):
+            cols = {str(r[1]).lower() for r in cur.execute("PRAGMA table_info(conversation_summaries)") if r and len(r) > 1}
+            sel = ["conversation_id", "title", "preview", "workspace_uris",
+                   "parent_conversation_id" if "parent_conversation_id" in cols else "''"]
+            extra_names = [c for c in ("parent_id", "is_internal", "internal", "is_subagent") if c in cols]
+            sel.extend(extra_names)
+            for row in cur.execute(f"SELECT {', '.join(sel)} FROM conversation_summaries"):
+                cid, title, preview, uris, parent = row[:5]
                 if not cid:
                     continue
+                extra = dict(zip(extra_names, row[5:]))
                 cwd = None
                 if uris:
                     try:
@@ -100,11 +141,14 @@ if os.path.isfile(db_path):
                                     break
                     except Exception:
                         cwd = decode_uri(str(uris))
+                parent_str = str(parent or extra.get("parent_id") or "").strip()
+                internal_flag = is_truthy(extra.get("is_internal")) or is_truthy(extra.get("internal")) or is_truthy(extra.get("is_subagent"))
                 meta[str(cid)] = {
                     "title": str(title or "").strip(),
                     "preview": str(preview or "").strip(),
                     "cwd": cwd,
-                    "parent": str(parent or "").strip(),
+                    "parent": parent_str,
+                    "internal": internal_flag,
                 }
         except Exception:
             pass
@@ -138,12 +182,16 @@ if os.path.isdir(brain):
                 except OSError:
                     continue
                 m = meta.get(cid, {})
-                if m.get("parent"):
+                if m.get("parent") or m.get("internal"):
                     continue
                 seen.add(cid)
-                dirs.append((mtime, cid, m))
+                dirs.append((mtime, cid, m, chosen))
             dirs.sort(reverse=True)
-            for mtime, cid, m in dirs[:limit]:
+            for mtime, cid, m, chosen in dirs:
+                if len(items) >= limit:
+                    break
+                if is_internal_transcript(chosen):
+                    continue
                 items.append({
                     "cid": cid,
                     "updatedAt": mtime,

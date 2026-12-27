@@ -13,6 +13,7 @@ export interface AgySummaryDbRow {
   preview: string;
   cwd: string | null;
   parentConversationId: string;
+  internal?: boolean;
   archived?: boolean;
 }
 
@@ -71,9 +72,34 @@ export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummary
     } catch {
       /* conversations_fts may be absent in minimal SQLite fixtures */
     }
+    const colNames = new Set<string>();
+    try {
+      const infoRows = db
+        .prepare("PRAGMA table_info(conversation_summaries)")
+        .all() as Array<Record<string, unknown>>;
+      for (const col of infoRows) {
+        const name = nonEmptyStr(col.name)?.toLowerCase();
+        if (name) colNames.add(name);
+      }
+    } catch {
+      /* table_info fallback */
+    }
+    const selectCols = [
+      "conversation_id",
+      "title",
+      "preview",
+      "workspace_uris",
+      colNames.has("parent_conversation_id") ? "parent_conversation_id" : "'' AS parent_conversation_id",
+    ];
+    if (colNames.has("parent_id")) selectCols.push("parent_id");
+    if (colNames.has("is_internal")) selectCols.push("is_internal");
+    if (colNames.has("internal")) selectCols.push("internal");
+    if (colNames.has("is_subagent")) selectCols.push("is_subagent");
     const rows = db
-      .prepare("SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id FROM conversation_summaries")
+      .prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`)
       .all() as Array<Record<string, unknown>>;
+    const isTruthyFlag = (value: unknown): boolean =>
+      value === 1 || value === true || value === "1" || String(value ?? "").toLowerCase() === "true";
     for (const row of rows) {
       const cid = nonEmptyStr(row.conversation_id);
       if (!cid) continue;
@@ -95,7 +121,11 @@ export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummary
         title: nonEmptyStr(row.title) ?? "",
         preview: nonEmptyStr(row.preview) ?? "",
         cwd,
-        parentConversationId: nonEmptyStr(row.parent_conversation_id) ?? "",
+        parentConversationId: nonEmptyStr(row.parent_conversation_id) ?? nonEmptyStr(row.parent_id) ?? "",
+        internal:
+          isTruthyFlag(row.is_internal) ||
+          isTruthyFlag(row.internal) ||
+          isTruthyFlag(row.is_subagent),
         archived: archivedIds.has(cid),
       });
     }

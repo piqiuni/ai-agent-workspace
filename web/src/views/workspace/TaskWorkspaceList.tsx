@@ -6,6 +6,7 @@ import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import { tagToneIndex } from '../../components/AgentProviderBadge';
 import { IconButton } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
+import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import {
   isSessionRowActive,
   type SessionAliasIndex,
@@ -41,6 +42,7 @@ export interface TaskWorkspaceListProps {
   orphanLabel?: string | null;
   orphanCwd?: string | null;
   collapsed?: boolean;
+  afterList?: React.ReactNode;
   onToggleCollapse?: () => void;
   onToggleTask?: (taskWorkspaceId: string) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
@@ -60,6 +62,7 @@ export function TaskWorkspaceList({
   orphanLabel = null,
   orphanCwd = null,
   collapsed = false,
+  afterList = null,
   onToggleCollapse,
   onToggleTask,
   onSelectTaskWorkspace,
@@ -283,8 +286,16 @@ export function TaskWorkspaceList({
                         : session.status === 'error'
                           ? ' is-error'
                           : '';
-                  const title =
-                    session.customTitle || session.title || session.preview || session.id;
+                  const title = sanitizeSessionDisplayTitle(
+                    session.customTitle || session.title,
+                    {
+                      fallbackText: session.preview,
+                      workspaceName: tw.title,
+                      cwd: session.cwd,
+                      updatedAt: session.updatedAt,
+                      untitledLabel: t('common.label.untitledSession'),
+                    },
+                  );
                   const when = session.updatedAt ? formatRelative(session.updatedAt) : '';
 
                   return (
@@ -330,7 +341,7 @@ export function TaskWorkspaceList({
                       })
                     }
                   >
-                    {t('rail.workspace.showMoreSessions', { count: boundSessions.length })}
+                    {t('rail.workspace.showMoreSessions', { count: hiddenSessionCount })}
                   </button>
                 ) : null}
               </div>
@@ -367,7 +378,12 @@ export function TaskWorkspaceList({
           <span className="task-ws-orphan-head__name">{orphanLabel}</span>
         </div>
       )}
-      {!collapsed ? listNode : null}
+      {!collapsed ? (
+        <>
+          {listNode}
+          {afterList}
+        </>
+      ) : null}
     </div>
   );
 }

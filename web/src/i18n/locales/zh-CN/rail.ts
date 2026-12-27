@@ -73,6 +73,7 @@ export const rail = {
   'rail.session.archiveTitle': '归档 {name}',
   'rail.session.unarchiveTitle': '取消归档 {name}',
   'rail.session.showMore': '显示更多',
+  'rail.session.newOnHost': '在 {name} 上新建会话',
   'rail.session.noHost': '无 Host',
   'rail.session.allHosts': '全部 Host',
   'rail.session.inProgress': '进行中',

@@ -58,6 +58,7 @@ export const workspace = {
   'workspace.mode.emptyFilter': 'No workspaces match your filter.',
   'workspace.mode.totalSessions': '{count} chats',
   'workspace.mode.childTasksCount': '{count} subtasks',
+  'workspace.mode.standaloneSessionsLabel': 'Standalone chats · {count}',
   'workspace.mode.activeSessions': '{count} active',
   'workspace.mode.openTabsCount': '{count} tabs',
   'workspace.mode.newChatInWorkspace': 'New chat in {name}',

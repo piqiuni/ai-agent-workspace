@@ -279,27 +279,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ws-rail-card__new {
+.ws-rail-card__actions {
   position: absolute;
   right: 2px;
   top: 50%;
   transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding-left: 4px;
+  border-radius: var(--radius-sm);
   background: var(--surface-hover);
   opacity: 0;
   pointer-events: none;
 }
 
-.ws-rail-card:hover .ws-rail-card__new,
-.ws-rail-card:focus-within .ws-rail-card__new {
+.ws-rail-card:hover .ws-rail-card__actions,
+.ws-rail-card:focus-within .ws-rail-card__actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.ws-rail-card.is-selected:hover .ws-rail-card__new,
-.ws-rail-card.is-selected:focus-within .ws-rail-card__new {
+.ws-rail-card.is-selected:hover .ws-rail-card__actions,
+.ws-rail-card.is-selected:focus-within .ws-rail-card__actions {
   background: var(--surface-selected-hover);
+}
+
+.ws-rail-card__new,
+.ws-rail-card__new-task {
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
 .ws-rail-card__adopt {
@@ -604,8 +614,16 @@
     min-height: 44px;
   }
 
-  .ws-rail-card__new {
+  .ws-rail-card__actions {
+    position: static;
+    transform: none;
+    background: transparent;
     opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ws-rail-card__new,
+  .ws-rail-card__new-task {
     width: 34px;
     height: 34px;
   }

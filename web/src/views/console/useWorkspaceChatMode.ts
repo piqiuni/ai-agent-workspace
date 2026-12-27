@@ -12,6 +12,10 @@ import {
   trustworthyLoadedHostIds,
 } from '../../lib/workspaceTabsReconcile';
 import {
+  buildBoundSessionKeySet,
+  isSessionBoundToAnyTask,
+} from '../workspace/taskWorkspaceMatch';
+import {
   closeOtherSessionsInWorkspaceMode,
   closeSessionInWorkspaceMode,
   emptyWorkspaceModeStore,
@@ -56,6 +60,26 @@ function firstAvailableWorkspace(hostNodes: readonly PaseoHostNode[]): PaseoWork
     if (hostNode.unmanaged.length > 0) return hostNode.unmanaged[0] ?? null;
   }
   return null;
+}
+
+function workspaceSeedCandidates(
+  node: PaseoWorkspaceNode,
+  taskWorkspaces: readonly TaskWorkspace[],
+  sessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>,
+): Array<{ hostId: string; session: SessionSummary }> {
+  const activeTasks = taskWorkspaces.filter((tw) => !tw.archived && tw.hostId === node.hostId);
+  if (activeTasks.length > 0) {
+    const aliasIndex = buildSessionAliasIndex(sessionsByHost);
+    const boundKeys = buildBoundSessionKeySet(activeTasks, aliasIndex);
+    const unbound = node.sessions.filter(
+      (session) =>
+        session.archived !== true && !isSessionBoundToAnyTask(node.hostId, session, boundKeys),
+    );
+    if (unbound.length > 0) {
+      return unbound.map((session) => ({ hostId: node.hostId, session }));
+    }
+  }
+  return node.sessions.map((session) => ({ hostId: node.hostId, session }));
 }
 
 /**
@@ -160,10 +184,7 @@ export function useWorkspaceChatMode({
 
   const selectWorkspace = useCallback(
     (node: PaseoWorkspaceNode) => {
-      const candidates = node.sessions.map((session) => ({
-        hostId: node.hostId,
-        session,
-      }));
+      const candidates = workspaceSeedCandidates(node, taskWorkspaces, sessionsByHost);
       const nextStore = selectWorkspaceInMode(storeRef.current, node.workspaceKey, candidates, {
         sessionsLoaded,
       });
@@ -172,7 +193,7 @@ export function useWorkspaceChatMode({
       syncBucketToWorkspaceTabs(node, nextStore);
       setDrawerOpen(false);
     },
-    [sessionsLoaded, syncBucketToWorkspaceTabs, setDrawerOpen],
+    [taskWorkspaces, sessionsByHost, sessionsLoaded, syncBucketToWorkspaceTabs, setDrawerOpen],
   );
 
   const selectTaskWorkspace = useCallback(
@@ -290,10 +311,7 @@ export function useWorkspaceChatMode({
             hostId: view.tab.hostId,
             sessionId: (view.tab as { sessionId: string }).sessionId,
           }));
-        const candidates = currentNode.sessions.map((session) => ({
-          hostId: currentNode.hostId,
-          session,
-        }));
+        const candidates = workspaceSeedCandidates(currentNode, taskWorkspaces, sessionsByHost);
         if (!sessionsLoaded && existingOpen.length === 0 && candidates.length === 0) {
           return;
         }

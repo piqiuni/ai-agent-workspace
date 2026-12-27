@@ -214,11 +214,52 @@ function extractAgyMediaRefs(obj: Record<string, unknown>): MediaRef[] {
   return refs;
 }
 
-const SWARM_ASSIGNMENT_RE = /\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b/i;
+export const SWARM_ASSIGNMENT_RE = /\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b/i;
+const AGY_SUBAGENT_MESSAGE_RE = /\[Message\]\s+timestamp=\S+\s+sender=\S+\s+priority=\S+\s+content=/i;
+const AGY_SUBAGENT_REMINDER_RE = /<subagent_reminder\b/i;
+const AGY_SUBAGENT_PROSE_RE = /\bYou are running as a subagent\b/i;
+const AGY_MESSAGE_HEADER_RE = /^\[Message\]\s+timestamp=\S+(?:\s+sender=\S+)?(?:\s+priority=\S+)?\s+content=/i;
 const ACTIVE_WORKSPACE_RE = /Active Workspaces:\s*\r?\n\s*-\s*([^\r\n]+)/i;
 const CMD_WORKING_DIR_RE = /Command Working Directory:\s*([^\r\n]+)/i;
 const WIN_PROJECT_PATH_RE =
   /([A-Za-z]:\\(?:Projects|ldl|Users\\[^\\]+\\(?:Projects|workspace|work|dev|src))\\[^\\"'`<>|\r\n]+)/i;
+
+export function detectAgySubagentMarker(content: string): boolean {
+  if (!content) return false;
+  return (
+    AGY_SUBAGENT_MESSAGE_RE.test(content) ||
+    AGY_SUBAGENT_REMINDER_RE.test(content) ||
+    AGY_SUBAGENT_PROSE_RE.test(content) ||
+    SWARM_ASSIGNMENT_RE.test(content)
+  );
+}
+
+export function extractAgySystemMessageBody(raw: string): string {
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  const openTag = "<system_message>";
+  const closeTag = "</system_message>";
+  const lastOpen = lower.lastIndexOf(openTag);
+  if (lastOpen < 0) return "";
+  const bodyStart = lastOpen + openTag.length;
+  const closeIdx = lower.indexOf(closeTag, bodyStart);
+  const slice = closeIdx >= 0 ? raw.slice(bodyStart, closeIdx) : raw.slice(bodyStart);
+  return slice.trim().replace(AGY_MESSAGE_HEADER_RE, "").trim();
+}
+
+export function recoverAgyUserText(raw: string): string {
+  const cleaned = cleanAgyUserText(raw);
+  if (cleaned) return cleaned;
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const lastGt = trimmed.lastIndexOf(">");
+  if (lastGt >= 0 && lastGt < trimmed.length - 1) {
+    const after = trimmed.slice(lastGt + 1).trim();
+    if (after) return boundLocalText(after, MAX_AGY_MESSAGE_CHARS).text;
+  }
+  const stripped = trimmed.replace(/<[^>]{0,120}>/g, " ").replace(/\s+/g, " ").trim();
+  return stripped ? boundLocalText(stripped, 4000).text : "";
+}
 
 export function cleanAgyUserText(raw: string): string {
   return stripInternalXmlWrappers(raw);
@@ -264,6 +305,7 @@ export interface LocalAgyTranscriptState {
   explicitTitle: string | null;
   userTitle: string | null;
   swarmLabel: string | null;
+  hasSubagentEnvelope: boolean;
   preview: string;
   cwd: string | null;
   model: string | null;
@@ -293,6 +335,7 @@ export function createLocalAgyTranscriptState(
     explicitTitle: null,
     userTitle: null,
     swarmLabel: null,
+    hasSubagentEnvelope: false,
     preview: "",
     cwd: dbMeta?.cwd ?? null,
     model: null,
@@ -381,11 +424,11 @@ export function applyLocalAgyTranscriptLine(
   if (source === "USER_EXPLICIT" || source === "USER" || type === "USER_INPUT") {
     state.userTurns += 1;
     const rawUser = extractAgyMessageText(obj.content);
-    const text = rawUser ? cleanAgyUserText(rawUser) : "";
+    const text = rawUser ? recoverAgyUserText(rawUser) : "";
     const media = extractAgyMediaRefs(obj);
     if (rawUser) {
       if (!state.userTitle) state.userTitle = extractAgyTitleFromText(rawUser);
-      if (!state.preview) state.preview = cleanAgyUserText(rawUser).slice(0, MAX_PREVIEW_CHARS);
+      if (!state.preview) state.preview = (cleanAgyUserText(rawUser) || text).slice(0, MAX_PREVIEW_CHARS);
     }
     if (!text && media.length === 0) return { touchedTurnId: null, parsed: true };
     if (state.currentTurn && state.currentTurn.status === "running") state.currentTurn.status = "completed";
@@ -407,13 +450,16 @@ export function applyLocalAgyTranscriptLine(
     return { touchedTurnId: state.currentTurn.id, parsed: true };
   }
 
-  if (type === "SYSTEM_MESSAGE" && typeof obj.content === "string") {
+  if ((source === "SYSTEM" || type === "SYSTEM_MESSAGE") && typeof obj.content === "string") {
     if (!state.swarmLabel) {
       const m = obj.content.match(SWARM_ASSIGNMENT_RE);
       if (m?.[1]) state.swarmLabel = `AGY swarm · @${m[1].toLowerCase()}`;
     }
-    if (state.turns.length === 0) {
-      const body = obj.content.match(/<SYSTEM_MESSAGE>([\s\S]*?)<\/SYSTEM_MESSAGE>/i)?.[1]?.trim() ?? "";
+    if (!state.hasSubagentEnvelope && detectAgySubagentMarker(obj.content)) {
+      state.hasSubagentEnvelope = true;
+    }
+    if (type === "SYSTEM_MESSAGE" && state.turns.length === 0) {
+      const body = extractAgySystemMessageBody(obj.content);
       if (body && !/\[swarm\] new board message #\d+$/i.test(body)) {
         const turn = ensureTurn();
         turn.items.push({ id: `agy-${stepIndex}-sys`, type: "userMessage", text: boundLocalText(body, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-sys`, type: "userMessage", text: body } });
@@ -538,7 +584,10 @@ export function buildLocalAgyReadResult(
     canDirectResume: true,
     rolloutPath: null,
     archived: Boolean(state.dbMeta?.archived),
-    internal: Boolean(state.dbMeta?.parentConversationId) || (state.userTurns === 0 && Boolean(state.swarmLabel)),
+    internal:
+      Boolean(state.dbMeta?.parentConversationId) ||
+      state.dbMeta?.internal === true ||
+      (state.userTurns === 0 && (Boolean(state.swarmLabel) || state.hasSubagentEnvelope)),
     numSteps: state.numSteps,
     turnCount: Math.max(state.userTurns, state.modelTurns, 1),
     tokenUsage: { ...state.tokenUsage },

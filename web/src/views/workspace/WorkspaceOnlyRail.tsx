@@ -15,6 +15,7 @@ import { buildProjectFirstGroups } from '../../lib/projectFirstGroups';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../../lib/sessionIndexWarnings';
 import { useAppearanceStudioPrefs, type SidebarGrouping } from '../../lib/uiAppearancePrefs';
 import { buildSessionAliasIndex } from '../../lib/workspaceTabsReconcile';
+import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
 import {
   HIDDEN_UNMANAGED_DIRS_EVENT,
   hideUnmanagedDir,
@@ -25,9 +26,10 @@ import {
 import { EmptyState, IconButton } from '../../components/ui';
 import { HostStatusDot } from '../../components/HostStatusDot';
 import { dispatchWorkspaceRailKeyDown } from '../../lib/workspaceRailShortcuts';
-import { computeActiveRevealTargets, matchTaskWorkspacesToHostNodes } from './taskWorkspaceMatch';
+import { buildBoundSessionKeySet, computeActiveRevealTargets, isSessionBoundToAnyTask, matchTaskWorkspacesToHostNodes } from './taskWorkspaceMatch';
 import { useRailActiveReveal } from './useRailActiveReveal';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
+import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
 import { WorkspaceRailByHostList } from './WorkspaceRailByHostList';
 import { WorkspaceRailCard } from './WorkspaceRailCard';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
@@ -42,15 +44,9 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
 
 const COLLAPSED_HOSTS_KEY = 'sovrel.workspaceMode.collapsedHosts';
 
-function workspaceMatchesQuery(
-  node: PaseoWorkspaceNode,
-  hostName: string,
-  needle: string,
-): boolean {
-  const haystack = [node.name, node.cwd ?? '', node.branch ?? '', hostName]
-    .join(' ')
-    .toLowerCase();
-  return haystack.includes(needle);
+function workspaceMatchesQuery(node: PaseoWorkspaceNode, hostName: string, needle: string): boolean {
+  if ([node.name, node.cwd ?? '', node.branch ?? '', hostName].join(' ').toLowerCase().includes(needle)) return true;
+  return node.sessions.some((s) => s.archived !== true && [s.customTitle ?? '', s.title ?? '', s.preview ?? ''].join(' ').toLowerCase().includes(needle));
 }
 
 function taskWorkspaceMatchesQuery(
@@ -284,9 +280,6 @@ export function WorkspaceOnlyRail({
     initialTargets.workspaceKeys.forEach((key) => next.delete(key));
     return next;
   });
-  const [expandedSessionWorkspaces, setExpandedSessionWorkspaces] = useState<Set<string>>(
-    () => new Set(initialTargets.workspaceKeys),
-  );
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(
     () => new Set(initialTargets.taskIds),
   );
@@ -301,7 +294,6 @@ export function WorkspaceOnlyRail({
     onRevealProjects: (ids) => setCollapsedProjects((c) => { const n = new Set(c); ids.forEach((id) => n.delete(id)); return n; }),
     onRevealWorkspaces: (keys) => {
       setCollapsedWorkspaces((c) => { const n = new Set(c); keys.forEach((k) => n.delete(k)); return n; });
-      setExpandedSessionWorkspaces((c) => { const n = new Set(c); keys.forEach((k) => n.add(k)); return n; });
     },
     onRevealUnmanaged: (ids, has) => {
       if (ids.length) setExpandedUnmanaged((c) => { const n = new Set(c); ids.forEach((id) => n.add(id)); return n; });
@@ -414,17 +406,21 @@ export function WorkspaceOnlyRail({
   }, [filteredHostNodes, taskMatch]);
 
   const toggleWorkspaceCard = (workspaceKey: string) => {
-    const node = projectNodeByKey.get(workspaceKey);
-    const hasChildTasks = Boolean(node && (taskMatch.byWorkspaceKey.get(node.workspaceKey)?.length ?? 0) > 0);
-    if (node && !hasChildTasks) {
-      setExpandedSessionWorkspaces((current) => toggled(current, workspaceKey));
-      return;
-    }
     setCollapsedWorkspaces((current) => {
       const next = toggled(current, workspaceKey);
       saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, next);
       return next;
     });
+  };
+  const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
+    setCollapsedWorkspaces((current) => {
+      if (!current.has(node.workspaceKey)) return current;
+      const next = new Set(current);
+      next.delete(node.workspaceKey);
+      saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, next);
+      return next;
+    });
+    onSelectWorkspace(node);
   };
   const toggleTask = (taskId: string) => setExpandedTasks((current) => toggled(current, taskId));
 
@@ -434,7 +430,6 @@ export function WorkspaceOnlyRail({
       for (const key of collapsibleWorkspaceKeys) nextWs.add(key);
       setCollapsedWorkspaces(nextWs);
       saveCollapsedSet(COLLAPSED_WS_CARDS_KEY, nextWs);
-      setExpandedSessionWorkspaces(new Set());
     }
     if (effectiveGrouping === 'by-project') {
       const nextProjects = new Set(collapsedProjects);
@@ -460,7 +455,6 @@ export function WorkspaceOnlyRail({
     const emptyHosts = new Set<string>();
     setCollapsedHosts(emptyHosts);
     saveCollapsedSet(COLLAPSED_HOSTS_KEY, emptyHosts);
-    setExpandedSessionWorkspaces(new Set(collapsibleWorkspaceKeys));
   };
 
   const handleHideUnmanaged = (node: PaseoWorkspaceNode) => {
@@ -471,26 +465,33 @@ export function WorkspaceOnlyRail({
     [...taskMatch.orphansByProjectKey.entries()]
       .filter(([key, list]) => list.length > 0 && (!hostId || key.startsWith(`${hostId}::`)))
       .map(([projectKey, list]) => {
+        const orphanHostId = list[0]?.hostId ?? '';
         const cwd = list[0]?.projectCwd ?? '';
+        const norm = normalizeWorkspacePath(cwd);
+        const bound = buildBoundSessionKeySet(list, sessionIndex);
+        const orphanSessions = (sessionsByHost.get(orphanHostId) ?? []).filter((s) => {
+          if (s.archived === true || isSessionBoundToAnyTask(orphanHostId, s, bound)) return false;
+          const sc = normalizeWorkspacePath(s.cwd);
+          return Boolean(sc && norm && (sc === norm || sc.startsWith(`${norm}/`)));
+        });
+        const label = projectFolderLabel(cwd);
+        const syntheticWs: PaseoWorkspaceNode = {
+          workspaceKey: projectKey, hostId: orphanHostId, cwd: cwd || null, name: label,
+          workspaceId: null, logicalProjectId: null, kind: null, branch: null, managed: false,
+          sessions: orphanSessions,
+          status: { runningCount: 0, waitingCount: 0, approvalCount: 0, unreadCount: 0, sessionCount: orphanSessions.length, heartbeatActive: false, latestUpdatedAt: 0 },
+        };
         const collapsed = !filtering && collapsedWorkspaces.has(projectKey);
         return (
           <TaskWorkspaceList
-            key={projectKey}
-            listKey={projectKey}
-            items={list}
-            selectedWorkspaceKey={selectedWorkspaceKey}
-            selectedHostId={selectedHostId}
-            selectedSessionId={selectedSessionId}
-            sessionIndex={sessionIndex}
-            expandedTasks={expandedTasks}
-            openTabCounts={openTabCounts}
-            orphanLabel={projectFolderLabel(cwd)}
-            orphanCwd={cwd}
-            collapsed={collapsed}
-            onToggleCollapse={() => toggleWorkspaceCard(projectKey)}
-            onToggleTask={toggleTask}
-            onSelectTaskWorkspace={onSelectTaskWorkspace}
-            onSelectTaskSession={onSelectTaskSession}
+            key={projectKey} listKey={projectKey} items={list}
+            selectedWorkspaceKey={selectedWorkspaceKey} selectedHostId={selectedHostId}
+            selectedSessionId={selectedSessionId} sessionIndex={sessionIndex}
+            expandedTasks={expandedTasks} openTabCounts={openTabCounts}
+            orphanLabel={label} orphanCwd={cwd} collapsed={collapsed}
+            afterList={orphanSessions.length > 0 ? <WorkspaceCardSessionList ws={syntheticWs} sessions={orphanSessions} selectedHostId={selectedHostId} selectedSessionId={selectedSessionId} showStandaloneLabel={list.length > 0} onSelectSession={onSelectSession} /> : null}
+            onToggleCollapse={() => toggleWorkspaceCard(projectKey)} onToggleTask={toggleTask}
+            onSelectTaskWorkspace={onSelectTaskWorkspace} onSelectTaskSession={onSelectTaskSession}
             onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
           />
         );
@@ -505,10 +506,7 @@ export function WorkspaceOnlyRail({
   ) => {
     const childTasks = taskMatch.byWorkspaceKey.get(ws.workspaceKey) ?? [];
     const resolvedHost = host ?? hostById.get(ws.hostId);
-    const collapsed =
-      childTasks.length > 0
-        ? !filtering && collapsedWorkspaces.has(ws.workspaceKey)
-        : !filtering && !expandedSessionWorkspaces.has(ws.workspaceKey);
+    const collapsed = !filtering && collapsedWorkspaces.has(ws.workspaceKey);
     const dupKey = effectiveGrouping === 'by-project' ? ws.name.toLowerCase() : `${ws.hostId}:${ws.name.toLowerCase()}`;
 
     return (
@@ -531,7 +529,7 @@ export function WorkspaceOnlyRail({
         collapsed={collapsed}
         onToggleCollapse={toggleWorkspaceCard}
         onToggleTask={toggleTask}
-        onSelectWorkspace={onSelectWorkspace}
+        onSelectWorkspace={handleSelectWorkspace}
         onSelectSession={onSelectSession}
         onSelectTaskSession={onSelectTaskSession}
         onNewSessionForWorkspace={onNewSessionForWorkspace}

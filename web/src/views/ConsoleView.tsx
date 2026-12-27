@@ -414,7 +414,7 @@ export function ConsoleView({
     onSelectWorkspace: (node: Parameters<typeof paseo.selectWorkspace>[0]) => { draft.clearDraftSession(); paseo.selectWorkspace(node); },
     onManageWorkspace: paseo.manageWorkspace, onToggleArchive: sessionMeta.handlers.onToggleArchive,
     sessionContextHandlers: sessionMeta.handlers,
-    onNewSession: draft.openDraftSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
+    onNewSession: draft.openDraftSession, onNewSessionForHost: (host: Host) => draft.openDraftSession(null, { hostId: host.id }), onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenProjectFolder: (hostId: string, cwd: string) => { void taskWs.openFolderForDirectory(hostId, cwd); },
     onOpenWorkspaceTerminal: (node: Parameters<typeof openWorkspaceTerminal>[0]) => { draft.clearDraftSession(); openWorkspaceTerminal(node, hosts); },
     onToggleWorkspacePin: (node: Parameters<typeof ux.toggleWorkspacePin>[0], pinned: boolean) => { void ux.toggleWorkspacePin(node, pinned); },
@@ -608,7 +608,7 @@ export function ConsoleView({
 
   const workspaceSlots = isWorkspaceMode
     ? buildWorkspaceModeSlots({
-        railProps, taskWorkspaces: taskWs.taskWorkspaces,
+        railProps, workspaceSessionsByHost: tabSessionsByHost, taskWorkspaces: taskWs.taskWorkspaces,
         activeWorkspaceName: taskWs.activeTaskWorkspace?.title ?? paseo.activeWorkspaceNode?.name ?? '',
         activeWorkspaceKey: workspaceTabs.activeWorkspaceKey, openTabCounts: workspaceMode.openTabCounts,
         tabItems: visibleTabItems, activeTabId: effectiveActiveTabId, compactHeader,

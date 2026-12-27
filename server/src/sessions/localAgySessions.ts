@@ -26,11 +26,13 @@ import {
   buildLocalAgyReadResult,
   cleanAgyUserText,
   createLocalAgyTranscriptState,
+  detectAgySubagentMarker,
   extractAgyCwdFromText,
   extractAgyTitleFromText,
   isAgyStepOpenTurn,
   readAgyTranscriptLinesBounded,
   resolveAgyTranscriptCandidate,
+  SWARM_ASSIGNMENT_RE,
   type LocalAgyTranscriptState,
 } from "./localAgyTranscript.js";
 import type { SessionReadResult, SessionSummary } from "./types.js";
@@ -57,7 +59,6 @@ const MAX_TRANSCRIPT_SCAN_BYTES = MAX_AGY_FULL_TRANSCRIPT_BYTES;
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
-const SWARM_ASSIGNMENT_RE = /\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b/i;
 
 export interface LocalAgyTokenUsage {
   inputTokens: number;
@@ -371,6 +372,7 @@ function parseLocalAgySummary(
   let explicitTitle: string | null = null;
   let userTitle: string | null = null;
   let swarmLabel: string | null = null;
+  let hasSubagentEnvelope = false;
   let preview = "";
   let cwd: string | null = dbMeta?.cwd ?? null;
   let model: string | null = null;
@@ -418,9 +420,14 @@ function parseLocalAgySummary(
         if (!userTitle) userTitle = extractAgyTitleFromText(obj.content);
         if (!preview) preview = cleanAgyUserText(obj.content).slice(0, MAX_PREVIEW_CHARS);
       }
-    } else if (!swarmLabel && (source === "SYSTEM" || type === "SYSTEM_MESSAGE") && typeof obj.content === "string") {
-      const m = obj.content.match(SWARM_ASSIGNMENT_RE);
-      if (m?.[1]) swarmLabel = `AGY swarm · @${m[1].toLowerCase()}`;
+    } else if ((source === "SYSTEM" || type === "SYSTEM_MESSAGE") && typeof obj.content === "string") {
+      if (!swarmLabel) {
+        const m = obj.content.match(SWARM_ASSIGNMENT_RE);
+        if (m?.[1]) swarmLabel = `AGY swarm · @${m[1].toLowerCase()}`;
+      }
+      if (!hasSubagentEnvelope && detectAgySubagentMarker(obj.content)) {
+        hasSubagentEnvelope = true;
+      }
     } else if (type === "PLANNER_RESPONSE") {
       modelTurns += 1;
       const content = nonEmptyStr(obj.content ?? obj.response);
@@ -484,7 +491,10 @@ function parseLocalAgySummary(
       canDirectResume: true,
       rolloutPath: null,
       archived: Boolean(dbMeta?.archived),
-      internal: Boolean(dbMeta?.parentConversationId) || (userTurns === 0 && Boolean(swarmLabel)),
+      internal:
+        Boolean(dbMeta?.parentConversationId) ||
+        dbMeta?.internal === true ||
+        (userTurns === 0 && (Boolean(swarmLabel) || hasSubagentEnvelope)),
       numSteps,
       turnCount: Math.max(userTurns, modelTurns, 1),
       tokenUsage,

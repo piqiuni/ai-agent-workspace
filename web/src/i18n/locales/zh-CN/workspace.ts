@@ -58,6 +58,7 @@ export const workspace = {
   'workspace.mode.emptyFilter': '没有匹配当前关键词的工作区。',
   'workspace.mode.totalSessions': '{count} 个会话',
   'workspace.mode.childTasksCount': '{count} 个子任务',
+  'workspace.mode.standaloneSessionsLabel': '独立对话 · {count}',
   'workspace.mode.activeSessions': '{count} 活跃',
   'workspace.mode.openTabsCount': '{count} 标签页',
   'workspace.mode.newChatInWorkspace': '在 {name} 中新建会话',

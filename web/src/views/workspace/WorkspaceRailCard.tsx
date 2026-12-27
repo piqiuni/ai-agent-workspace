@@ -5,6 +5,7 @@ import {
   EyeOff,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Pin,
   Plus,
@@ -139,12 +140,8 @@ export function WorkspaceRailCard({
         )
       : uniqueActiveSessions;
   const hasSubItems = childTasks.length > 0 || unboundActiveSessions.length > 0;
-  const countValue =
-    childTasks.length > 0 ? childTasks.length : uniqueActiveSessions.length;
-  const countLabel =
-    childTasks.length > 0
-      ? t('workspace.mode.childTasksCount', { count: childTasks.length })
-      : t('workspace.mode.totalSessions', { count: uniqueActiveSessions.length });
+  const countValue = uniqueActiveSessions.length;
+  const countLabel = t('workspace.mode.totalSessions', { count: uniqueActiveSessions.length });
 
   return (
     <div
@@ -299,27 +296,30 @@ export function WorkspaceRailCard({
             ) : null}
           </span>
         ) : (
-          <IconButton
-            className="ws-rail-card__new"
-            icon={Plus}
-            iconSize={13}
-            label={
-              ws.cwd && onCreateTaskWorkspace
-                ? t('workspace.mode.newTaskWorkspaceInProject', { name: ws.name })
-                : t('workspace.mode.newChatInWorkspace', { name: ws.name })
-            }
-            onClick={() => {
-              if (ws.cwd && onCreateTaskWorkspace) {
-                onCreateTaskWorkspace({
-                  hostId: ws.hostId,
-                  projectCwd: ws.cwd,
-                  projectName: ws.name,
-                });
-              } else {
-                onNewSessionForWorkspace(ws);
-              }
-            }}
-          />
+          <span className="ws-rail-card__actions">
+            {ws.cwd && onCreateTaskWorkspace ? (
+              <IconButton
+                className="ws-rail-card__new-task"
+                icon={FolderPlus}
+                iconSize={12}
+                label={t('workspace.mode.newTaskWorkspaceInProject', { name: ws.name })}
+                onClick={() =>
+                  onCreateTaskWorkspace({
+                    hostId: ws.hostId,
+                    projectCwd: ws.cwd!,
+                    projectName: ws.name,
+                  })
+                }
+              />
+            ) : null}
+            <IconButton
+              className="ws-rail-card__new"
+              icon={Plus}
+              iconSize={13}
+              label={t('workspace.mode.newChatInWorkspace', { name: ws.name })}
+              onClick={() => onNewSessionForWorkspace(ws)}
+            />
+          </span>
         )}
       </div>
 
@@ -345,6 +345,7 @@ export function WorkspaceRailCard({
           sessions={unboundActiveSessions}
           selectedHostId={selectedHostId}
           selectedSessionId={selectedSessionId}
+          showStandaloneLabel={childTasks.length > 0}
           onSelectSession={onSelectSession}
         />
       ) : null}

@@ -269,7 +269,7 @@ test('4-tier expansion reveals active session at sort_order=8 with aria-current 
   // Unbound session is NOT hidden when childTasks.length > 0
   assert.match(wsRailHtml, /Unbound Live Chat/);
 
-  // 2) Rail (sessions mode) ALSO shows 3rd-level 子任务 + 4th-level 会话 + unbound session
+  // 2) Rail (View 1 "原生会话") renders uniform flat chronological list with ZERO workspace/subtask folders
   const nativeRailHtml = renderToStaticMarkup(
     createElement(Rail, {
       user: { id: 'u1', username: 'dev', role: 'member' } as never,
@@ -305,7 +305,8 @@ test('4-tier expansion reveals active session at sort_order=8 with aria-current 
       onOpenSettings: () => {},
     }),
   );
-  assert.match(nativeRailHtml, /实验子任务/);
+  assert.doesNotMatch(nativeRailHtml, /实验子任务/);
+  assert.match(nativeRailHtml, /data-testid="native-session-list"/);
   assert.match(nativeRailHtml, /Target Session At Order 8/);
   assert.match(nativeRailHtml, /Unbound Live Chat/);
 
