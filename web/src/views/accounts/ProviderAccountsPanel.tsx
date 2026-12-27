@@ -15,7 +15,7 @@ import { ClaudeAccountsSection } from './ClaudeAccountsSection';
 import { AutoSwitchPolicyCard } from './AutoSwitchPolicyCard';
 import { RelayStationsSection } from './RelayStationsSection';
 
-export type ProviderAccountsTab = 'relays' | 'agy' | 'codex' | 'claude' | 'all';
+export type ProviderAccountsTab = 'all' | 'relays' | 'agy' | 'codex' | 'claude';
 
 function errorMessage(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError && cause.message) return cause.message;
@@ -25,7 +25,7 @@ function errorMessage(cause: unknown, fallback: string): string {
 
 export function ProviderAccountsPanel({
   initialSnapshot = null,
-  initialTab = 'relays',
+  initialTab = 'all',
 }: {
   initialSnapshot?: ProviderAccountsSnapshot | null;
   initialTab?: ProviderAccountsTab;
@@ -85,11 +85,11 @@ export function ProviderAccountsPanel({
   }
 
   const tabs: Array<{ id: ProviderAccountsTab; label: string }> = [
+    { id: 'all', label: t('settings.accounts.tabAll') },
     { id: 'relays', label: t('settings.accounts.tabRelays') },
     { id: 'agy', label: t('settings.accounts.tabAgy') },
     { id: 'codex', label: t('settings.accounts.tabCodex') },
     { id: 'claude', label: t('settings.accounts.tabClaude') },
-    { id: 'all', label: t('settings.accounts.tabAll') },
   ];
 
   const showRelays = activeTab === 'relays' || activeTab === 'all';

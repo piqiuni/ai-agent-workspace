@@ -89,9 +89,12 @@ test('ProviderAccountsPanel renders top-level 5-tab nav and standalone RelayStat
   const html = renderToStaticMarkup(
     createElement(ProviderAccountsPanel, { initialSnapshot: sampleAccountsSnapshot() }),
   );
-  for (const tab of ['relays', 'agy', 'codex', 'claude', 'all']) {
-    assert.match(html, new RegExp(`data-accounts-tab="${tab}"`));
-  }
+  const renderedTabs = Array.from(
+    html.matchAll(/data-accounts-tab="([^"]+)"/g),
+    (match) => match[1],
+  );
+  assert.deepEqual(renderedTabs, ['all', 'relays', 'agy', 'codex', 'claude']);
+  assert.match(html, /aria-selected="true"[^>]*data-accounts-tab="all"/);
   assert.match(html, /data-testid="relay-stations-section"/);
   assert.match(html, /data-testid="agy-relay-active-banner"/);
   assert.match(html, /https:\/\/relay\.example\.com\/v1/);
