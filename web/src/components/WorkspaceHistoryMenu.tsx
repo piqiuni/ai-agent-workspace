@@ -19,10 +19,6 @@ import { SessionDelegationBadge } from './SessionDelegationBadge';
 import { AgentProviderBadge } from './AgentProviderBadge';
 import { useT } from '../i18n/store';
 
-if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
-  void import('../styles/components/32-paseo-nav.css');
-}
-
 export interface HistorySessionItem {
   hostId: string;
   hostName?: string;

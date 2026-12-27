@@ -253,4 +253,5 @@ export const common = {
   'common.contextMenu.revealInFolder': '在文件夹中打开并选中',
   'common.contextMenu.copyImage': '复制图片',
   'common.contextMenu.downloadFile': '下载文件',
+  'common.fontAttribution': '界面字体采用 MiSans VF（小米免费商用授权）',
 } as const;

@@ -23,10 +23,6 @@ import { useT } from '../i18n/store';
 import { WORKSPACE_WARNING_PREFS_EVENT, loadIgnoredWorkspaceWarnings, setWorkspaceWarningIgnored } from '../lib/workspaceWarningPrefs';
 import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
 
-if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
-  void import('../styles/components/32-paseo-nav.css');
-}
-
 export interface RailProps {
   user: User;
   hosts: Host[];

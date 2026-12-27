@@ -30,10 +30,6 @@ import { useT, type Translator } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
 import { useRevealWorkspaceTab } from './useRevealWorkspaceTab';
 
-if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
-  void import('../styles/components/32-paseo-nav.css');
-}
-
 export interface WorkspaceTabItem {
   id: string;
   kind: WorkspaceTabKind;

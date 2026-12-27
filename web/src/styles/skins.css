@@ -13,9 +13,9 @@
   --skin-swatch-graphite-mono-1: #141414;
   --skin-swatch-graphite-mono-2: #a1a1aa;
   --skin-swatch-graphite-mono-3: #e4e4e7;
-  --skin-swatch-warm-paper-1: #efe7d8;
-  --skin-swatch-warm-paper-2: #b45309;
-  --skin-swatch-warm-paper-3: #d99b43;
+  --skin-swatch-warm-paper-1: #1a1714;
+  --skin-swatch-warm-paper-2: #d99b43;
+  --skin-swatch-warm-paper-3: #e8b86d;
   --skin-swatch-nordic-frost-1: #1b212c;
   --skin-swatch-nordic-frost-2: #78b8c9;
   --skin-swatch-nordic-frost-3: #88c0d0;
@@ -28,6 +28,34 @@
   --skin-swatch-tokyo-night-1: #121524;
   --skin-swatch-tokyo-night-2: #7aa2f7;
   --skin-swatch-tokyo-night-3: #bb9af7;
+}
+
+/* Light-mode swatch tokens (html selector preserves theme.test.ts first-match of theme.css :root[data-theme="light"]). */
+html[data-theme="light"] {
+  --skin-swatch-sovrel-cyan-1: #f6f8fb;
+  --skin-swatch-sovrel-cyan-2: #1f6fd0;
+  --skin-swatch-sovrel-cyan-3: #0891b2;
+  --skin-swatch-obsidian-slate-1: #ffffff;
+  --skin-swatch-obsidian-slate-2: #4f46e5;
+  --skin-swatch-obsidian-slate-3: #7c3aed;
+  --skin-swatch-graphite-mono-1: #ffffff;
+  --skin-swatch-graphite-mono-2: #27272a;
+  --skin-swatch-graphite-mono-3: #52525b;
+  --skin-swatch-warm-paper-1: #faf6ef;
+  --skin-swatch-warm-paper-2: #b45309;
+  --skin-swatch-warm-paper-3: #c26d1f;
+  --skin-swatch-nordic-frost-1: #f8fbfd;
+  --skin-swatch-nordic-frost-2: #2e6f8c;
+  --skin-swatch-nordic-frost-3: #3a86a8;
+  --skin-swatch-emerald-forest-1: #eef5f1;
+  --skin-swatch-emerald-forest-2: #047857;
+  --skin-swatch-emerald-forest-3: #0d9488;
+  --skin-swatch-rose-pine-1: #faf4ed;
+  --skin-swatch-rose-pine-2: #a15068;
+  --skin-swatch-rose-pine-3: #d7827e;
+  --skin-swatch-tokyo-night-1: #edf1f9;
+  --skin-swatch-tokyo-night-2: #3d59a1;
+  --skin-swatch-tokyo-night-3: #0f766e;
 }
 
 /* 1. Obsidian Slate (dark) */

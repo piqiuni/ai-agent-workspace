@@ -1,8 +1,8 @@
 /* Keep the same reading order in the native tree and workspace-only drawer. */
 .rail {
-  --tree-meta: max(12px, var(--fs-xs));
-  --tree-title: max(13px, var(--fs-sm));
-  --tree-host: max(14px, var(--fs-md));
+  --tree-meta: 11.5px;
+  --tree-title: 13px;
+  --tree-host: 11.5px;
 }
 
 .rail .rail-title {
@@ -70,6 +70,11 @@
   font-size: var(--tree-host);
   font-weight: 600;
   color: var(--text);
+  transition: none;
+}
+
+.rail :is(.paseo-workspace, .paseo-unmanaged__toggle, .paseo-workspace__adopt, .paseo-search-row) {
+  transition: none;
 }
 
 .rail .rail-list :is(.paseo-host__name, .ws-rail-host__name) {
@@ -117,7 +122,7 @@
 .rail .paseo-workspace__name,
 .rail .ws-rail-card__name {
   font-size: var(--tree-title);
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.4;
 }
 
@@ -146,13 +151,16 @@
   align-items: center;
   gap: 3px;
   color: var(--muted);
-  font-size: var(--tree-meta);
+  font-size: max(11px, var(--tree-meta));
+  font-variant-numeric: tabular-nums;
 }
 
 .rail .paseo-workspace__badges .paseo-badge:not(.paseo-badge--unread) {
   height: auto;
   min-height: 18px;
   line-height: 1.35;
+  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
+  font-variant-numeric: tabular-nums;
 }
 
 .rail .paseo-workspace-sessions {
@@ -206,9 +214,17 @@
   gap: 4px 6px;
 }
 
-.rail .paseo-session-row__title {
+.rail .paseo-session-row__title,
+.rail .paseo-search-row__title {
   font-size: var(--tree-title);
+  font-weight: 400;
   line-height: 1.4;
+}
+
+.rail :is(.paseo-session-row, .paseo-search-row).is-selected :is(.paseo-session-row__title, .paseo-search-row__title),
+.rail .paseo-workspace.is-selected .paseo-workspace__name,
+.rail .ws-rail-card.is-selected .ws-rail-card__name {
+  font-weight: 500;
 }
 
 .rail .paseo-session-row__headline:has(.paseo-session-row__unread) .paseo-session-row__title {
@@ -243,9 +259,28 @@
 }
 
 .rail :is(.session-delegations, .agent-badge, .paseo-session-row__owner, .session-tag) {
-  font-size: max(11px, calc(var(--tree-meta) - 1px));
+  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
   line-height: 1.35;
   letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail :is(
+  .rail-title-count,
+  .rail-filter-count,
+  .paseo-badge:not(.paseo-badge--unread),
+  .paseo-workspace__host,
+  .paseo-workspace__adopt,
+  .paseo-unmanaged__toggle,
+  .paseo-search-results__head,
+  .paseo-search-row__meta,
+  .ws-rail-card__total-count,
+  .ws-rail-card__tabs-count,
+  .ws-card-session-row__provider,
+  .ws-card-session-row__time
+) {
+  font-size: max(11px, calc(var(--tree-meta) - 0.5px));
+  font-variant-numeric: tabular-nums;
 }
 
 .rail :is(.paseo-session-row__time, .session-time) {
@@ -297,6 +332,11 @@
 
 .rail .task-ws-item__title {
   font-size: var(--tree-title);
+  font-weight: 400;
+}
+
+.rail .task-ws-item.is-selected .task-ws-item__title {
+  font-weight: 500;
 }
 
 @media (hover: none), (pointer: coarse) {

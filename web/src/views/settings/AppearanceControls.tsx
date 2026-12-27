@@ -159,6 +159,7 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
             />
           </div>
         ) : null}
+        <p className="settings-note">{t('common.fontAttribution')}</p>
       </div>
 
       <AppearanceLayoutCard />

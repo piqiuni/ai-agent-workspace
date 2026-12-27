@@ -172,8 +172,7 @@
   --radius-sm: 5px;
   --radius-lg: 12px;
   --radius-pill: 999px;
-  --ui-font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Inter,
-    Roboto, Helvetica, Arial, sans-serif;
+  --ui-font: "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
   --mono-font: "Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
     monospace;
   --ui-scale: 1;

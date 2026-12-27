@@ -254,4 +254,5 @@ export const common = {
   'common.contextMenu.revealInFolder': 'Reveal in folder',
   'common.contextMenu.copyImage': 'Copy image',
   'common.contextMenu.downloadFile': 'Download file',
+  'common.fontAttribution': 'UI font powered by MiSans VF (Xiaomi free commercial license)',
 } as const;

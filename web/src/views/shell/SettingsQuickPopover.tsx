@@ -6,7 +6,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
-  Check,
   Command,
   Info,
   Keyboard,
@@ -378,13 +377,7 @@ export function SettingsQuickPopover({
                     active ? ' is-active' : ''
                   }`}
                   onClick={() => applySkin(skin.value)}
-                >
-                  {active ? (
-                    <span className="settings-quick-popover__swatch-check" aria-hidden="true">
-                      <Check size={10} strokeWidth={3} />
-                    </span>
-                  ) : null}
-                </button>
+                />
               );
             })}
           </div>

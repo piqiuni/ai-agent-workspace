@@ -144,13 +144,13 @@ export const THEME_SKINS: readonly {
 
 export const UI_FONT_STACKS: Record<Exclude<UiFontPreset, 'custom'>, string> = {
   system:
-    '"Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Inter, Roboto, Helvetica, Arial, sans-serif',
+    '"MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif',
   'cjk-sans':
-    '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC", -apple-system, sans-serif',
+    '"MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif',
   inter:
-    '"Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif',
+    '"Inter", "MiSans", "Noto Sans SC", system-ui, sans-serif',
   'noto-sans':
-    '"Noto Sans SC", "Noto Sans", "Segoe UI", "PingFang SC", Helvetica, Arial, sans-serif',
+    '"Noto Sans SC", "Noto Sans", "MiSans", system-ui, sans-serif',
 };
 
 export const UI_FONT_PRESETS: readonly UiFontPreset[] = [
