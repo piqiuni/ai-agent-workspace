@@ -1,5 +1,5 @@
 use crate::desktop_diagnostics::{QUICK_COMPOSE_SHORTCUT_SPEC, QuickComposeShortcutStatus};
-use crate::gateway::GatewayState;
+use crate::gateway::{GatewayManager, GatewayState, GatewayStatus};
 use crate::quick_window_config::{
     MIN_HEIGHT, MIN_WIDTH, QuickWindowBounds, QuickWindowOpenSessionPayload,
     QuickWindowRuntimeConfig, QuickWindowState, clamp_bounds_to_work_area, compute_aspect_ratio,
@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Runtime, Size, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use url::Url;
@@ -119,6 +119,10 @@ impl QuickWindowManager {
             .unwrap_or_else(|p| p.into_inner())
             .config
             .clone()
+    }
+
+    pub fn config(&self) -> QuickWindowRuntimeConfig {
+        self.config_snapshot()
     }
 
     pub fn snapshot_state(&self, app: &AppHandle, gateway: &GatewayState) -> QuickWindowState {
@@ -265,7 +269,10 @@ fn apply_shortcut_internal(
     }
 }
 
-fn work_area_logical(app: &AppHandle, window_opt: Option<&WebviewWindow>) -> (i32, i32, i32, i32) {
+fn work_area_logical<R: Runtime>(
+    app: &AppHandle<R>,
+    window_opt: Option<&WebviewWindow<R>>,
+) -> (i32, i32, i32, i32) {
     let monitor = window_opt
         .and_then(|w| w.current_monitor().ok().flatten())
         .or_else(|| {
@@ -286,6 +293,96 @@ fn work_area_logical(app: &AppHandle, window_opt: Option<&WebviewWindow>) -> (i3
     (0, 0, 1440, 900)
 }
 
+pub(crate) fn should_prewarm(enabled: bool, exists: bool, gateway_phase: &str) -> bool {
+    enabled && !exists && gateway_phase == "ready"
+}
+
+fn build_quick_window_url<R: Runtime>(
+    app: &AppHandle<R>,
+    status: &GatewayStatus,
+) -> Result<Url, String> {
+    let main = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Main application window is unavailable".to_string())?;
+    let base_url = status
+        .base_url
+        .as_deref()
+        .ok_or_else(|| "Gateway URL is unavailable".to_string())?;
+    let mut url = if cfg!(debug_assertions) {
+        main.url().map_err(|e| e.to_string())?
+    } else {
+        Url::parse(base_url).map_err(|e| e.to_string())?
+    };
+    url.set_query(None);
+    url.query_pairs_mut().append_pair("quick", "1");
+    Ok(url)
+}
+
+fn build_quick_window_hidden<R: Runtime>(
+    app: &AppHandle<R>,
+    cfg: &QuickWindowRuntimeConfig,
+    status: &GatewayStatus,
+    mgr: &QuickWindowManager,
+    skip_taskbar: bool,
+) -> Result<WebviewWindow<R>, String> {
+    let url = build_quick_window_url(app, status)?;
+    let (target_w, target_h, initial_expanded) = if cfg.start_compact {
+        (cfg.bounds.compact_width, cfg.bounds.compact_height, false)
+    } else {
+        (cfg.bounds.expanded_width, cfg.bounds.expanded_height, true)
+    };
+    let (wx, wy, ww, wh) = work_area_logical(app, None);
+    let (px, py, pw, ph) =
+        clamp_bounds_to_work_area(cfg.bounds.x, cfg.bounds.y, target_w, target_h, wx, wy, ww, wh);
+    {
+        mgr.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .expanded = initial_expanded;
+    }
+    let mut builder =
+        WebviewWindowBuilder::new(app, QUICK_COMPOSE_WINDOW_LABEL, WebviewUrl::External(url))
+            .title("Sovrel Quick Window")
+            .visible(false)
+            .focused(false)
+            .background_color(window_chrome::shell_background_color())
+            .decorations(false)
+            .shadow(true)
+            .resizable(true)
+            .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+            .inner_size(pw, ph)
+            .position(px as f64, py as f64)
+            .always_on_top(cfg.always_on_top);
+    if skip_taskbar {
+        builder = builder.skip_taskbar(true);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Could not open Quick Window: {e}"))
+}
+
+pub fn prewarm_quick_window<R: Runtime>(
+    app: &AppHandle<R>,
+    gateway: &GatewayManager,
+    quick: &QuickWindowManager,
+) {
+    let cfg = quick.config();
+    let status = gateway.status();
+    let exists = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL).is_some();
+    if !should_prewarm(cfg.enabled, exists, &status.phase) {
+        return;
+    }
+    let Ok(_op) = quick.window_op_lock.lock() else {
+        return;
+    };
+    if app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL).is_some() {
+        return;
+    }
+    if let Err(error) = build_quick_window_hidden(app, &cfg, &status, quick, true) {
+        log::warn!("Could not pre-warm Quick Window: {error}");
+    }
+}
+
 pub fn toggle_quick_window(
     app: &AppHandle,
     gateway: &GatewayState,
@@ -303,6 +400,7 @@ pub fn toggle_quick_window(
         }
         let _ = window.unminimize();
         let _ = window.set_always_on_top(cfg.always_on_top);
+        window_chrome::apply_frameless_chrome(&window);
         mgr.suppress_blur(350);
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
@@ -319,59 +417,8 @@ pub fn toggle_quick_window(
         return Err("Gateway is not ready".to_string());
     }
 
-    let main = app
-        .get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| "Main application window is unavailable".to_string())?;
-    let base_url = status
-        .base_url
-        .ok_or_else(|| "Gateway URL is unavailable".to_string())?;
-    let mut url = if cfg!(debug_assertions) {
-        main.url().map_err(|e| e.to_string())?
-    } else {
-        Url::parse(&base_url).map_err(|e| e.to_string())?
-    };
-    url.set_query(None);
-    url.query_pairs_mut().append_pair("quick", "1");
-
-    let (target_w, target_h, initial_expanded) = if cfg.start_compact {
-        (cfg.bounds.compact_width, cfg.bounds.compact_height, false)
-    } else {
-        (cfg.bounds.expanded_width, cfg.bounds.expanded_height, true)
-    };
-    let (wx, wy, ww, wh) = work_area_logical(app, None);
-    let (px, py, pw, ph) = clamp_bounds_to_work_area(
-        cfg.bounds.x,
-        cfg.bounds.y,
-        target_w,
-        target_h,
-        wx,
-        wy,
-        ww,
-        wh,
-    );
-
     mgr.suppress_blur(450);
-    {
-        mgr.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .expanded = initial_expanded;
-    }
-
-    let window = WebviewWindowBuilder::new(app, QUICK_COMPOSE_WINDOW_LABEL, WebviewUrl::External(url))
-        .title("Sovrel Quick Window")
-        .visible(false)
-        .background_color(window_chrome::shell_background_color())
-        .decorations(false)
-        .shadow(true)
-        .resizable(true)
-        .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
-        .inner_size(pw, ph)
-        .position(px as f64, py as f64)
-        .always_on_top(cfg.always_on_top)
-        .build()
-        .map_err(|e| format!("Could not open Quick Window: {e}"))?;
-
+    let window = build_quick_window_hidden(app, &cfg, &status, mgr, true)?;
     window_chrome::apply_frameless_chrome(&window);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
@@ -684,5 +731,14 @@ mod tests {
         assert!(!manager.is_geometry_suppressed());
         manager.suppress_geometry(500);
         assert!(manager.is_geometry_suppressed());
+    }
+
+    #[test]
+    fn prewarm_runs_only_when_enabled_absent_and_gateway_ready() {
+        assert!(should_prewarm(true, false, "ready"));
+        assert!(!should_prewarm(false, false, "ready"));
+        assert!(!should_prewarm(true, true, "ready"));
+        assert!(!should_prewarm(true, false, "starting"));
+        assert!(!should_prewarm(true, false, "failed"));
     }
 }

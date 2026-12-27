@@ -48,9 +48,15 @@ import {
   QuickWindowDuplexVoice,
   type QuickWindowDuplexVoiceHandle,
 } from '../../components/composer/QuickWindowDuplexVoice';
+import type {
+  QuickWindowRecentDirectory,
+  QuickWindowWorkspaceItem,
+} from '../../lib/api/quickWindow';
 import {
   QuickWindowProjectPickerPopover,
   QuickWindowProjectPickerTrigger,
+  folderBasename,
+  formatQuickWindowTargetLabel,
 } from './QuickWindowProjectPicker';
 import {
   QuickWindowAttachmentStrip,
@@ -79,6 +85,9 @@ export interface QuickWindowComposerBarProps {
   profiles: readonly ProfileV1[];
   hosts: readonly Host[];
   logicalProjects: readonly LogicalProject[];
+  workspaces?: readonly QuickWindowWorkspaceItem[];
+  recentDirectories?: readonly QuickWindowRecentDirectory[];
+  bootstrapLoading?: boolean;
   activeTemplates: readonly ContributedPromptTemplate[];
   hasSelectedSession: boolean;
   expanded: boolean;
@@ -130,6 +139,9 @@ export function QuickWindowComposerBar({
   profiles,
   hosts,
   logicalProjects,
+  workspaces = [],
+  recentDirectories = [],
+  bootstrapLoading = false,
   activeTemplates,
   hasSelectedSession,
   expanded,
@@ -186,10 +198,15 @@ export function QuickWindowComposerBar({
     ? logicalProjects.find((p) => p.id === selectedProject.logicalProjectId)?.name
     : undefined;
   const hostName = hosts.find((h) => h.id === targetHostId)?.name ?? targetHostId;
-  const targetLabel =
-    mode === 'temporary'
-      ? t('quickWindow.mode.temporaryBadge')
-      : matchedProjectName ?? selectedProject?.cwd ?? hostName ?? t('quickWindow.mode.project');
+  const targetLabel = formatQuickWindowTargetLabel({
+    mode,
+    temporaryLabel: t('quickWindow.mode.temporaryBadge'),
+    projectFallbackLabel: t('quickWindow.mode.project'),
+    selectedProject,
+    hosts,
+    targetHostId,
+    logicalProjects,
+  });
   const providerLabel =
     selectedProvider === 'auto'
       ? effectiveProvider
@@ -236,11 +253,15 @@ export function QuickWindowComposerBar({
   const captureSupported = effectiveProvider === 'codex';
 
   const placeholder =
-    !canSend && !targetHostId
+    !bootstrapLoading && !canSend && !targetHostId
       ? t('quickWindow.composer.disconnectedPlaceholder')
       : mode === 'project'
         ? t('quickWindow.composer.placeholderProject', {
-            target: matchedProjectName ?? selectedProject?.cwd ?? targetHostId,
+            target:
+              folderBasename(selectedProject?.cwd) ||
+              matchedProjectName ||
+              hostName ||
+              targetHostId,
             provider: effectiveProvider ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider] : 'Agent',
           })
         : t('quickWindow.composer.placeholderTemporary');
@@ -261,6 +282,8 @@ export function QuickWindowComposerBar({
           selectedProvider={selectedProvider}
           hosts={hosts}
           logicalProjects={logicalProjects}
+          workspaces={workspaces}
+          recentDirectories={recentDirectories}
           onClose={() => onOpenPopoverChange('none')}
           onSelectTemporary={onSelectTemporary}
           onSelectProject={onSelectProject}
@@ -322,7 +345,7 @@ export function QuickWindowComposerBar({
         value={message}
         onChange={(event) => onMessageChange(event.target.value)}
         onKeyDown={onMessageKeyDown}
-        disabled={!targetHostId || !canSend || sending}
+        disabled={sending}
         rows={expanded ? 3 : 2}
       />
 

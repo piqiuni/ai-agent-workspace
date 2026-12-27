@@ -29,8 +29,11 @@ const LoginView = lazy(() =>
 const SetupView = lazy(() =>
   import('./views/SetupView').then((module) => ({ default: module.SetupView })),
 );
+const quickComposeModule = quickComposeRoute ? import('./views/QuickComposeView') : null;
 const QuickComposeView = lazy(() =>
-  import('./views/QuickComposeView').then((module) => ({ default: module.QuickComposeView })),
+  (quickComposeModule ?? import('./views/QuickComposeView')).then((module) => ({
+    default: module.QuickComposeView,
+  })),
 );
 const PopoutSessionView = lazy(() =>
   import('./views/PopoutSessionView').then((module) => ({ default: module.PopoutSessionView })),
@@ -55,13 +58,24 @@ export default function App() {
   const { t } = useT();
   const [user, setUser] = useState<User | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(!quickComposeRoute);
+  const [quickUnauthorized, setQuickUnauthorized] = useState(false);
   const [bootError, setBootError] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const adoptUser = useCallback((nextUser: User | null) => {
     setWorkspaceStateAuthUser(nextUser?.id ?? null);
     setUser(nextUser);
   }, []);
+  const handleQuickUnauthorized = useCallback(() => {
+    adoptUser(null);
+    setQuickUnauthorized(true);
+    setChecking(false);
+    void api.setupStatus({ timeoutMs: SECONDARY_BOOT_TIMEOUT_MS })
+      .then((setup) => setSetupRequired(setup.required))
+      .catch((statusError) => {
+        setBootError(messageOf(statusError, t('auth.boot.checkSetupFailed')));
+      });
+  }, [adoptUser, t]);
 
   useTabTitleStatus({ enabled: Boolean(user) && !quickComposeRoute && !popoutRoute });
 
@@ -100,6 +114,11 @@ export default function App() {
         null,
       ).catch(() => null);
     void (async () => {
+      if (quickComposeRoute) {
+        const status = await readGatewayStatus();
+        if (active && status) setGatewayStatus(status);
+        return;
+      }
       const bootStarted = performance.now();
       let status = await readGatewayStatus();
       if (!active) return;
@@ -203,6 +222,23 @@ export default function App() {
       return <PopoutRouteErrorView error={popoutRequest.error} />;
     }
 
+    if (quickComposeRoute && !quickUnauthorized) {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <PopoutErrorBoundary>
+            <QuickComposeView
+              user={user}
+              onUserHydrated={(hydratedUser) => {
+                setQuickUnauthorized(false);
+                adoptUser(hydratedUser);
+              }}
+              onUnauthorized={handleQuickUnauthorized}
+            />
+          </PopoutErrorBoundary>
+        </Suspense>
+      );
+    }
+
     if (checking) {
       return <RouteFallback />;
     }
@@ -247,6 +283,7 @@ export default function App() {
             <SetupView
               onAuthenticated={(authenticatedUser) => {
                 setSetupRequired(false);
+                setQuickUnauthorized(false);
                 adoptUser(authenticatedUser);
               }}
               onAlreadyConfigured={() => setSetupRequired(false)}
@@ -256,7 +293,12 @@ export default function App() {
       }
       return (
         <Suspense fallback={<RouteFallback />}>
-          <LoginView onAuthenticated={adoptUser} />
+          <LoginView
+            onAuthenticated={(authenticatedUser) => {
+              setQuickUnauthorized(false);
+              adoptUser(authenticatedUser);
+            }}
+          />
         </Suspense>
       );
     }
@@ -265,7 +307,11 @@ export default function App() {
       return (
         <Suspense fallback={<RouteFallback />}>
           <PopoutErrorBoundary>
-            <QuickComposeView user={user} />
+            <QuickComposeView
+              user={user}
+              onUserHydrated={adoptUser}
+              onUnauthorized={handleQuickUnauthorized}
+            />
           </PopoutErrorBoundary>
         </Suspense>
       );

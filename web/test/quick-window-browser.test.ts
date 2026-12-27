@@ -32,7 +32,7 @@ test('#358 recorder captures keys, rolls back conflicts and exposes stalled seco
       writes.push(settings.shortcut);
       return route.fulfill({ json: { settings } });
     });
-    await page.goto(`${url}/test/fixtures/quick-window.html`);
+    await page.goto(`${url}/test/fixtures/quick-window.html`, { waitUntil: 'domcontentloaded' });
     const input = page.locator('[data-qw-hotkey-input]');
     for (const combo of ['Ctrl+Shift+K', 'Ctrl+Shift+Space', 'Alt+Space', 'Ctrl+Alt+Space']) {
       await page.getByRole('button', { name: combo, exact: true }).click();
@@ -48,18 +48,29 @@ test('#358 recorder captures keys, rolls back conflicts and exposes stalled seco
     assert.deepEqual(writes, ['Ctrl+Shift+Y', 'Ctrl+Shift+Space']);
     assert.equal(await input.inputValue(), 'Ctrl+Shift+Y');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    for (const query of ['quick=1', 'mode=popout&host=test&session=abc']) {
-      const child = await browser.newPage();
-      child.setDefaultTimeout(12_000);
-      await child.clock.install();
-      await child.route(`${url}/api/**`, () => {});
-      await child.goto(`${url}/?${query}`, { waitUntil: 'domcontentloaded' });
-      await child.locator('.boot-view').waitFor();
-      await child.clock.fastForward(16_000);
-      await child.locator('[data-testid="secondary-window-recovery"]').waitFor();
-      assert.equal(await child.getByRole('button').count(), 2);
-      await child.close();
-    }
+    // ?quick=1 mounts QuickComposeView immediately with an editable textarea and shows bootstrap error after timeout
+    const quickPage = await browser.newPage();
+    quickPage.setDefaultTimeout(12_000);
+    await quickPage.clock.install();
+    await quickPage.route(`${url}/api/**`, () => {});
+    await quickPage.goto(`${url}/?quick=1`, { waitUntil: 'domcontentloaded' });
+    const quickTextarea = quickPage.locator('[data-qw-composer="true"] textarea');
+    await quickTextarea.waitFor();
+    assert.equal(await quickTextarea.isDisabled(), false);
+    await quickPage.clock.fastForward(9_000);
+    await quickPage.locator('[data-qw-bootstrap-error="true"]').waitFor();
+    await quickPage.close();
+    // popout secondary route still exposes stalled startup recovery after timeout
+    const child = await browser.newPage();
+    child.setDefaultTimeout(12_000);
+    await child.clock.install();
+    await child.route(`${url}/api/**`, () => {});
+    await child.goto(`${url}/?mode=popout&host=test&session=abc`, { waitUntil: 'domcontentloaded' });
+    await child.locator('.boot-view').waitFor();
+    await child.clock.fastForward(16_000);
+    await child.locator('[data-testid="secondary-window-recovery"]').waitFor();
+    assert.equal(await child.getByRole('button').count(), 2);
+    await child.close();
   } finally {
     await browser.close();
     await server.close();

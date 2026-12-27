@@ -56,9 +56,13 @@ function messageOf(cause: unknown, fallback: string): string {
 export function QuickComposeView({
   user,
   promptTemplates,
+  onUserHydrated,
+  onUnauthorized,
 }: {
-  user: User;
+  user: User | null;
   promptTemplates?: readonly ContributedPromptTemplate[];
+  onUserHydrated?: (user: User) => void;
+  onUnauthorized?: () => void;
 }) {
   const { locale, t } = useT();
   const ecosystem = usePluginEcosystem();
@@ -83,7 +87,6 @@ export function QuickComposeView({
 
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const initialFocusDone = useRef(false);
 
   const tabState = useQuickWindowTabs({
     mode: 'temporary',
@@ -95,6 +98,8 @@ export function QuickComposeView({
   const {
     hosts,
     logicalProjects,
+    workspaces,
+    recentDirectories,
     ephemeralItems,
     setEphemeralItems,
     projectSessions,
@@ -119,6 +124,8 @@ export function QuickComposeView({
       setPinned(settings.alwaysOnTop);
       setExpanded(!settings.startCompact);
     },
+    onUserHydrated,
+    onUnauthorized,
     setGlobalWarning,
     setGlobalError,
   });
@@ -290,11 +297,13 @@ export function QuickComposeView({
   }, [duplex.active, duplex.settings.ttsEnabled, duplex.speakReply, structure, activeStore]);
 
   useEffect(() => {
-    if (initialFocusDone.current || bootstrapLoading) return;
-    if (targetHostId && capabilitySettledHost !== targetHostId) return;
-    initialFocusDone.current = true;
-    messageRef.current?.focus();
-  }, [bootstrapLoading, targetHostId, capabilitySettledHost]);
+    const focusComposer = () => {
+      messageRef.current?.focus();
+    };
+    focusComposer();
+    window.addEventListener('focus', focusComposer);
+    return () => window.removeEventListener('focus', focusComposer);
+  }, []);
 
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
 
@@ -409,6 +418,8 @@ export function QuickComposeView({
           hostId: targetHostId,
           workspaceId: tabSnapshot.mode === 'project' ? tabSnapshot.project?.workspaceId ?? null : null,
           cwd: tabSnapshot.mode === 'project' ? tabSnapshot.project?.cwd ?? null : null,
+          logicalProjectId:
+            tabSnapshot.mode === 'project' ? tabSnapshot.project?.logicalProjectId ?? null : null,
           provider: effectiveProvider,
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
@@ -454,7 +465,7 @@ export function QuickComposeView({
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
         });
-        recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
+        if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
       } else {
         const result = await api.sendMessage(hostId, nativeId, {
           text: tabSnapshot.draft,
@@ -462,7 +473,7 @@ export function QuickComposeView({
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
         });
-        recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
+        if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
       }
       updateTab(tabId, { draft: '', attachments: [] });
       messageRef.current?.focus();
@@ -670,7 +681,7 @@ export function QuickComposeView({
       ) : null}
 
       <QuickWindowComposerBar
-        userId={user.id}
+        userId={user?.id ?? ''}
         mode={activeTab.mode}
         targetHostId={targetHostId}
         selectedProject={activeTab.project}
@@ -685,6 +696,9 @@ export function QuickComposeView({
         profiles={profiles}
         hosts={hosts}
         logicalProjects={logicalProjects}
+        workspaces={workspaces}
+        recentDirectories={recentDirectories}
+        bootstrapLoading={bootstrapLoading}
         activeTemplates={activeTemplates}
         hasSelectedSession={Boolean(activeTab.session)}
         expanded={expanded}

@@ -5,15 +5,20 @@ import { conversationIdentityKey, PROVIDER_IDS, type ProviderId } from "../contr
 import {
   deleteEphemeralConversation,
   getHost,
+  getPathMappingForWorkspace,
   getProject,
   getWorkspace,
   listEphemeralConversations,
   listHosts,
+  listWorkspaces,
   markConversationEphemeral,
   promoteEphemeralConversation,
   pruneEphemeralConversations,
   type HostRow,
 } from "../db.js";
+import { listTaskWorkspaces } from "../db/taskWorkspaces.js";
+import { buildWorkspaceVerificationContexts } from "../workspaceVerification.js";
+import { publicWorkspaceWithMapping } from "../workspacePayload.js";
 import { registerManagedCodexInput } from "../codexInput.js";
 import { connectionFor } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
@@ -180,6 +185,36 @@ function listQuickWindowHistoryItems(userId: string, q = "", limit = 100) {
   });
 }
 
+function normalizeDirectoryKey(raw: string): string {
+  const trimmed = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed.toLowerCase()}/`;
+  if (/^[A-Za-z]:\//.test(trimmed) || trimmed.startsWith("//")) return trimmed.toLowerCase();
+  return trimmed || (raw.trim().startsWith("/") ? "/" : "");
+}
+
+function collectRecentDirectories(
+  userId: string,
+  enabledHostIds: ReadonlySet<string>,
+  managedKeys: ReadonlySet<string>,
+  limit = 50,
+): Array<{ hostId: string; cwd: string }> {
+  const seen = new Set<string>(managedKeys);
+  const items: Array<{ hostId: string; cwd: string }> = [];
+  for (const tw of listTaskWorkspaces(userId)) {
+    if (tw.archived || !enabledHostIds.has(tw.hostId)) continue;
+    for (const candidate of [tw.projectCwd, tw.worktreePath]) {
+      const cwd = typeof candidate === "string" ? candidate.trim() : "";
+      if (!cwd) continue;
+      const key = `${tw.hostId}\0${normalizeDirectoryKey(cwd)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ hostId: tw.hostId, cwd });
+      if (items.length >= limit) return items;
+    }
+  }
+  return items;
+}
+
 export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {}): Router {
   const router = express.Router();
   const startSession = deps.startProviderSession ?? defaultStartProviderSession;
@@ -189,9 +224,28 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     res.setHeader("Cache-Control", "no-store");
     const settings = getUserQuickWindowSettings(user.id);
     const hostRows = listHosts(user.id);
+    const enabledHostIds = new Set(
+      hostRows.filter((host) => host.config.enabled !== false).map((host) => host.id),
+    );
     const hosts = hostRows.map((host) =>
       describeHost(user.id, host.id, host.config, host.updatedAt),
     );
+    const allWorkspaces = listWorkspaces(user.id);
+    const visibleWorkspaces = allWorkspaces.filter(
+      (ws) => !ws.archived && enabledHostIds.has(ws.hostId),
+    );
+    const contexts = buildWorkspaceVerificationContexts(user.id, allWorkspaces);
+    const workspaces = visibleWorkspaces.map((ws) =>
+      publicWorkspaceWithMapping(
+        ws,
+        getPathMappingForWorkspace(user.id, ws.id),
+        contexts.get(ws.id) ?? null,
+      ),
+    );
+    const managedKeys = new Set(
+      visibleWorkspaces.map((ws) => `${ws.hostId}\0${normalizeDirectoryKey(ws.cwd)}`),
+    );
+    const recentDirectories = collectRecentDirectories(user.id, enabledHostIds, managedKeys);
     const providerCapabilitiesByHost: Record<string, Array<Record<string, unknown>>> = {};
     for (const host of hostRows) {
       if (host.config.enabled === false) continue;
@@ -200,9 +254,12 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
       }).map((descriptor) => ({ hostId: host.id, ...descriptor }));
     }
     res.json({
+      user: { id: user.id, username: user.username, role: user.role },
       settings,
       hosts,
       projects: listLogicalProjects(user.id),
+      workspaces,
+      recentDirectories,
       profiles: listProfiles(user.id),
       history: listQuickWindowHistoryItems(user.id, "", 50),
       voiceDuplexSettings: getUserVoiceDuplexSettingsPublic(user.id),
@@ -290,6 +347,15 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
     let workspaceId: string | null = null;
     let projectId: string | null = null;
 
+    if (
+      body.logicalProjectId !== undefined &&
+      body.logicalProjectId !== null &&
+      typeof body.logicalProjectId !== "string"
+    ) {
+      res.status(400).json({ error: "logicalProjectId is invalid", code: "validation_failed" });
+      return;
+    }
+
     if (mode === "temporary") {
       if (host.config.kind !== "local") {
         res.status(409).json({
@@ -300,14 +366,20 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
       }
       cwd = ensureQuickWindowScratchDir(user.id);
     } else {
+      const hasExplicitWsId = "workspaceId" in body;
       const reqWsId =
         typeof body.workspaceId === "string" && body.workspaceId.trim()
           ? body.workspaceId.trim()
-          : prefs.defaultProject?.workspaceId ?? "";
+          : hasExplicitWsId
+            ? ""
+            : prefs.defaultProject?.workspaceId ?? "";
+      const hasExplicitCwd = "cwd" in body;
       const reqCwd =
         typeof body.cwd === "string" && body.cwd.trim()
           ? body.cwd.trim()
-          : prefs.defaultProject?.cwd ?? "";
+          : hasExplicitCwd
+            ? ""
+            : prefs.defaultProject?.cwd ?? "";
       try {
         if (reqWsId) {
           const ws = getWorkspace(user.id, reqWsId);

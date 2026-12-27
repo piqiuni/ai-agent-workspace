@@ -276,13 +276,9 @@ impl GatewayManager {
     }
 
     pub fn navigate_to_gateway(&self, app: &AppHandle) -> Result<(), String> {
-        let Some(base_url) = self.status.base_url.as_deref() else {
-            return Err("Gateway URL is unavailable".to_string());
-        };
+        let base_url = self.status.base_url.as_deref().ok_or_else(|| "Gateway URL is unavailable".to_string())?;
         let url = Url::parse(base_url).map_err(|error| error.to_string())?;
-        let window = app
-            .get_webview_window("main")
-            .ok_or_else(|| "Main application window is unavailable".to_string())?;
+        let window = app.get_webview_window("main").ok_or_else(|| "Main application window is unavailable".to_string())?;
         window.navigate(url).map_err(|error| error.to_string())
     }
 
@@ -394,19 +390,16 @@ impl GatewayState {
             let status = state.start_managed(&app);
             if status.phase == "ready" {
                 navigate_when_ready(&state, &app);
+                schedule_quick_window_prewarm(app.clone());
                 monitor(state);
             }
         });
     }
 
     pub fn status(&self) -> GatewayStatus {
-        self.inner
-            .status
-            .read()
-            .map(|status| status.clone())
-            .unwrap_or_else(|_| {
-                GatewayStatus::failed("Gateway status lock is unavailable".to_string(), "", None)
-            })
+        self.inner.status.read().map(|s| s.clone()).unwrap_or_else(|_| {
+            GatewayStatus::failed("Gateway status lock is unavailable".to_string(), "", None)
+        })
     }
 
     pub fn restart(&self, app: &AppHandle) -> GatewayStatus {
@@ -440,27 +433,17 @@ impl GatewayState {
     }
 
     pub fn set_quick_compose_shortcut(&self, shortcut: QuickComposeShortcutStatus) {
-        if let Ok(mut slot) = self.inner.quick_compose_shortcut.write() {
-            *slot = Some(shortcut.clone());
-        }
-        if let Ok(mut current) = self.inner.status.write() {
-            current.quick_compose_shortcut = Some(shortcut);
-        }
+        if let Ok(mut slot) = self.inner.quick_compose_shortcut.write() { *slot = Some(shortcut.clone()); }
+        if let Ok(mut current) = self.inner.status.write() { current.quick_compose_shortcut = Some(shortcut); }
     }
 
     pub fn quick_compose_shortcut(&self) -> Option<QuickComposeShortcutStatus> {
-        self.inner
-            .quick_compose_shortcut
-            .read()
-            .ok()
-            .and_then(|s| s.clone())
+        self.inner.quick_compose_shortcut.read().ok().and_then(|s| s.clone())
     }
 
     fn publish(&self, mut status: GatewayStatus) {
         status.quick_compose_shortcut = self.quick_compose_shortcut();
-        if let Ok(mut current) = self.inner.status.write() {
-            *current = status;
-        }
+        if let Ok(mut current) = self.inner.status.write() { *current = status; }
     }
 
     fn observe_exit(&self) -> bool {
@@ -629,15 +612,8 @@ impl RuntimePaths {
 }
 
 pub(crate) fn gateway_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let app_data_dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|error| format!("Cannot resolve app data directory: {error}"))?;
-    if cfg!(debug_assertions) {
-        Ok(app_data_dir.join("dev-hub"))
-    } else {
-        Ok(normal_process_path(app_data_dir).join("hub"))
-    }
+    let dir = app.path().app_local_data_dir().map_err(|e| format!("Cannot resolve app data directory: {e}"))?;
+    Ok(if cfg!(debug_assertions) { dir.join("dev-hub") } else { normal_process_path(dir).join("hub") })
 }
 
 fn normal_process_path(path: PathBuf) -> PathBuf {
@@ -783,6 +759,20 @@ fn append_log(path: &str, line: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{line}");
     }
+}
+
+fn schedule_quick_window_prewarm(app: AppHandle) {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(800));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let gw = handle.state::<GatewayState>();
+            let quick = handle.state::<crate::quick_window::QuickWindowManager>();
+            if let Ok(m) = gw.inner.manager.try_lock() {
+                crate::quick_window::prewarm_quick_window(&handle, &m, &quick);
+            }
+        });
+    });
 }
 
 fn monitor(state: GatewayState) {

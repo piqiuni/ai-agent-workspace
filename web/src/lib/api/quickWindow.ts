@@ -1,4 +1,5 @@
 import { jsonBody, request, requestWithTimeout } from './core';
+import type { User } from './types/auth';
 import type {
   CreateQuickWindowSessionInput,
   CreateQuickWindowSessionResponse,
@@ -7,8 +8,38 @@ import type {
   QuickWindowSettings,
 } from './types/quickWindow';
 
+export interface QuickWindowRecentDirectory {
+  hostId: string;
+  cwd: string;
+}
+
+export interface QuickWindowWorkspaceItem {
+  id: string;
+  projectId: string | null;
+  hostId: string;
+  hostName?: string | null;
+  hostKind?: string | null;
+  cwd: string;
+  branch?: string | null;
+  kind: 'checkout' | 'worktree';
+  parentWorkspaceId?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  archivedAt?: number | null;
+}
+
+export interface QuickWindowBootstrapPayload extends QuickWindowBootstrapResponse {
+  user?: User;
+  workspaces?: QuickWindowWorkspaceItem[];
+  recentDirectories?: QuickWindowRecentDirectory[];
+}
+
+export interface CreateQuickWindowSessionPayload extends CreateQuickWindowSessionInput {
+  logicalProjectId?: string | null;
+}
+
 export const quickWindowApi = {
-  quickWindowBootstrap: (): Promise<QuickWindowBootstrapResponse> =>
+  quickWindowBootstrap: (): Promise<QuickWindowBootstrapPayload> =>
     requestWithTimeout('/quick-window/bootstrap', {}, 8_000),
 
   quickWindowSettings: (): Promise<{ settings: QuickWindowSettings }> =>
@@ -23,7 +54,7 @@ export const quickWindowApi = {
     }),
 
   createQuickWindowSession: (
-    input: CreateQuickWindowSessionInput,
+    input: CreateQuickWindowSessionPayload,
   ): Promise<CreateQuickWindowSessionResponse> =>
     request('/quick-window/sessions', jsonBody(input)),
 

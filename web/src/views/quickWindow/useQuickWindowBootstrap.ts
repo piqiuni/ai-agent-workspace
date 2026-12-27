@@ -9,7 +9,12 @@ import {
   type QuickWindowHistoryItem,
   type QuickWindowSettings,
   type SessionSummary,
+  type User,
 } from '../../lib/api';
+import type {
+  QuickWindowRecentDirectory,
+  QuickWindowWorkspaceItem,
+} from '../../lib/api/quickWindow';
 import type { MessageKey } from '../../i18n/types';
 import { quickWindowDesktop } from '../../lib/quickWindowDesktop';
 import { setVoiceDuplexSettingsStore } from '../../lib/voiceDuplexStore';
@@ -25,6 +30,8 @@ export interface UseQuickWindowBootstrapOptions {
   historyOpen: boolean;
   search: string;
   onApplySettings: (settings: QuickWindowSettings) => void;
+  onUserHydrated?: (user: User) => void;
+  onUnauthorized?: () => void;
   setGlobalWarning: (warning: string) => void;
   setGlobalError: (error: string) => void;
 }
@@ -39,11 +46,15 @@ export function useQuickWindowBootstrap({
   historyOpen,
   search,
   onApplySettings,
+  onUserHydrated,
+  onUnauthorized,
   setGlobalWarning,
   setGlobalError,
 }: UseQuickWindowBootstrapOptions) {
   const [hosts, setHosts] = useState<Host[]>([]);
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
+  const [workspaces, setWorkspaces] = useState<QuickWindowWorkspaceItem[]>([]);
+  const [recentDirectories, setRecentDirectories] = useState<QuickWindowRecentDirectory[]>([]);
   const [ephemeralItems, setEphemeralItems] = useState<QuickWindowHistoryItem[]>([]);
   const [projectSessions, setProjectSessions] = useState<SessionSummary[]>([]);
   const [projectSessionsTotal, setProjectSessionsTotal] = useState<number>(0);
@@ -57,6 +68,10 @@ export function useQuickWindowBootstrap({
   const mountedRef = useRef(true);
   const onApplySettingsRef = useRef(onApplySettings);
   onApplySettingsRef.current = onApplySettings;
+  const onUserHydratedRef = useRef(onUserHydrated);
+  onUserHydratedRef.current = onUserHydrated;
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   const loadBootstrap = useCallback(async () => {
     setBootstrapLoading(true);
@@ -64,8 +79,13 @@ export function useQuickWindowBootstrap({
     try {
       const result = await api.quickWindowBootstrap();
       if (!mountedRef.current) return;
+      if (result.user) {
+        onUserHydratedRef.current?.(result.user);
+      }
       setHosts(result.hosts);
       setLogicalProjects(result.projects);
+      setWorkspaces(result.workspaces ?? []);
+      setRecentDirectories(result.recentDirectories ?? []);
       setEphemeralItems(result.history);
       setProfiles(result.profiles);
       setCapabilitiesByHost(result.providerCapabilitiesByHost);
@@ -82,6 +102,10 @@ export function useQuickWindowBootstrap({
       }
     } catch (cause) {
       if (!mountedRef.current) return;
+      if (cause instanceof ApiError && cause.status === 401 && onUnauthorizedRef.current) {
+        onUnauthorizedRef.current();
+        return;
+      }
       const msg = messageOf(cause, t('dialog.quick.error.hosts'));
       setBootstrapError(msg);
       setGlobalError(msg);
@@ -130,6 +154,8 @@ export function useQuickWindowBootstrap({
   return {
     hosts,
     logicalProjects,
+    workspaces,
+    recentDirectories,
     ephemeralItems,
     setEphemeralItems,
     projectSessions,
