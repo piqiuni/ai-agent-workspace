@@ -1,7 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import type { ProviderId } from "../contracts.js";
-import { getHost, listHosts, type HostRow } from "../db.js";
+import { getHost, listHosts, listWorkspaces, type HostRow } from "../db.js";
 import {
   bindTaskWorkspaceSession,
   createTaskWorkspace,
@@ -14,7 +14,11 @@ import {
   updateTaskWorkspace,
 } from "../db/taskWorkspaces.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
-import { syncLocalPaseoTaskWorkspaces } from "../sessions/paseoTaskWorkspaceSync.js";
+import {
+  syncLocalPaseoTaskWorkspaces,
+  syncPaseoTaskWorkspacesFromSnapshot,
+} from "../sessions/paseoTaskWorkspaceSync.js";
+import { fetchRemotePaseoSnapshot } from "../sessions/remotePaseoSessions.js";
 import { GitInspectorError } from "../git/inspector.js";
 import { assertInitialTaskWorktreeClean, changeTaskWorktree, taskWorkspaceGitContext, validateTaskWorktree, withTaskWorkspaceFence } from "../taskWorkspaceWorktrees.js";
 import {
@@ -36,29 +40,79 @@ export {
 export const taskWorkspacesRouter = express.Router();
 
 const PASEO_SYNC_COOLDOWN_MS = 15_000;
+const SSH_PASEO_SYNC_COOLDOWN_MS = 45_000;
 const lastPaseoSyncByHost = new Map<string, number>();
+const inFlightRemoteSyncByHost = new Set<string>();
 
 export function resetTaskWorkspacePaseoSyncCache(): void {
   lastPaseoSyncByHost.clear();
+  inFlightRemoteSyncByHost.clear();
 }
 
 const userIdOf = (req: Request): string => (req as AuthenticatedRequest).user!.id;
 
-function maybeAutoSyncLocalPaseo(userId: string, hostId?: string): void {
+async function syncRemoteHostPaseoInBackground(
+  userId: string,
+  host: HostRow,
+  allowedProjectCwds: string[],
+  cacheKey: string,
+): Promise<void> {
+  if (inFlightRemoteSyncByHost.has(cacheKey)) return;
+  inFlightRemoteSyncByHost.add(cacheKey);
+  try {
+    const snapshot = await fetchRemotePaseoSnapshot(host.config);
+    if (snapshot.workspaces.length === 0 && snapshot.agents.length === 0) return;
+    await withTaskWorkspaceFence(() => {
+      syncPaseoTaskWorkspacesFromSnapshot(
+        userId,
+        host,
+        { workspaces: snapshot.workspaces, agents: snapshot.agents },
+        { allowedProjectCwds, verifyExistsOnDisk: false },
+      );
+    });
+  } catch {
+    /* read-only remote Paseo sync must never break workspace listing */
+  } finally {
+    inFlightRemoteSyncByHost.delete(cacheKey);
+  }
+}
+
+function maybeAutoSyncPaseo(userId: string, hostId?: string): void {
   const now = Date.now();
   const hosts = hostId
     ? ([getHost(userId, hostId)].filter(Boolean) as HostRow[])
     : listHosts(userId);
+  const managedWorkspaces = listWorkspaces(userId);
+  const cwdsByHost = new Map<string, string[]>();
+  for (const ws of managedWorkspaces) {
+    const list = cwdsByHost.get(ws.hostId) ?? [];
+    list.push(ws.cwd);
+    cwdsByHost.set(ws.hostId, list);
+  }
+
   for (const host of hosts) {
-    if (host.config.kind !== "local" || isHostDisabled(host.config)) continue;
+    if (isHostDisabled(host.config)) continue;
+    if (host.config.kind !== "local" && host.config.kind !== "ssh") continue;
+    const allowedProjectCwds = cwdsByHost.get(host.id) ?? [];
+    // Never silently import brand-new unmanaged folders during auto-sync (Item 19).
+    if (allowedProjectCwds.length === 0) continue;
+
     const cacheKey = `${userId}:${host.id}`;
-    if (now - (lastPaseoSyncByHost.get(cacheKey) ?? 0) < PASEO_SYNC_COOLDOWN_MS) continue;
+    const cooldown =
+      host.config.kind === "ssh" ? SSH_PASEO_SYNC_COOLDOWN_MS : PASEO_SYNC_COOLDOWN_MS;
+    if (now - (lastPaseoSyncByHost.get(cacheKey) ?? 0) < cooldown) continue;
     lastPaseoSyncByHost.set(cacheKey, now);
-    try {
-      syncLocalPaseoTaskWorkspaces(userId, host);
-    } catch {
-      /* read-only Paseo sync must never break workspace listing */
+
+    if (host.config.kind === "local") {
+      try {
+        syncLocalPaseoTaskWorkspaces(userId, host, { allowedProjectCwds });
+      } catch {
+        /* read-only Paseo sync must never break workspace listing */
+      }
+      continue;
     }
+
+    void syncRemoteHostPaseoInBackground(userId, host, allowedProjectCwds, cacheKey);
   }
 }
 
@@ -88,7 +142,7 @@ taskWorkspacesRouter.get("/", requireUser, async (req: Request, res: Response) =
     req.query.includeArchived === "1" || req.query.includeArchived === "true";
   const syncPaseo = req.query.syncPaseo !== "0" && req.query.syncPaseo !== "false";
 
-  if (syncPaseo) maybeAutoSyncLocalPaseo(userId, hostId);
+  if (syncPaseo) maybeAutoSyncPaseo(userId, hostId);
   res.json({ taskWorkspaces: listTaskWorkspaces(userId, { hostId, includeArchived }) });
   });
 });

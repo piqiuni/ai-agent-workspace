@@ -50,8 +50,9 @@ export function TaskWorkspaceList({
         const selected = selectedWorkspaceKey === key;
         const isWorktree = Boolean(tw.worktreePath || tw.branchName);
         const Icon = isWorktree ? GitBranch : Layers;
-        const openTabs = openTabCounts?.get(key) ?? 0;
-        const boundCount = tw.sessions.length;
+        const boundCount = new Set(
+          tw.sessions.map((entry) => `${entry.hostId}:${entry.sessionId}`),
+        ).size;
         const pmRef = extractWorkItemRefFromTags(tw.tags);
         const visibleTags = tw.tags
           .filter(
@@ -98,11 +99,6 @@ export function TaskWorkspaceList({
                     </span>
                   ) : null}
                   <span className="ws-rail-card__counts">
-                    {openTabs > 0 ? (
-                      <span className="ws-rail-card__tabs-count">
-                        {t('workspace.mode.openTabsCount', { count: openTabs })}
-                      </span>
-                    ) : null}
                     {boundCount > 0 ? (
                       <span className="ws-rail-card__total-count">
                         {t('workspace.mode.totalSessions', { count: boundCount })}

@@ -12,6 +12,7 @@ import { discoverLocalAgySessions } from "./sessions/localAgySessions.js";
 import { discoverRemoteAgySessions } from "./sessions/remoteAgySessions.js";
 import { classifyHostError } from "./probe.js";
 import { listAllLocalPaseoSessions } from "./sessions/localPaseoSessions.js";
+import { fetchRemotePaseoSnapshot } from "./sessions/remotePaseoSessions.js";
 import { mergePaseoIntoNativeSessions } from "./sessions/paseoMerge.js";
 import {
   acpSessionSummaryForHost,
@@ -255,10 +256,19 @@ async function discoverForHost(
   ) {
     noteHostReachable(userId, host.id);
   }
-  if (host.config.kind === "local") {
+  if (host.config.kind === "local" || host.config.kind === "ssh") {
     try {
       const providerSet = new Set<ProviderId>(providers);
-      const paseoSessions = listAllLocalPaseoSessions({ includeArchived: true }).filter(
+      const allPaseo =
+        host.config.kind === "local"
+          ? listAllLocalPaseoSessions({ includeArchived: true })
+          : (
+              await fetchRemotePaseoSnapshot(host.config, {
+                timeoutMs: SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS,
+                signal,
+              })
+            ).agents;
+      const paseoSessions = allPaseo.filter(
         (entry) => providerSet.has(entry.underlyingProvider) || providerSet.has(entry.provider),
       );
       signal?.throwIfAborted();

@@ -66,6 +66,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.paseo-project > .ws-rail-host__cards {
+  padding-left: 10px;
+}
+
 /* 2. Softened collapsible "No project" header (no boxed icon, no thick divider, hover-only +) */
 .paseo-no-project,
 .ws-rail-no-project {
@@ -456,6 +460,15 @@
 .ws-rail-card__chevron:focus-visible {
   background: var(--surface-hover);
   color: var(--text);
+}
+
+.ws-rail-card__chevron--spacer {
+  visibility: hidden;
+  pointer-events: none;
+  width: 20px;
+  height: 24px;
+  margin-left: 2px;
+  flex: none;
 }
 
 .task-ws-orphan-head--toggle {

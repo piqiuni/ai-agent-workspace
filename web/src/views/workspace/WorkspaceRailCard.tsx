@@ -96,15 +96,25 @@ export function WorkspaceRailCard({
 }: WorkspaceRailCardProps) {
   const { t } = useT();
   const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
-  const { sessionCount, runningCount, approvalCount, unreadCount } = ws.status;
-  const openTabs = openTabCounts?.get(ws.workspaceKey) ?? 0;
+  const { runningCount, approvalCount, unreadCount } = ws.status;
   const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
   const pathHint = formatWorkspacePathHint(ws.cwd);
-  const subordinateSessions =
-    childTasks.length === 0
-      ? ws.sessions.filter((session) => session.archived !== true)
-      : [];
+  const uniqueActiveSessions = (() => {
+    const seen = new Set<string>();
+    const out: SessionSummary[] = [];
+    for (const session of ws.sessions) {
+      if (session.archived === true || seen.has(session.id)) continue;
+      seen.add(session.id);
+      out.push(session);
+    }
+    return out;
+  })();
+  const subordinateSessions = childTasks.length === 0 ? uniqueActiveSessions : [];
   const hasSubItems = childTasks.length > 0 || subordinateSessions.length > 0;
+  const countBadge =
+    childTasks.length > 0
+      ? t('workspace.mode.childTasksCount', { count: childTasks.length })
+      : t('workspace.mode.totalSessions', { count: uniqueActiveSessions.length });
 
   return (
     <div
@@ -154,7 +164,12 @@ export function WorkspaceRailCard({
               <ChevronDown size={12} aria-hidden="true" />
             )}
           </button>
-        ) : null}
+        ) : (
+          <span
+            className="ws-rail-card__chevron ws-rail-card__chevron--spacer"
+            aria-hidden="true"
+          />
+        )}
 
         <button
           type="button"
@@ -215,14 +230,7 @@ export function WorkspaceRailCard({
               {pathHint}
             </span>
             <span className="ws-rail-card__counts">
-              {openTabs > 0 ? (
-                <span className="ws-rail-card__tabs-count">
-                  {t('workspace.mode.openTabsCount', { count: openTabs })}
-                </span>
-              ) : null}
-              <span className="ws-rail-card__total-count">
-                {t('workspace.mode.totalSessions', { count: sessionCount })}
-              </span>
+              <span className="ws-rail-card__total-count">{countBadge}</span>
             </span>
           </span>
         </button>

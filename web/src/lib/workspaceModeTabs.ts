@@ -258,6 +258,8 @@ export interface SelectWorkspaceModeOptions {
   now?: number;
   /** Optional existing open sessions in this workspace to preserve on first entry. */
   existingOpen?: readonly { hostId: string; sessionId: string }[];
+  /** False while initial session index is loading so empty buckets are not locked as visited. */
+  sessionsLoaded?: boolean;
 }
 
 /**
@@ -344,6 +346,7 @@ export function selectWorkspaceInMode(
   const activeSessionKey = firstTab
     ? workspaceModeSessionKey(firstTab.hostId, firstTab.sessionId)
     : null;
+  const visited = tabs.length > 0 || options.sessionsLoaded !== false;
 
   return {
     activeWorkspaceKey: workspaceKey,
@@ -352,7 +355,7 @@ export function selectWorkspaceInMode(
       [workspaceKey]: {
         tabs,
         activeSessionKey,
-        visited: true,
+        visited,
         updatedAt: now,
       },
     },

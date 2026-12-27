@@ -70,7 +70,7 @@ export function useConsoleActiveTabSync({
   // newest live tab, so no SSE stream is opened for an archived or missing one.
   useEffect(() => {
     if (!activeTab) {
-      if (tabCount === 0 && (selectedHostId || selectedSessionId)) {
+      if (selectedHostId !== null || selectedSessionId !== null) {
         setSelectedHostId(null);
         setSelectedSessionId(null);
         setSession(null);

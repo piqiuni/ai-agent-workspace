@@ -16,6 +16,7 @@ import {
   LocalPaseoSessionError,
   readLocalPaseoSessionTranscript,
 } from "../../sessions/localPaseoSessions.js";
+import { readRemotePaseoSessionTranscript } from "../../sessions/remotePaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
 import { conversationIdentityKey, type ProviderId } from "../../contracts.js";
 import { getConversationState, type HostRow } from "../../db.js";
@@ -118,6 +119,28 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   const loadAll = String(req.query.all ?? "") === "1";
   const requestedTurns = loadAll ? 500 : Number(req.query.turns ?? 80);
   if (isPaseoSessionId(sessionId)) {
+    if (context.host.config.kind === "ssh") {
+      try {
+        const result = await readRemotePaseoSessionTranscript(context.host.config, sessionId, {
+          turns: requestedTurns,
+        });
+        if (!result) {
+          res.status(404).json({ error: "Paseo session not found", code: "not_found" });
+          return;
+        }
+        res.json(result);
+      } catch (error) {
+        if (error instanceof LocalPaseoSessionError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        res.status(502).json({
+          error: (error as Error).message || "could not read remote Paseo session transcript",
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
     if (context.host.config.kind !== "local") {
       res.status(404).json({ error: "Paseo session not found", code: "not_found" });
       return;

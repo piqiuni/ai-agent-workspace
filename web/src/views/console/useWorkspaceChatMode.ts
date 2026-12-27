@@ -5,7 +5,7 @@ import {
   type PaseoHostNode,
   type PaseoWorkspaceNode,
 } from '../../lib/projectGroups';
-import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
+import { parseTaskWorkspaceKey, taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import {
   buildSessionAliasIndex,
   reconcileWorkspaceModeStore,
@@ -35,6 +35,7 @@ export interface UseWorkspaceChatModeOptions {
   sessionsLoaded?: boolean;
   confirmedMissingKeys?: ReadonlySet<string>;
   hostNodes: readonly PaseoHostNode[];
+  taskWorkspaces?: readonly TaskWorkspace[];
   workspaceTabs: WorkspaceTabsController;
   selectedHostId: string | null;
   selectedSessionId: string | null;
@@ -43,7 +44,7 @@ export interface UseWorkspaceChatModeOptions {
   setSession: (session: SessionSummary | null) => void;
   setDrawerOpen: (open: boolean) => void;
   setArtifactOpen: (open: boolean) => void;
-  selectSession: (hostId: string, sessionId: string) => void;
+  selectSession: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   closeWorkspaceTab: (tabId: string) => void;
 }
 
@@ -71,6 +72,7 @@ export function useWorkspaceChatMode({
   sessionsLoaded = false,
   confirmedMissingKeys,
   hostNodes,
+  taskWorkspaces = [],
   workspaceTabs,
   selectedHostId,
   selectedSessionId,
@@ -162,13 +164,15 @@ export function useWorkspaceChatMode({
         hostId: node.hostId,
         session,
       }));
-      const nextStore = selectWorkspaceInMode(storeRef.current, node.workspaceKey, candidates);
+      const nextStore = selectWorkspaceInMode(storeRef.current, node.workspaceKey, candidates, {
+        sessionsLoaded,
+      });
       storeRef.current = nextStore;
       setStore(nextStore);
       syncBucketToWorkspaceTabs(node, nextStore);
       setDrawerOpen(false);
     },
-    [syncBucketToWorkspaceTabs, setDrawerOpen],
+    [sessionsLoaded, syncBucketToWorkspaceTabs, setDrawerOpen],
   );
 
   const selectTaskWorkspace = useCallback(
@@ -268,6 +272,15 @@ export function useWorkspaceChatMode({
     if (mode !== 'workspace') return;
 
     const currentActiveKey = workspaceTabs.activeWorkspaceKey;
+    const currentTaskKey = parseTaskWorkspaceKey(currentActiveKey);
+    if (
+      currentTaskKey &&
+      taskWorkspaces.some(
+        (tw) => tw.hostId === currentTaskKey.hostId && tw.id === currentTaskKey.taskWorkspaceId,
+      )
+    ) {
+      return;
+    }
     const currentNode = findWorkspaceNode(hostNodes, currentActiveKey);
     if (currentNode) {
       if (enteredWorkspaceMode || !storeRef.current.buckets[currentNode.workspaceKey]?.visited) {
@@ -281,11 +294,14 @@ export function useWorkspaceChatMode({
           hostId: currentNode.hostId,
           session,
         }));
+        if (!sessionsLoaded && existingOpen.length === 0 && candidates.length === 0) {
+          return;
+        }
         const nextStore = selectWorkspaceInMode(
           storeRef.current,
           currentNode.workspaceKey,
           candidates,
-          { existingOpen },
+          { existingOpen, sessionsLoaded },
         );
         storeRef.current = nextStore;
         setStore(nextStore);
@@ -296,33 +312,72 @@ export function useWorkspaceChatMode({
       return;
     }
 
+    const rememberedTaskKey = parseTaskWorkspaceKey(storeRef.current.activeWorkspaceKey);
+    if (rememberedTaskKey) {
+      const rememberedTask = taskWorkspaces.find(
+        (tw) =>
+          tw.hostId === rememberedTaskKey.hostId && tw.id === rememberedTaskKey.taskWorkspaceId,
+      );
+      if (rememberedTask) {
+        selectTaskWorkspace(rememberedTask);
+        return;
+      }
+    }
+
     const rememberedNode = findWorkspaceNode(hostNodes, storeRef.current.activeWorkspaceKey);
     const fallbackNode = rememberedNode ?? firstAvailableWorkspace(hostNodes);
     if (fallbackNode) {
       selectWorkspace(fallbackNode);
     }
-  }, [mode, hostNodes, workspaceTabs.activeWorkspaceKey, selectWorkspace, syncBucketToWorkspaceTabs]);
+  }, [
+    mode,
+    hostNodes,
+    taskWorkspaces,
+    sessionsLoaded,
+    workspaceTabs.activeWorkspaceKey,
+    selectWorkspace,
+    selectTaskWorkspace,
+    syncBucketToWorkspaceTabs,
+  ]);
 
-  // Keep newly opened/created sessions recorded in the active workspace bucket.
+  // Keep newly opened/created sessions recorded in the active workspace bucket
+  // only when the active tab already belongs to that workspace bucket.
   useEffect(() => {
     if (mode !== 'workspace') return;
     const activeKey = workspaceTabs.activeWorkspaceKey;
-    if (!activeKey || !selectedHostId || !selectedSessionId) return;
+    const activeTab = workspaceTabs.activeTab?.tab;
+    if (!activeKey || !selectedHostId || !selectedSessionId || !activeTab) return;
+    if (
+      activeTab.kind !== 'agent' ||
+      activeTab.hostId !== selectedHostId ||
+      activeTab.sessionId !== selectedSessionId
+    ) {
+      return;
+    }
+    const activeBucket = workspaceTabs.store.buckets[activeKey];
+    if (!activeBucket?.tabs.some((tab) => tab.id === activeTab.id)) return;
     setStore((current) =>
       openSessionInWorkspaceMode(current, activeKey, selectedHostId, selectedSessionId),
     );
-  }, [mode, workspaceTabs.activeWorkspaceKey, selectedHostId, selectedSessionId]);
+  }, [
+    mode,
+    workspaceTabs.activeWorkspaceKey,
+    workspaceTabs.activeTab,
+    workspaceTabs.store.buckets,
+    selectedHostId,
+    selectedSessionId,
+  ]);
 
   const openSession = useCallback(
-    (hostId: string, sessionId: string) => {
-      const targetKey = workspaceTabs.activeWorkspaceKey;
+    (hostId: string, sessionId: string, explicitWorkspaceKey?: string | null) => {
+      const targetKey = explicitWorkspaceKey || workspaceTabs.activeWorkspaceKey;
       if (targetKey) {
         setStore((current) =>
           openSessionInWorkspaceMode(current, targetKey, hostId, sessionId),
         );
         workspaceTabs.openAgent(hostId, sessionId, targetKey);
       }
-      selectSession(hostId, sessionId);
+      selectSession(hostId, sessionId, targetKey);
     },
     [workspaceTabs, selectSession],
   );
