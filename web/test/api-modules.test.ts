@@ -257,7 +257,7 @@ const EXPECTED_METHODS = [
   'plugins', 'validatePlugin', 'installPlugin', 'uninstallPlugin', 'collabTimeline',
   'pluginControl', 'pluginControlPreferences', 'pluginCreationPrompt',
   'previewPluginInstall', 'installPluginFromControl', 'setPluginEnabled',
-  'files', 'listHostFiles', 'fileText', 'mountMedia', 'revealLocalFile', 'openLocalFileDefault', 'legacyFileText', 'uploadMedia',
+  'files', 'searchWorkspaceEntries', 'listHostFiles', 'fileText', 'mountMedia', 'revealLocalFile', 'openLocalFileDefault', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
   'usageSpeed', 'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',

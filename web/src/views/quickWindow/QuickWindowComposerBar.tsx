@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
-import { ArrowUp, LoaderCircle } from 'lucide-react';
+import { ArrowUp, AtSign, LoaderCircle } from 'lucide-react';
 import type {
   Host,
   HostProviderCapability,
@@ -35,6 +35,8 @@ import {
   InputReusePopover,
   InputReuseTrigger,
 } from '../../components/composer/InputReusePopover';
+import { ComposerPickers, type ComposerPickersState } from '../../components/composer/ComposerPickers';
+import { ComposerMentionChipBar } from '../../components/composer/ComposerMentionChipBar';
 import {
   PromptTemplatesPopover,
   PromptTemplatesTrigger,
@@ -81,6 +83,8 @@ export interface QuickWindowComposerBarProps {
   selectedEffort: string;
   models: readonly ModelInfo[];
   hostModels?: readonly ModelInfo[];
+  modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>;
+  pickers?: ComposerPickersState;
   capabilities?: readonly HostProviderCapability[];
   profiles: readonly ProfileV1[];
   hosts: readonly Host[];
@@ -116,7 +120,7 @@ export interface QuickWindowComposerBarProps {
   onResetModel: () => void;
   onChangeEffort: (effort: string) => void;
   onResetEffort: () => void;
-  onMessageChange: (next: string) => void;
+  onMessageChange: (next: string, caret?: number) => void;
   onMessageKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onCaptureScreen: () => void;
   onRemoveAttachment: (id: string) => void;
@@ -135,6 +139,8 @@ export function QuickWindowComposerBar({
   selectedEffort,
   models,
   hostModels,
+  modelsByProvider,
+  pickers,
   capabilities = [],
   profiles,
   hosts,
@@ -231,10 +237,10 @@ export function QuickWindowComposerBar({
           label: CLI_PROVIDER_LABELS[id],
           enabled: !disabledForHost,
           reason: disabledForHost ? t('quickWindow.picker.providerDisabled') : null,
-          models: modelsForProvider(id, hostModels ?? (id === 'codex' ? models : [])),
+          models: modelsForProvider(id, hostModels ?? (id === 'codex' ? models : []), modelsByProvider),
         };
       }),
-    [targetHost, capabilities, hostModels, models, t],
+    [targetHost, capabilities, hostModels, modelsByProvider, models, t],
   );
   const resolvedModel = useMemo(
     () =>
@@ -242,8 +248,9 @@ export function QuickWindowComposerBar({
         provider: activeProviderForCatalog,
         modelOverride: selectedModel,
         hostModels: hostModels ?? (activeProviderForCatalog === 'codex' ? models : []),
+        modelsByProvider,
       }),
-    [activeProviderForCatalog, selectedModel, hostModels, models],
+    [activeProviderForCatalog, selectedModel, hostModels, modelsByProvider, models],
   );
   const effortOptions = useMemo(
     () => resolvedModel.entry?.supportedReasoningEfforts ?? [],
@@ -338,12 +345,27 @@ export function QuickWindowComposerBar({
 
       <QuickWindowAttachmentStrip attachments={attachments} onRemove={onRemoveAttachment} />
 
+      {pickers ? (
+        <ComposerPickers pickers={pickers} cwd={selectedProject?.cwd ?? null} />
+      ) : null}
+
+      {pickers ? (
+        <ComposerMentionChipBar
+          citations={pickers.citations}
+          workspaceMentions={pickers.workspaceMentions ?? []}
+          automationChips={pickers.automationChips ?? []}
+          onRemoveCitation={pickers.removeCitation}
+          onRemoveWorkspaceMention={pickers.removeWorkspaceMention}
+          onRemoveAutomationChip={pickers.removeAutomationChip}
+        />
+      ) : null}
+
       <textarea
         ref={messageRef}
         aria-label={t('dialog.quick.message')}
         placeholder={placeholder}
         value={message}
-        onChange={(event) => onMessageChange(event.target.value)}
+        onChange={(event) => onMessageChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
         onKeyDown={onMessageKeyDown}
         disabled={sending}
         rows={expanded ? 3 : 2}
@@ -422,6 +444,22 @@ export function QuickWindowComposerBar({
         </div>
 
         <div className="quick-compose__toolbar-right">
+          {pickers ? (
+            <button
+              type="button"
+              className={`icon-button${pickers.mentionOpen ? ' is-active' : ''}`}
+              aria-label={t('composer.aria.mentionUnified')}
+              title={t('composer.aria.mentionUnified')}
+              aria-expanded={pickers.mentionOpen}
+              disabled={!canSend || sending}
+              onClick={() => {
+                onOpenPopoverChange('none');
+                pickers.toggleMentionPicker();
+              }}
+            >
+              <AtSign size={14} aria-hidden="true" />
+            </button>
+          ) : null}
           <PromptTemplatesTrigger
             templates={activeTemplates}
             provider={effectiveProvider ?? null}

@@ -28,7 +28,7 @@ test("Codex exposes app-server send separately from native PTY slash/mention", (
   assert.equal(local?.adapterMode, "native-structured");
   assert.equal(local?.capabilities.send, "supported");
   assert.equal(local?.capabilities.slash, "unsupported");
-  assert.equal(local?.capabilities.mention, "unsupported");
+  assert.equal(local?.capabilities.mention, "supported");
   assert.deepEqual(local?.nativeInput, {
     slash: "native-pty",
     mention: "native-pty",
@@ -108,7 +108,7 @@ test("AGY ACP and stream-json keep unknown native input unknown", () => {
   assert.equal(acp?.adapterMode, "acp");
   assert.equal(acp?.capabilities.send, "supported");
   assert.equal(acp?.capabilities.slash, "supported");
-  assert.equal(acp?.capabilities.mention, "unsupported");
+  assert.equal(acp?.capabilities.mention, "supported");
   assert.deepEqual(acp?.nativeInput, {
     slash: "native-transcript",
     mention: "unsupported",
@@ -120,7 +120,7 @@ test("AGY ACP and stream-json keep unknown native input unknown", () => {
   );
   assert.equal(streamJson?.adapterMode, "native-structured");
   assert.equal(streamJson?.capabilities.slash, "unknown");
-  assert.equal(streamJson?.capabilities.mention, "unknown");
+  assert.equal(streamJson?.capabilities.mention, "supported");
   assert.deepEqual(streamJson?.nativeInput, {
     slash: "unknown",
     mention: "unknown",
@@ -151,7 +151,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     approval: "supported",
     fork: "supported",
     slash: "unsupported",
-    mention: "unsupported",
+    mention: "supported",
     terminal: "unsupported",
   });
   assert.deepEqual(codex?.nativeInput, {
@@ -170,7 +170,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     approval: "supported",
     fork: "unsupported",
     slash: "supported",
-    mention: "unsupported",
+    mention: "supported",
     terminal: "unsupported",
   });
   assert.deepEqual(agy?.nativeInput, {
@@ -192,7 +192,7 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     approval: "unsupported",
     fork: "unsupported",
     slash: "unsupported",
-    mention: "unsupported",
+    mention: "supported",
     terminal: "supported",
   });
   assert.deepEqual(claude?.nativeInput, {
@@ -200,14 +200,14 @@ test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
     mention: "native-pty",
   });
 
-  // AGY stream-json has no verified approval or native input parser yet.
+  // AGY stream-json supports composer mentions; approval and slash stay unknown.
   const agyStreamJson = descriptor(
     { name: "agy stream-json matrix", kind: "agent", agentId: "agent-a" },
     "agy",
   );
   assert.equal(agyStreamJson?.capabilities.approval, "unknown");
   assert.equal(agyStreamJson?.capabilities.slash, "unknown");
-  assert.equal(agyStreamJson?.capabilities.mention, "unknown");
+  assert.equal(agyStreamJson?.capabilities.mention, "supported");
   assert.deepEqual(agyStreamJson?.nativeInput, {
     slash: "unknown",
     mention: "unknown",

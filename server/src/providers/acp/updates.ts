@@ -12,7 +12,7 @@ import {
   pushTurnPatch,
   sessionSummary,
 } from "./projection.js";
-import { applyCommands, applyConfigOptions } from "./commands.js";
+import { applyCommands, applyConfigOptions, applyModels } from "./commands.js";
 import { applyUsage } from "./projection.js";
 import { handleAgentRequest } from "./permissions.js";
 
@@ -32,6 +32,11 @@ export function handleSessionUpdate(
   }
   if (kind === "config_option_update") {
     applyConfigOptions(state, update.configOptions);
+    if (update.models) applyModels(state, update.models);
+    return;
+  }
+  if (kind === "models_update" || kind === "available_models_update") {
+    applyModels(state, update.models ?? update);
     return;
   }
   if (kind === "available_commands_update") {

@@ -51,6 +51,65 @@ export class HostFilesError extends Error {
 const DEFAULT_LIST_LIMIT = 200;
 const MAX_LIST_LIMIT = 500;
 const DEFAULT_SEARCH_LIMIT = 40;
+const SEARCH_SCAN_BUDGET = 10_000;
+const SEARCH_MAX_DEPTH = 6;
+const SEARCH_CANDIDATE_CAP = 500;
+
+export type WorkspaceEntryKindFilter = "all" | "file" | "dir";
+
+function isFuzzySubsequence(text: string, query: string): boolean {
+  let qi = 0;
+  for (let i = 0; i < text.length && qi < query.length; i += 1) {
+    if (text[i] === query[qi]) qi += 1;
+  }
+  return qi === query.length;
+}
+
+export function scoreWorkspaceEntry(
+  relPath: string,
+  name: string,
+  queryLower: string,
+): number {
+  if (!queryLower) return 10;
+  const nameLower = name.toLowerCase();
+  const relLower = relPath.toLowerCase();
+  if (nameLower === queryLower) return 0;
+  if (nameLower.startsWith(queryLower)) return 1;
+  if (nameLower.includes(queryLower)) return 2;
+  if (relLower.includes(queryLower)) return 3;
+  if (isFuzzySubsequence(nameLower, queryLower) || isFuzzySubsequence(relLower, queryLower)) return 4;
+  return 99;
+}
+
+function rankWorkspaceHits(
+  hits: FileHit[],
+  queryLower: string,
+  kindFilter: WorkspaceEntryKindFilter,
+  limit: number,
+): FileHit[] {
+  const filtered = kindFilter === "all"
+    ? hits
+    : hits.filter((entry) => (entry.kind ?? "file") === kindFilter);
+  const scored = filtered
+    .map((entry) => ({
+      entry,
+      score: scoreWorkspaceEntry(entry.path, entry.name, queryLower),
+      depth: entry.path.split("/").length,
+    }))
+    .filter((row) => !queryLower || row.score < 99);
+  scored.sort((a, b) => {
+    if (a.score !== b.score) return a.score - b.score;
+    if (a.depth !== b.depth) return a.depth - b.depth;
+    if (!queryLower && a.entry.kind !== b.entry.kind) {
+      return a.entry.kind === "dir" ? -1 : 1;
+    }
+    if (a.entry.path.length !== b.entry.path.length) {
+      return a.entry.path.length - b.entry.path.length;
+    }
+    return a.entry.path.localeCompare(b.entry.path);
+  });
+  return scored.slice(0, limit).map((row) => row.entry);
+}
 
 const SSH_LIST_DIR_SCRIPT = String.raw`
 import json, os, sys
@@ -107,46 +166,89 @@ print(json.dumps({
 `;
 
 const SSH_FUZZY_FILES_SCRIPT = String.raw`
-import json, os, sys
+import collections, json, os, sys
 
 root_in = os.path.expanduser(sys.argv[1].strip())
 query = sys.argv[2].strip().lower()
 limit = max(1, min(int(sys.argv[3] or "40"), 100))
+kind_filter = (sys.argv[4] if len(sys.argv) > 4 else "all").strip().lower() or "all"
 root = os.path.realpath(root_in)
 if not os.path.isdir(root):
     print(json.dumps({"files": []}))
     sys.exit(0)
 
+def fuzzy_sub(text, q):
+    qi = 0
+    for ch in text:
+        if qi < len(q) and ch == q[qi]:
+            qi += 1
+    return qi == len(q)
+
+def score(rel, name):
+    if not query:
+        return 10
+    nl = name.lower()
+    rl = rel.lower()
+    if nl == query:
+        return 0
+    if nl.startswith(query):
+        return 1
+    if query in nl:
+        return 2
+    if query in rl:
+        return 3
+    if fuzzy_sub(nl, query) or fuzzy_sub(rl, query):
+        return 4
+    return 99
+
 skip = {".git", "node_modules", "__pycache__", ".venv", "target", "dist"}
 hits = []
 scanned = 0
-stack = [(root, 0)]
-while stack and scanned < 3500 and len(hits) < limit:
-    cur, depth = stack.pop()
+empty_cap = max(limit * 3, 200)
+queue = collections.deque([(root, 0)])
+while queue and scanned < 10000 and len(hits) < 500:
+    cur, depth = queue.popleft()
     if depth > 6:
         continue
+    if not query and len(hits) >= empty_cap:
+        break
     try:
         with os.scandir(cur) as it:
-            subdirs = []
             for entry in it:
                 scanned += 1
-                if scanned > 3500:
+                if scanned > 10000:
                     break
                 name = entry.name
-                if entry.is_dir(follow_symlinks=False):
-                    if name not in skip:
-                        subdirs.append((entry.path, depth + 1))
-                elif entry.is_file(follow_symlinks=False):
+                try:
+                    is_sym = entry.is_symlink()
+                    if is_sym:
+                        continue
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    is_file = entry.is_file(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    if name in skip:
+                        continue
                     rel = os.path.relpath(entry.path, root).replace(os.sep, "/")
-                    if not query or query in rel.lower():
-                        hits.append({"path": rel, "root": root, "name": name})
-                        if len(hits) >= limit:
-                            break
-            stack.extend(reversed(subdirs))
+                    if kind_filter in ("all", "dir"):
+                        s = score(rel, name)
+                        if not query or s < 99:
+                            hits.append((s, rel.count("/") + 1, 0, len(rel), rel, {"path": rel, "root": root, "name": name, "kind": "dir"}))
+                    if depth < 6:
+                        queue.append((entry.path, depth + 1))
+                elif is_file and kind_filter in ("all", "file"):
+                    rel = os.path.relpath(entry.path, root).replace(os.sep, "/")
+                    s = score(rel, name)
+                    if not query or s < 99:
+                        hits.append((s, rel.count("/") + 1, 1, len(rel), rel, {"path": rel, "root": root, "name": name, "kind": "file"}))
+                if len(hits) >= 500:
+                    break
     except OSError:
         continue
 
-print(json.dumps({"files": hits}, ensure_ascii=False))
+hits.sort(key=lambda r: (r[0], r[1], r[2] if not query else 0, r[3], r[4]))
+print(json.dumps({"files": [r[5] for r in hits[:limit]]}, ensure_ascii=False))
 `;
 
 function buildWindowsListDirScript(raw: string, query: string, limit: number): string {
@@ -196,8 +298,17 @@ function buildWindowsListDirScript(raw: string, query: string, limit: number): s
   ].join("\n");
 }
 
-function buildWindowsFuzzyFilesScript(rootIn: string, query: string, limit: number): string {
-  const payload = encodePowerShellJsonArg({ root: rootIn, query, limit });
+function buildWindowsFuzzyFilesScript(
+  rootIn: string,
+  query: string,
+  limit: number,
+  kindFilter: WorkspaceEntryKindFilter = "all",
+): string {
+  const payload = encodePowerShellJsonArg(
+    kindFilter === "all"
+      ? { root: rootIn, query, limit }
+      : { root: rootIn, query, limit, kind: kindFilter },
+  );
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
@@ -206,32 +317,41 @@ function buildWindowsFuzzyFilesScript(rootIn: string, query: string, limit: numb
     "$rootIn = ([string]$cfg.root).Trim()",
     "$q = ([string]$cfg.query).Trim().ToLowerInvariant()",
     "$limit = [math]::Max(1, [math]::Min([int]$cfg.limit, 100))",
+    "$kindFilter = ([string]$cfg.kind).Trim().ToLowerInvariant()",
+    "if (-not $kindFilter) { $kindFilter = 'all' }",
     "$homePath = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { (Get-Location).Path }",
     "if ($rootIn -eq '~') { $rootIn = $homePath } elseif ($rootIn.StartsWith('~/') -or $rootIn.StartsWith('~\\')) { $rootIn = Join-Path $homePath $rootIn.Substring(2) }",
     "if (-not (Test-Path -LiteralPath $rootIn -PathType Container)) { @{ files = @() } | ConvertTo-Json -Compress; exit 0 }",
     "$root = (Get-Item -LiteralPath $rootIn -Force).FullName",
     "$skip = @('.git', 'node_modules', '__pycache__', '.venv', 'target', 'dist')",
     "$hits = New-Object System.Collections.Generic.List[object]",
-    "$stack = New-Object System.Collections.Generic.Stack[object]",
-    "$stack.Push(@{ dir = $root; depth = 0 })",
+    "$queue = New-Object System.Collections.Generic.Queue[object]",
+    "$queue.Enqueue(@{ dir = $root; depth = 0 })",
+    "$emptyCap = [math]::Max($limit * 3, 200)",
     "$scanned = 0",
-    "while ($stack.Count -gt 0 -and $scanned -lt 3500 -and $hits.Count -lt $limit) {",
-    "  $frame = $stack.Pop()",
+    "while ($queue.Count -gt 0 -and $scanned -lt 10000 -and $hits.Count -lt 500) {",
+    "  if (-not $q -and $hits.Count -ge $emptyCap) { break }",
+    "  $frame = $queue.Dequeue()",
     "  if ($frame.depth -gt 6) { continue }",
     "  try { $children = @(Get-ChildItem -LiteralPath $frame.dir -Force -ErrorAction Stop) } catch { continue }",
-    "  $subdirs = New-Object System.Collections.Generic.List[object]",
     "  foreach ($entry in $children) {",
     "    if ($null -eq $entry) { continue }",
     "    $scanned++",
-    "    if ($scanned -gt 3500) { break }",
-    "    if ($entry.PSIsContainer) {",
-    "      if ($skip -notcontains $entry.Name -and -not ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { $subdirs.Add(@{ dir = $entry.FullName; depth = ($frame.depth + 1) }) }",
-    "    } else {",
-    "      $rel = $entry.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/')",
-    "      if (-not $q -or $rel.ToLowerInvariant().Contains($q)) { $hits.Add([pscustomobject]@{ path = $rel; root = $root; name = $entry.Name }); if ($hits.Count -ge $limit) { break } }",
+    "    if ($scanned -gt 10000 -or $hits.Count -ge 500) { break }",
+    "    if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }",
+    "    $name = [string]$entry.Name",
+    "    $rel = $entry.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/')",
+    "    $isDir = [bool]$entry.PSIsContainer",
+    "    if ($isDir) {",
+    "      if ($skip -contains $name) { continue }",
+    "      if ($kindFilter -eq 'all' -or $kindFilter -eq 'dir') {",
+    "        $hits.Add([pscustomobject]@{ path = $rel; root = $root; name = $name; kind = 'dir' })",
+    "      }",
+    "      if ($frame.depth -lt 6) { $queue.Enqueue(@{ dir = $entry.FullName; depth = ($frame.depth + 1) }) }",
+    "    } elseif ($kindFilter -eq 'all' -or $kindFilter -eq 'file') {",
+    "      $hits.Add([pscustomobject]@{ path = $rel; root = $root; name = $name; kind = 'file' })",
     "    }",
     "  }",
-    "  for ($i = $subdirs.Count - 1; $i -ge 0; $i--) { $stack.Push($subdirs[$i]) }",
     "}",
     "@{ files = @($hits) } | ConvertTo-Json -Depth 4 -Compress",
   ].join("\n");
@@ -391,11 +511,14 @@ export async function searchHostFilesByCwd(
   query: string,
   limit = DEFAULT_SEARCH_LIMIT,
   runRemoteFn?: RemoteRunnerFn,
+  options?: { kind?: WorkspaceEntryKindFilter },
 ): Promise<FileHit[]> {
   const cleanRoot = cleanQueryPath(cwd);
   if (!cleanRoot) return [];
   const boundedLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
   const qLower = query.trim().toLowerCase();
+  const kindFilter: WorkspaceEntryKindFilter =
+    options?.kind === "file" || options?.kind === "dir" ? options.kind : "all";
 
   if (config.kind === "local") {
     let realRoot: string;
@@ -407,38 +530,54 @@ export async function searchHostFilesByCwd(
     const stat = await fs.stat(realRoot).catch(() => null);
     if (!stat?.isDirectory()) return [];
     const hits: FileHit[] = [];
-    const stack: Array<{ dir: string; depth: number }> = [{ dir: realRoot, depth: 0 }];
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: realRoot, depth: 0 }];
+    let head = 0;
     let scanned = 0;
-    while (stack.length > 0 && scanned < 3500 && hits.length < boundedLimit) {
-      const next = stack.pop()!;
-      if (next.depth > 6) continue;
+    const emptyCap = Math.max(boundedLimit * 3, 200);
+    while (head < queue.length && scanned < SEARCH_SCAN_BUDGET && hits.length < SEARCH_CANDIDATE_CAP) {
+      if (!qLower && hits.length >= emptyCap) break;
+      const next = queue[head++]!;
+      if (next.depth > SEARCH_MAX_DEPTH) continue;
       const dirents = await fs.readdir(next.dir, { withFileTypes: true }).catch(() => []);
       for (const entry of dirents) {
         scanned += 1;
-        if (scanned > 3500) break;
+        if (scanned > SEARCH_SCAN_BUDGET || hits.length >= SEARCH_CANDIDATE_CAP) break;
+        if (entry.isSymbolicLink()) continue;
         const full = path.join(next.dir, entry.name);
         if (entry.isDirectory()) {
-          if (!SKIP_DIRS.has(entry.name)) stack.push({ dir: full, depth: next.depth + 1 });
-        } else if (entry.isFile()) {
+          if (SKIP_DIRS.has(entry.name)) continue;
           const rel = path.relative(realRoot, full).split(path.sep).join("/");
-          if (!qLower || rel.toLowerCase().includes(qLower)) {
-            hits.push({ path: rel, root: realRoot, name: entry.name });
-            if (hits.length >= boundedLimit) break;
+          if (kindFilter === "all" || kindFilter === "dir") {
+            if (!qLower || scoreWorkspaceEntry(rel, entry.name, qLower) < 99) {
+              hits.push({ path: rel, root: realRoot, name: entry.name, kind: "dir" });
+            }
+          }
+          if (next.depth < SEARCH_MAX_DEPTH) {
+            queue.push({ dir: full, depth: next.depth + 1 });
+          }
+        } else if (entry.isFile() && (kindFilter === "all" || kindFilter === "file")) {
+          const rel = path.relative(realRoot, full).split(path.sep).join("/");
+          if (!qLower || scoreWorkspaceEntry(rel, entry.name, qLower) < 99) {
+            hits.push({ path: rel, root: realRoot, name: entry.name, kind: "file" });
           }
         }
       }
     }
-    return hits;
+    return rankWorkspaceHits(hits, qLower, kindFilter, boundedLimit);
   }
 
   if (config.kind !== "ssh") return [];
   const runner = runRemoteFn ?? runRemoteAsync;
   const runWindows = () =>
-    runWindowsPowerShellRemote(config, buildWindowsFuzzyFilesScript(cleanRoot, query, boundedLimit), {
-      timeoutMs: 12_000,
-      connectTimeoutSeconds: 10,
-      runner: runRemoteFn,
-    });
+    runWindowsPowerShellRemote(
+      config,
+      buildWindowsFuzzyFilesScript(cleanRoot, query, boundedLimit, kindFilter),
+      {
+        timeoutMs: 12_000,
+        connectTimeoutSeconds: 10,
+        runner: runRemoteFn,
+      },
+    );
   let result: RemoteAsyncResult;
   const cached = getCachedSshShellPlatform(config);
   if (cached === "win32" || (cached === null && isWindowsAbsolutePath(cleanRoot))) {
@@ -447,7 +586,7 @@ export async function searchHostFilesByCwd(
   } else {
     result = await runner(
       config,
-      ["python3", "-c", SSH_FUZZY_FILES_SCRIPT, cleanRoot, query, String(boundedLimit)],
+      ["python3", "-c", SSH_FUZZY_FILES_SCRIPT, cleanRoot, query, String(boundedLimit), kindFilter],
       12_000,
       10,
     );
@@ -461,7 +600,12 @@ export async function searchHostFilesByCwd(
   if (!result.ok) return [];
   try {
     const parsed = JSON.parse(stripUtf8Bom(result.stdout || "{}")) as { files?: FileHit[] };
-    return Array.isArray(parsed.files) ? parsed.files.slice(0, boundedLimit) : [];
+    const rawHits = Array.isArray(parsed.files) ? parsed.files : [];
+    const normalizedHits: FileHit[] = rawHits.map((hit) => ({
+      ...hit,
+      kind: hit.kind === "dir" ? "dir" : "file",
+    }));
+    return rankWorkspaceHits(normalizedHits, qLower, kindFilter, boundedLimit);
   } catch {
     return [];
   }

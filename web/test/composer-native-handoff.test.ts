@@ -138,10 +138,9 @@ test("native CLI syntax offers a terminal only with PTY evidence", () => {
     { slash: "native-transcript", mention: "unsupported" },
   );
   assert.equal(nativeTerminalHandoff(agyAcp, "/review").visible, false);
+  // Structured composers resolve `@` mentions natively; no terminal wall.
   const agyMention = nativeTerminalHandoff(agyAcp, "see @src/file.ts");
-  assert.equal(agyMention.visible, true);
-  assert.equal(agyMention.actionAvailable, false);
-  assert.equal(agyMention.blocker, "unsupported");
+  assert.equal(agyMention.visible, false);
 
   assert.equal(nativeTerminalHandoff(codexPty, "plain prompt").visible, false);
   assert.equal(

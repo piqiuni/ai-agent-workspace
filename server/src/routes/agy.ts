@@ -28,9 +28,11 @@ import {
   cancelAcpPrompt,
   hostSupportsAcp,
   listAcpSessionsForHost,
+  setAcpConfigOption,
   startAcpPrompt,
   subscribeAcpState,
 } from "../providers/acp.js";
+import { syncAcpPromptConfig } from "../providers/acp/commands.js";
 import { registerAgyConfigRoute } from "./agyConfigRoute.js";
 import {
   ImageAttachmentError,
@@ -62,7 +64,8 @@ import { notifySessionUsageChanged } from "../usage/sync.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
 import { sessionRuntimeDefaults } from "../sessionRuntimeDefaults.js";
 import { MentionRequestError } from "../mentions.js";
-import { agyAgentCitationMaxChars, resolveBodyCitationInjection } from "../mentions/injectContext.js";
+import { resolveOutboundMentionContext } from "../mentions/injectWorkspaceMentions.js";
+import { cachedSession } from "../sessions.js";
 
 export const agyRouter = express.Router();
 
@@ -595,20 +598,20 @@ agyRouter.post(
     const text = String(body.text ?? "");
     const resolvedAttachments = await resolveSessionAttachments(body, context.userId, context.host, { allowRemoteImageUrl: false });
     if (resolvedAttachments.error) { res.status(resolvedAttachments.error.status).json({ error: resolvedAttachments.error.error, code: resolvedAttachments.error.code }); return; }
+    const cid = String(req.params.cid);
+    const acpInitial = acpSessionFor(context.userId, context.host.id, cid);
+    const agyCwd = (typeof body.cwd === "string" && body.cwd.trim()) || acpInitial?.cwd || cachedSession(context.host.id, `agy:${cid}`)?.session.cwd || null;
     let outboundText = text;
     try {
-      const acpForBudget = acpSessionFor(context.userId, context.host.id, String(req.params.cid));
-      const ctxObj = body.context && typeof body.context === "object" && !Array.isArray(body.context) ? (body.context as Record<string, unknown>) : null;
-      const needsAgyBudget = Array.isArray(ctxObj?.citationSnapshotIds) && ctxObj.citationSnapshotIds.length > 0 && hostSupportsAgy(context.host) && context.host.config.kind !== "local" && !acpForBudget;
-      const injected = resolveBodyCitationInjection(context.userId, body, needsAgyBudget ? { maxChars: agyAgentCitationMaxChars(text) } : undefined);
-      if (injected) outboundText = injected.textWithContext;
+      const clampForAgyAgent = hostSupportsAgy(context.host) && context.host.config.kind !== "local" && !acpInitial;
+      const injected = await resolveOutboundMentionContext({ userId: context.userId, host: context.host, cwd: agyCwd, body, userText: text, clampForAgyAgent });
+      outboundText = injected.textWithContext;
     } catch (error) {
       if (error instanceof MentionRequestError) { res.status(error.status).json({ error: error.message, code: error.code, capability: "citation_context" }); return; }
       throw error;
     }
     try {
-      const cid = String(req.params.cid);
-      let acp = acpSessionFor(context.userId, context.host.id, cid);
+      let acp = acpInitial;
       if (
         !acp &&
         hostSupportsAcp(context.host) &&
@@ -640,6 +643,12 @@ agyRouter.post(
             label: checkpointLabelFromText(text),
           });
         }
+        const defaults = sessionRuntimeDefaults(context.userId, context.host.id, `agy:${cid}`);
+        await syncAcpPromptConfig(context.userId, context.host.id, cid, {
+          model: typeof body.model === "string" ? body.model : defaults?.model ?? null,
+          effort: typeof body.effort === "string" ? body.effort : typeof body.reasoningEffort === "string" ? body.reasoningEffort : defaults?.effort ?? null,
+          mode: typeof body.mode === "string" ? body.mode : typeof body.permissionMode === "string" ? body.permissionMode : defaults?.mode ?? null,
+        }, setAcpConfigOption);
         res.json(
           await startAcpPrompt(context.userId, context.host.id, cid, outboundText, {
             images: preparedImages.map((image) => ({

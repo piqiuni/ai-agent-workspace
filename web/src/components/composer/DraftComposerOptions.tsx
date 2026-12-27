@@ -59,6 +59,7 @@ export function DraftComposerOptions({
   host,
   capabilities,
   hostModels,
+  modelsByProvider,
   claudeResumeMode,
   onOpen,
   onChangeDraft,
@@ -69,6 +70,7 @@ export function DraftComposerOptions({
   host: Host | null;
   capabilities: readonly HostProviderCapability[];
   hostModels: readonly ModelInfo[];
+  modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>;
   claudeResumeMode: ClaudeResumeMode;
   onOpen?: () => void;
   onChangeDraft: (next: DraftSessionState) => void;
@@ -110,11 +112,11 @@ export function DraftComposerOptions({
     label: CLI_PROVIDER_LABELS[provider],
     enabled: selection.selectable,
     reason: selection.selectable ? null : reasonLabel(selection.reason, t),
-    models: selection.selectable ? modelsForProvider(provider, hostModels) : [],
+    models: selection.selectable ? modelsForProvider(provider, hostModels, modelsByProvider) : [],
   }));
   const providerModels = useMemo(
-    () => modelsForProvider(draft.provider, hostModels),
-    [draft.provider, hostModels],
+    () => modelsForProvider(draft.provider, hostModels, modelsByProvider),
+    [draft.provider, hostModels, modelsByProvider],
   );
   const resolvedModel = useMemo(
     () =>
@@ -122,8 +124,9 @@ export function DraftComposerOptions({
         provider: draft.provider,
         modelOverride: draft.model,
         hostModels,
+        modelsByProvider,
       }),
-    [draft.provider, draft.model, hostModels],
+    [draft.provider, draft.model, hostModels, modelsByProvider],
   );
   const displayModel = resolvedModel.displayName;
   const effortOptions =

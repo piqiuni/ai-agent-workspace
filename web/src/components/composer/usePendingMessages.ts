@@ -8,6 +8,7 @@ export interface PendingMessage {
   text: string;
   attachments: MediaRef[];
   citationSnapshotIds?: string[];
+  workspaceMentions?: Array<{ path: string; kind: 'file' | 'dir' }>;
   automationChips?: AutomationContextChip[];
   projectSelection?: { projectId: string; selectionId: string };
   queued?: boolean;

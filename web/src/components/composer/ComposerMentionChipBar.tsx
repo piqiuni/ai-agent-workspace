@@ -1,0 +1,161 @@
+import * as React from 'react';
+import { FileText, Folder, MessageSquare, X } from 'lucide-react';
+import { useT } from '../../i18n/store';
+import { mentionChipView, mentionProviderLabel } from '../../lib/mentions';
+import { aggregateCitationChipView } from './AggregateMentionHelpers';
+import { AutomationMentionChips, type AutomationContextChip } from './AutomationMentionChips';
+import type { CitationDraft } from './ComposerPickers';
+
+export interface WorkspaceMentionDraft {
+  path: string;
+  kind: 'file' | 'dir';
+  name: string;
+  root?: string | null;
+}
+
+export function stripMentionTokenFromText(text: string, start: number, end: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  if (before.endsWith(' ') && after.startsWith(' ')) {
+    return `${before}${after.slice(1)}`;
+  }
+  return `${before}${after}`;
+}
+
+export function buildComposerMessageContext(options: {
+  citationSnapshotIds?: readonly string[];
+  workspaceMentions?: readonly WorkspaceMentionDraft[];
+  projectSelection?: { projectId: string; selectionId: string };
+}): {
+  citationSnapshotIds?: string[];
+  workspaceMentions?: Array<{ path: string; kind: 'file' | 'dir' }>;
+  projectSelection?: { projectId: string; selectionId: string };
+} | undefined {
+  const citationSnapshotIds = options.citationSnapshotIds?.filter(Boolean) ?? [];
+  const workspaceMentions = options.workspaceMentions?.map((item) => ({
+    path: item.path,
+    kind: item.kind,
+  })) ?? [];
+  if (citationSnapshotIds.length === 0 && workspaceMentions.length === 0 && !options.projectSelection) {
+    return undefined;
+  }
+  return {
+    ...(citationSnapshotIds.length > 0 ? { citationSnapshotIds } : {}),
+    ...(workspaceMentions.length > 0 ? { workspaceMentions } : {}),
+    ...(options.projectSelection ? { projectSelection: options.projectSelection } : {}),
+  };
+}
+
+export function truncateChipTitle(title: string, maxChars = 19): string {
+  const cleaned = title.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, maxChars).trimEnd()}…`;
+}
+
+export interface ComposerMentionChipBarProps {
+  citations?: readonly CitationDraft[];
+  workspaceMentions?: readonly WorkspaceMentionDraft[];
+  automationChips?: readonly AutomationContextChip[];
+  onRemoveCitation?: (identityKey: string) => void;
+  onRemoveWorkspaceMention?: (path: string, kind: 'file' | 'dir') => void;
+  onRemoveAutomationChip?: (token: string) => void;
+}
+
+/**
+ * Compact abbreviated mention chip bar rendered INSIDE `.composer` /
+ * `.quick-compose__editor` directly above `<textarea>`.
+ */
+export function ComposerMentionChipBar({
+  citations = [],
+  workspaceMentions = [],
+  automationChips = [],
+  onRemoveCitation = () => {},
+  onRemoveWorkspaceMention = () => {},
+  onRemoveAutomationChip = () => {},
+}: ComposerMentionChipBarProps) {
+  const { t } = useT();
+  if (citations.length === 0 && workspaceMentions.length === 0 && automationChips.length === 0) {
+    return null;
+  }
+
+  return (
+    <div
+      className="composer-mention-chip-bar"
+      data-testid="composer-mention-chip-bar"
+      role="list"
+    >
+      {workspaceMentions.map((item) => {
+        const isDir = item.kind === 'dir';
+        const displayName = isDir
+          ? `${item.name.replace(/\/+$/, '')}/`
+          : item.name;
+        const tooltip = isDir ? `${item.path.replace(/\/+$/, '')}/` : item.path;
+        return (
+          <span
+            key={`${item.kind}:${item.path}`}
+            className="composer-mention-chip"
+            data-mention-chip-kind={isDir ? 'folder' : 'file'}
+            data-mention-path={item.path}
+            title={tooltip}
+            role="listitem"
+          >
+            {isDir ? (
+              <Folder size={11} className="composer-mention-chip__icon" aria-hidden="true" />
+            ) : (
+              <FileText size={11} className="composer-mention-chip__icon" aria-hidden="true" />
+            )}
+            <span className="composer-mention-chip__label">{displayName}</span>
+            <button
+              type="button"
+              className="composer-mention-chip__remove"
+              aria-label={t(isDir ? 'composer.aria.removeFolderMention' : 'composer.aria.removeFileMention')}
+              onClick={() => onRemoveWorkspaceMention(item.path, item.kind)}
+            >
+              <X size={10} aria-hidden="true" />
+            </button>
+          </span>
+        );
+      })}
+
+      {citations.map((entry) => {
+        const view =
+          aggregateCitationChipView(entry.citation, entry.hostName, t) ??
+          mentionChipView(entry.citation, entry.hostName, t);
+        const providerLabel = mentionProviderLabel(entry.citation.source.providerId, t);
+        const shortTitle = truncateChipTitle(view.title, 19);
+        const tooltip = [view.title, view.source, view.snapshot, view.preview]
+          .filter(Boolean)
+          .join(' · ');
+        return (
+          <span
+            key={entry.identityKey}
+            className="composer-mention-chip"
+            data-mention-chip-kind="session"
+            data-mention-identity={entry.identityKey}
+            title={tooltip}
+            role="listitem"
+          >
+            <MessageSquare size={11} className="composer-mention-chip__icon" aria-hidden="true" />
+            <span className="composer-mention-chip__label">{shortTitle}</span>
+            <span className="composer-mention-chip__meta">· {providerLabel}</span>
+            <button
+              type="button"
+              className="composer-mention-chip__remove"
+              aria-label={t('composer.aria.removeCitation')}
+              onClick={() => onRemoveCitation(entry.identityKey)}
+            >
+              <X size={10} aria-hidden="true" />
+            </button>
+          </span>
+        );
+      })}
+
+      {automationChips.length > 0 ? (
+        <AutomationMentionChips
+          chips={[...automationChips]}
+          onRemove={onRemoveAutomationChip}
+        />
+      ) : null}
+    </div>
+  );
+}

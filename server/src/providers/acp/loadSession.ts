@@ -20,7 +20,7 @@ import {
   sessionKey,
   type AcpSessionState,
 } from "./sessionStore.js";
-import { applyConfigOptions } from "./commands.js";
+import { applyConfigOptions, applyModels } from "./commands.js";
 import { attachSession } from "./updates.js";
 import {
   getDefaultAcpIdleReleaseMs,
@@ -192,6 +192,7 @@ export async function loadAcpSession(
       idleReleaseTimer: null,
     };
     applyConfigOptions(state, result?.configOptions);
+    applyModels(state, result?.models);
     detachReplay();
     detachReplay = () => {};
     attachSession(state);

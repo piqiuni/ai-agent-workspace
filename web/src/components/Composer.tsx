@@ -22,8 +22,9 @@ import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/Promp
 import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { buildComposerProviderGroups, ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
-import { ComposerAttachmentsList, ComposerCitationsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
-import { AutomationMentionChips, serializeAutomationContextForPrompt } from './composer/AutomationMentionChips';
+import { ComposerAttachmentsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
+import { buildComposerMessageContext, ComposerMentionChipBar } from './composer/ComposerMentionChipBar';
+import { serializeAutomationContextForPrompt } from './composer/AutomationMentionChips';
 import { ComposerImageAttachButton, ComposerImageFileInput } from './composer/ComposerImageControls';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton } from './ui';
@@ -147,7 +148,8 @@ function ScopedComposer({
   });
   const providerGroups = buildComposerProviderGroups({
     hostId, currentProvider, capabilitiesByProvider,
-    codexHostModels: menus.codexHostModels, disabledReason: t('composer.draftOptions.missingCli'),
+    codexHostModels: menus.codexHostModels, modelsByProvider: menus.modelsByProvider,
+    disabledReason: t('composer.draftOptions.missingCli'),
   });
 
   const pickers = useComposerPickers({
@@ -194,6 +196,11 @@ function ScopedComposer({
     if (message.projectSelection && (targetProvider !== currentProvider || currentProvider !== 'codex')) {
       throw new Error(t('projectContext.unsupported'));
     }
+    const msgContext = buildComposerMessageContext({
+      citationSnapshotIds: message.citationSnapshotIds,
+      workspaceMentions: message.workspaceMentions?.map((m) => ({ ...m, name: m.path })),
+      projectSelection: message.projectSelection,
+    });
     if (targetProvider !== currentProvider) {
       if (message.attachments.length > 0) {
         throw new Error(t('composer.block.handoffImages'));
@@ -206,6 +213,7 @@ function ScopedComposer({
         mode: targetProvider === 'agy' ? (menus.agyMode || undefined) : undefined,
         permission: menus.permission === 'default' ? undefined : menus.permission,
         cwd: cwd ?? undefined,
+        ...(msgContext?.workspaceMentions ? { context: { workspaceMentions: msgContext.workspaceMentions } } : {}),
       });
       setTargetProvider(currentProvider);
       if (mounted.current) onHandoffComplete?.(handoff);
@@ -217,9 +225,7 @@ function ScopedComposer({
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
         ...(message.attachments.length > 0 ? { images: message.attachments } : {}),
-        ...(message.citationSnapshotIds?.length
-          ? { context: { citationSnapshotIds: message.citationSnapshotIds } }
-          : {}),
+        ...(msgContext ? { context: msgContext } : {}),
       });
       return { ok: true, mode: 'start' };
     }
@@ -230,10 +236,7 @@ function ScopedComposer({
       model: menus.modelOverride || undefined,
       effort: menus.effortOverride || undefined,
       permission: menus.permission === 'default' ? undefined : menus.permission,
-      context:
-        message.projectSelection || message.citationSnapshotIds?.length
-          ? { citationSnapshotIds: message.citationSnapshotIds, projectSelection: message.projectSelection }
-          : undefined,
+      context: msgContext,
     });
   };
 
@@ -247,6 +250,7 @@ function ScopedComposer({
       {
         id: `pending-${Date.now()}-${pending.length}`, text, attachments, automationChips: pickers.automationChips,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+        workspaceMentions: (pickers.workspaceMentions ?? []).map((m) => ({ path: m.path, kind: m.kind })),
         projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
       },
     ]);
@@ -269,6 +273,7 @@ function ScopedComposer({
         const message = {
           id: `steer-${Date.now()}-${pending.length}`, text, attachments, automationChips: pickers.automationChips,
           citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+          workspaceMentions: (pickers.workspaceMentions ?? []).map((m) => ({ path: m.path, kind: m.kind })),
           projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
         };
         storePending([...pending, message]);
@@ -282,12 +287,13 @@ function ScopedComposer({
 
     setBusy(true);
     setError('');
-    const draftCitations = pickers.citations; const draftAutomation = pickers.automationChips ?? [];
+    const draftCitations = pickers.citations; const draftWorkspace = pickers.workspaceMentions ?? []; const draftAutomation = pickers.automationChips ?? [];
     const optimisticId = hostId && sessionId ? beginOptimisticSend({ hostId, sessionId, text }) : null;
     resetDraft();
     const message = {
       id: `draft-${Date.now()}`, text, attachments, automationChips: draftAutomation,
       citationSnapshotIds: draftCitations.map((entry) => entry.citation.snapshotId),
+      workspaceMentions: draftWorkspace.map((m) => ({ path: m.path, kind: m.kind })),
       projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
     };
     try {
@@ -306,7 +312,7 @@ function ScopedComposer({
         persistText(text);
         replaceAttachments(attachments);
         setProjectContext(projectContext);
-        pickers.restoreCitations(draftCitations); pickers.restoreAutomationChips?.(draftAutomation);
+        pickers.restoreCitations(draftCitations); pickers.restoreWorkspaceMentions?.(draftWorkspace); pickers.restoreAutomationChips?.(draftAutomation);
       }
       if (cause instanceof ApiError && cause.code === 'image_input_unsupported') {
         setError(t('composer.error.imagesUnsupported'));
@@ -435,11 +441,6 @@ function ScopedComposer({
       <ComposerProjectContext hostId={hostId} sessionId={sessionId}
         enabled={currentProvider === 'codex' && targetProvider === currentProvider}
         selection={projectContext} onSelect={setProjectContext} />
-      <ComposerCitationsList
-        citations={pickers.citations}
-        onRemove={pickers.removeCitation}
-      />
-      <AutomationMentionChips chips={pickers.automationChips ?? []} onRemove={pickers.removeAutomationChip ?? (() => {})} />
 
       {confirmInterrupt ? (
         <div className="interrupt-confirm">
@@ -516,6 +517,14 @@ function ScopedComposer({
           accept={composerImageAccept(targetProvider)}
           disabled={!imageInputAllowed || disabled || sendingBlocked}
           onChange={(event) => void attach(event.target.files)}
+        />
+        <ComposerMentionChipBar
+          citations={pickers.citations}
+          workspaceMentions={pickers.workspaceMentions ?? []}
+          automationChips={pickers.automationChips ?? []}
+          onRemoveCitation={pickers.removeCitation}
+          onRemoveWorkspaceMention={pickers.removeWorkspaceMention}
+          onRemoveAutomationChip={pickers.removeAutomationChip}
         />
         <textarea
           ref={inputRef}

@@ -39,6 +39,7 @@ import { BoundedCache } from "../../boundedCache.js";
 import { discoverClaudeSessions } from "../../claude.js";
 import { latestProviderProbe } from "../../provider-probe.js";
 import { discoverLocalAgySessions } from "../../sessions/localAgySessions.js";
+import { discoverAgyModels } from "../../providers/agy/modelDiscovery.js";
 import { discoverRemoteAgySessions } from "../../sessions/remoteAgySessions.js";
 import { hostOr404 } from "./shared.js";
 import {
@@ -584,14 +585,32 @@ sessionListRouter.get("/:id/projects", requireUser, async (req: Request, res: Re
 sessionListRouter.get("/:id/models", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
-  try {
-    const result = await connection.request<{ data?: unknown[] }>(
-      "model/list",
-      { limit: 100, includeHidden: false },
-      20_000,
-    );
-    const models = (result.data ?? []).map((entry) => {
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
+  const codexEnabled = hostProviderEnabled(host.config, "codex");
+  const agyEnabled = hostProviderEnabled(host.config, "agy");
+  let codexModels: Array<{
+    id: string;
+    displayName: string;
+    description: string | null;
+    isDefault: boolean;
+    defaultReasoningEffort: string | null;
+    supportedReasoningEfforts: string[];
+  }> = [];
+  let warning: string | undefined;
+
+  const [codexSettled, agyModels] = await Promise.all([
+    codexEnabled
+      ? connection
+          .request<{ data?: unknown[] }>("model/list", { limit: 100, includeHidden: false }, 20_000)
+          .then((result) => ({ ok: true as const, data: result.data ?? [] }))
+          .catch((error) => ({ ok: false as const, message: (error as Error).message }))
+      : Promise.resolve({ ok: true as const, data: [] as unknown[] }),
+    agyEnabled ? discoverAgyModels(context.userId, host).catch(() => []) : Promise.resolve([]),
+  ]);
+
+  if (codexSettled.ok) {
+    codexModels = codexSettled.data.map((entry) => {
       const record = (entry ?? {}) as Record<string, unknown>;
       return {
         id: String(record.id ?? record.model ?? ""),
@@ -612,8 +631,16 @@ sessionListRouter.get("/:id/models", requireUser, async (req: Request, res: Resp
           : [],
       };
     });
-    res.json({ models });
-  } catch (error) {
-    res.json({ models: [], warning: (error as Error).message });
+  } else {
+    warning = codexSettled.message;
   }
+
+  res.json({
+    models: codexModels,
+    modelsByProvider: {
+      codex: codexModels,
+      agy: agyModels,
+    },
+    ...(warning ? { warning } : {}),
+  });
 });

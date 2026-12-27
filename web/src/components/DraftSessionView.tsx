@@ -30,6 +30,7 @@ import { HostStatusDot } from './HostStatusDot';
 import { ComposerContextIndicator } from './ComposerContextIndicator';
 import { resolveConcreteModel } from '../lib/cliModelCatalog';
 import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
+import { buildComposerMessageContext, ComposerMentionChipBar } from './composer/ComposerMentionChipBar';
 import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
@@ -98,6 +99,7 @@ function ScopedDraftSession({
   }, []);
   const [capabilities, setCapabilities] = useState<HostProviderCapability[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderId, ModelInfo[]>>>({});
   const [sending, setSending] = useState(false);
   const [sendingStartedAt, setSendingStartedAt] = useState<number>(0);
   const [error, setError] = useState('');
@@ -141,9 +143,26 @@ function ScopedDraftSession({
     [enabledHosts, draft.hostId],
   );
   const effectiveHostId = selectedHost?.id ?? '';
+  const hostWorkspaces = useMemo(
+    () => dedupeWorkspaces(workspaces.filter((ws) => ws.hostId === effectiveHostId)),
+    [workspaces, effectiveHostId],
+  );
+  const matchedWorkspace = useMemo(
+    () =>
+      findMatchingWorkspaceForCwd(
+        effectiveHostId,
+        draft.cwd,
+        hostWorkspaces,
+        draft.workspaceId,
+      ),
+    [effectiveHostId, draft.cwd, hostWorkspaces, draft.workspaceId],
+  );
+  const displayCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const extras = useDraftComposerExtras({
     hostId: effectiveHostId || null,
     provider: draft.provider,
+    cwd: displayCwd,
+    workspaceId: matchedWorkspace?.id ?? null,
     text,
     setText,
     textareaRef,
@@ -161,20 +180,6 @@ function ScopedDraftSession({
     },
   });
 
-  const hostWorkspaces = useMemo(
-    () => dedupeWorkspaces(workspaces.filter((ws) => ws.hostId === effectiveHostId)),
-    [workspaces, effectiveHostId],
-  );
-  const matchedWorkspace = useMemo(
-    () =>
-      findMatchingWorkspaceForCwd(
-        effectiveHostId,
-        draft.cwd,
-        hostWorkspaces,
-        draft.workspaceId,
-      ),
-    [effectiveHostId, draft.cwd, hostWorkspaces, draft.workspaceId],
-  );
   const effectiveVerifyBusy =
     workspaceVerifyBusy ||
     Boolean(
@@ -237,16 +242,21 @@ function ScopedDraftSession({
   useEffect(() => {
     if (!effectiveHostId) {
       setModels([]);
+      setModelsByProvider({});
       return;
     }
     let active = true;
     void api
       .models(effectiveHostId)
       .then((result) => {
-        if (active) setModels(result.models);
+        if (!active) return;
+        setModels(result.models);
+        setModelsByProvider(result.modelsByProvider ?? {});
       })
       .catch(() => {
-        if (active) setModels([]);
+        if (!active) return;
+        setModels([]);
+        setModelsByProvider({});
       });
     return () => {
       active = false;
@@ -375,11 +385,16 @@ function ScopedDraftSession({
         dispatchSendActivity(false, selectedHost.id);
         return;
       }
+      const msgContext = buildComposerMessageContext({
+        citationSnapshotIds: extras.pickers.citations.map((entry) => entry.citation.snapshotId),
+        workspaceMentions: extras.pickers.workspaceMentions,
+      });
       const createdSession = await submitDraftSession({
         host: selectedHost,
         draft: resolved.draft,
         prompt,
         images: extras.attachments,
+        context: msgContext,
         matchedWorkspace: resolved.matchedWorkspace,
         pendingCreated: pendingCreatedRef.current,
         onPendingCreated: updatePendingCreated,
@@ -424,11 +439,10 @@ function ScopedDraftSession({
     }
   };
 
-  const displayCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const canUseWorktree = Boolean(!draft.lockWorkspace && selectedHost?.kind === 'local' && displayCwd);
   const resolvedModel = useMemo(
-    () => resolveConcreteModel({ provider: draft.provider, modelOverride: draft.model, hostModels: models }),
-    [draft.provider, draft.model, models],
+    () => resolveConcreteModel({ provider: draft.provider, modelOverride: draft.model, hostModels: models, modelsByProvider }),
+    [draft.provider, draft.model, models, modelsByProvider],
   );
 
   return (
@@ -574,9 +588,17 @@ function ScopedDraftSession({
             </div>
           ) : null}
           {sending ? <OptimisticProgressBanner phase="sending" startedAt={sendingStartedAt} /> : null}
-          <DraftComposerPopovers extras={extras} provider={draft.provider} />
+          <DraftComposerPopovers extras={extras} provider={draft.provider} cwd={displayCwd} />
           <ComposerVoiceBanner state={voice.state} visible={voice.enabled} onAbort={voice.abort} onDismissError={voice.dismissError} />
           <div className="composer draft-session__composer">
+            <ComposerMentionChipBar
+              citations={extras.pickers.citations}
+              workspaceMentions={extras.pickers.workspaceMentions ?? []}
+              automationChips={extras.pickers.automationChips ?? []}
+              onRemoveCitation={extras.pickers.removeCitation}
+              onRemoveWorkspaceMention={extras.pickers.removeWorkspaceMention}
+              onRemoveAutomationChip={extras.pickers.removeAutomationChip}
+            />
             <textarea
               ref={textareaRef}
               className="composer-input draft-session__textarea"
@@ -588,8 +610,10 @@ function ScopedDraftSession({
               onChange={(event) => {
                 const next = event.target.value;
                 setText(next);
+                extras.pickers.syncPicker(next, event.target.selectionStart ?? next.length);
               }}
               onKeyDown={(event) => {
+                if (extras.pickers.handleTextareaKeyDown(event)) return;
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   void handleSend();
@@ -604,6 +628,7 @@ function ScopedDraftSession({
                   host={selectedHost}
                   capabilities={capabilities}
                   hostModels={models}
+                  modelsByProvider={modelsByProvider}
                   claudeResumeMode={claudeResumeMode}
                   onOpen={extras.closePopovers}
                   onChangeDraft={(next) => {

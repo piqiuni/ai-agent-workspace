@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { AtSign, Link2, Search, Trash2, X, ImagePlus } from 'lucide-react';
+import { Link2, Trash2, X, ImagePlus } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -24,11 +24,15 @@ import {
   type AutomationContextChip,
   type AutomationPaletteCandidate,
 } from './AutomationMentionChips';
+import {
+  stripMentionTokenFromText,
+  type WorkspaceMentionDraft,
+} from './ComposerMentionChipBar';
 import { basename, formatBytes } from '../../lib/format';
-import { mentionChipView, mentionProviderLabel } from '../../lib/mentions';
+import { mentionChipView } from '../../lib/mentions';
 import { tNow, useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
-import { IconButton, Spinner } from '../ui';
+import { IconButton } from '../ui';
 import {
   ComposerSlashPalette,
   detectSlashTrigger,
@@ -44,6 +48,8 @@ import {
   type UnifiedMentionTab,
 } from './ComposerUnifiedMentionPalette';
 
+export type { WorkspaceMentionDraft } from './ComposerMentionChipBar';
+
 export interface CitationDraft {
   identityKey: string;
   hostName: string | null;
@@ -51,18 +57,8 @@ export interface CitationDraft {
 }
 
 export type FilePickerState =
-  | {
-      kind: 'slash';
-      start: number;
-      end: number;
-      query: string;
-    }
-  | {
-      kind: 'files';
-      start: number;
-      end: number;
-      query: string;
-    };
+  | { kind: 'slash'; start: number; end: number; query: string }
+  | { kind: 'files'; start: number; end: number; query: string };
 
 export interface UseComposerPickersOptions {
   hostId: string | null;
@@ -70,6 +66,8 @@ export interface UseComposerPickersOptions {
   isAgy: boolean;
   provider?: ProviderId;
   cwd?: string | null;
+  workspaceId?: string | null;
+  disableSlash?: boolean;
   capability: HostProviderCapability | null;
   text: string;
   persistText: (next: string) => void;
@@ -87,6 +85,7 @@ export interface ComposerPickersState {
   fileHits: FileHit[];
   filesLoading: boolean;
   citations: CitationDraft[];
+  workspaceMentions?: WorkspaceMentionDraft[];
   automationChips?: AutomationContextChip[];
   mentionOpen: boolean;
   mentionQuery: string;
@@ -105,6 +104,7 @@ export interface ComposerPickersState {
   toggleMentionPicker: () => void;
   addCitation: (hit: MentionHit) => Promise<void>;
   removeCitation: (identityKey: string) => void;
+  removeWorkspaceMention?: (path: string, kind: 'file' | 'dir') => void;
   removeAutomationChip?: (token: string) => void;
   handleTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   suppressSlashBlock?: (draft: string) => boolean;
@@ -112,6 +112,7 @@ export interface ComposerPickersState {
   closePickers: () => void;
   resetPickers: () => void;
   restoreCitations: (entries: CitationDraft[]) => void;
+  restoreWorkspaceMentions?: (entries: WorkspaceMentionDraft[]) => void;
   restoreAutomationChips?: (entries: AutomationContextChip[]) => void;
   clearFilePicker: () => void;
 }
@@ -128,6 +129,8 @@ export function useComposerPickers({
   isAgy,
   provider,
   cwd,
+  workspaceId,
+  disableSlash = false,
   capability: _capability,
   text,
   persistText,
@@ -144,6 +147,7 @@ export function useComposerPickers({
   const [fileHits, setFileHits] = useState<FileHit[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [citations, setCitations] = useState<CitationDraft[]>([]);
+  const [workspaceMentions, setWorkspaceMentions] = useState<WorkspaceMentionDraft[]>([]);
   const [automationChips, setAutomationChips] = useState<AutomationContextChip[]>([]);
   const [automationTabs, setAutomationTabs] = useState<AutomationBrowserTab[]>([]);
   const [automationWindows, setAutomationWindows] = useState<AutomationDesktopWindow[]>([]);
@@ -157,12 +161,15 @@ export function useComposerPickers({
   const mentionInputRef = useRef<HTMLInputElement>(null);
   const insertedMentionsRef = useRef<Set<string>>(new Set());
 
+  const paletteActive = picker?.kind === 'files' || mentionOpen;
+  const activeQuery = mentionOpen ? mentionQuery : picker?.kind === 'files' ? picker.query : '';
+
   useEffect(() => {
     insertedMentionsRef.current.clear();
   }, [hostId, sessionId]);
 
   useEffect(() => {
-    if (!hostId) {
+    if (!hostId || disableSlash) {
       setSlashCatalog(null);
       return;
     }
@@ -170,48 +177,46 @@ export function useComposerPickers({
     setSlashLoading(true);
     void api
       .slashCommands(hostId, { provider: activeProvider, sessionId, cwd })
-      .then((res) => {
-        if (active) setSlashCatalog(res);
-      })
-      .catch(() => {
-        if (active) setSlashCatalog(null);
-      })
-      .finally(() => {
-        if (active) setSlashLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [hostId, activeProvider, sessionId, cwd]);
+      .then((res) => { if (active) setSlashCatalog(res); })
+      .catch(() => { if (active) setSlashCatalog(null); })
+      .finally(() => { if (active) setSlashLoading(false); });
+    return () => { active = false; };
+  }, [hostId, activeProvider, sessionId, cwd, disableSlash]);
 
   const slashItems =
     picker?.kind === 'slash'
       ? filterSlashCommands(slashCatalog?.commands ?? [], picker.query)
       : [];
-  const agg = useAggregateMentions({ pickerOpen: picker?.kind === 'files', query: picker?.query ?? '', setCitations, setMentionBusyKey, setMentionError, t });
-  const unifiedMentionItems =
-    picker?.kind === 'files'
-      ? buildUnifiedMentionEntries({
-          tab: mentionTab,
-          query: picker.query,
-          files: fileHits,
-          skills: slashCatalog?.skills ?? [],
-          mcpServers: slashCatalog?.mcpServers ?? [],
-          sessions: inlineSessions,
-          aggregates: agg.candidates,
-          automation: buildAutomationMentionCandidates({
-            query: picker.query,
-            tabs: automationTabs,
-            windows: automationWindows,
-            screens: automationScreens,
-            t,
-          }),
+  const agg = useAggregateMentions({
+    pickerOpen: paletteActive,
+    query: activeQuery,
+    setCitations,
+    setMentionBusyKey,
+    setMentionError,
+    t,
+  });
+  const unifiedMentionItems = paletteActive
+    ? buildUnifiedMentionEntries({
+        tab: mentionTab,
+        query: activeQuery,
+        files: fileHits,
+        skills: slashCatalog?.skills ?? [],
+        mcpServers: slashCatalog?.mcpServers ?? [],
+        sessions: mentionOpen ? mentionHits : inlineSessions,
+        aggregates: agg.candidates,
+        automation: buildAutomationMentionCandidates({
+          query: activeQuery,
+          tabs: automationTabs,
+          windows: automationWindows,
+          screens: automationScreens,
           t,
-        })
-      : [];
+        }),
+        t,
+      })
+    : [];
 
   useEffect(() => {
-    if (picker?.kind !== 'files') return;
+    if (!paletteActive) return;
     let active = true;
     void Promise.all([
       api.listAutomationTabs().catch(() => ({ tabs: [] as AutomationBrowserTab[] })),
@@ -224,80 +229,105 @@ export function useComposerPickers({
       setAutomationScreens(screenRes.screens);
     });
     return () => { active = false; };
-  }, [picker?.kind === 'files']);
+  }, [paletteActive]);
 
   useEffect(() => {
-    if (picker?.kind !== 'files' || !hostId || !sessionId) return;
+    if (!paletteActive) return;
+    let active = true;
     setFilesLoading(true);
-    let active = true;
-    void Promise.all([
-      api.files(hostId, sessionId, picker.query, cwd).catch(() => ({ files: [] as FileHit[] })),
-      api
-        .mentionIndex({ search: picker.query, archived: 'all', limit: 10 })
-        .catch(() => ({ mentions: [] as MentionHit[] })),
-    ])
-      .then(([fileRes, sessionRes]) => {
-        if (!active) return;
-        setFileHits(fileRes.files);
-        setInlineSessions(sessionRes.mentions);
-      })
-      .finally(() => {
-        if (active) setFilesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [picker?.kind === 'files' ? picker.query ?? '' : '', hostId, sessionId, cwd]);
-
-  useEffect(() => {
-    if (!mentionOpen) return;
-    let active = true;
     setMentionLoading(true);
     setMentionError('');
     const timer = window.setTimeout(() => {
-      void api
-        .mentionIndex({ search: mentionQuery, archived: 'all', limit: 40 })
-        .then((result) => {
-          if (active) setMentionHits(result.mentions);
-        })
-        .catch((cause) => {
+      const fetchEntries = async (): Promise<FileHit[]> => {
+        if (!hostId) return [];
+        if (sessionId) {
+          try {
+            const res = await api.files(hostId, sessionId, activeQuery, cwd);
+            if (res.files.length > 0 || (!cwd && !workspaceId)) return res.files;
+          } catch {
+            /* fall through to session-independent search */
+          }
+        }
+        if (cwd || workspaceId) {
+          const res = await api
+            .searchWorkspaceEntries(hostId, { cwd, workspaceId, q: activeQuery })
+            .catch(() => ({ entries: [] as FileHit[] }));
+          return res.entries;
+        }
+        return [];
+      };
+      void Promise.all([
+        fetchEntries().catch(() => [] as FileHit[]),
+        api
+          .mentionIndex({ search: activeQuery, archived: 'all', limit: mentionOpen ? 40 : 12 })
+          .catch((cause) => {
+            if (mentionOpen && active) {
+              setMentionError(pickerMessageOf(cause, t('composer.error.searchConversations')));
+            }
+            return { mentions: [] as MentionHit[] };
+          }),
+      ])
+        .then(([entries, sessionRes]) => {
           if (!active) return;
-          setMentionHits([]);
-          setMentionError(pickerMessageOf(cause, t('composer.error.searchConversations')));
+          setFileHits(entries);
+          if (mentionOpen) setMentionHits(sessionRes.mentions);
+          else setInlineSessions(sessionRes.mentions);
         })
         .finally(() => {
-          if (active) setMentionLoading(false);
+          if (!active) return;
+          setFilesLoading(false);
+          setMentionLoading(false);
         });
-    }, mentionQuery.trim() ? 180 : 0);
+    }, activeQuery.trim() ? 140 : 0);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [mentionOpen, mentionQuery]);
+  }, [paletteActive, mentionOpen, activeQuery, hostId, sessionId, cwd, workspaceId]);
+
+  useEffect(() => {
+    if (mentionOpen) mentionInputRef.current?.focus();
+  }, [mentionOpen]);
 
   const syncPicker = (value: string, caret: number) => {
-    const slashMatch = detectSlashTrigger(value, caret);
-    if (slashMatch) {
-      if (picker?.kind !== 'slash' || picker.query !== slashMatch.query || picker.start !== slashMatch.start) {
-        setPickerIndex(0);
+    if (!disableSlash) {
+      const slashMatch = detectSlashTrigger(value, caret);
+      if (slashMatch) {
+        if (picker?.kind !== 'slash' || picker.query !== slashMatch.query || picker.start !== slashMatch.start) {
+          setPickerIndex(0);
+        }
+        setMentionOpen(false);
+        setPicker({ kind: 'slash', ...slashMatch });
+        return;
       }
-      setMentionOpen(false);
-      setPicker({ kind: 'slash', ...slashMatch });
-      return;
     }
-
     const mentionMatch = detectMentionTrigger(value, caret);
     if (mentionMatch) {
       if (picker?.kind !== 'files' || picker.query !== mentionMatch.query || picker.start !== mentionMatch.start) {
         setPickerIndex(0);
-        setFileHits([]);
       }
       setMentionOpen(false);
       setPicker({ kind: 'files', ...mentionMatch });
       return;
     }
-
     setPicker(null);
+  };
+
+  const addWorkspaceMention = (hit: FileHit) => {
+    const kind: 'file' | 'dir' = hit.kind === 'dir' ? 'dir' : 'file';
+    const cleanPath = kind === 'dir' ? hit.path.replace(/\/+$/, '') : hit.path;
+    const cleanName = kind === 'dir' ? hit.name.replace(/\/+$/, '') : hit.name;
+    setWorkspaceMentions((current) =>
+      current.some((item) => item.kind === kind && item.path === cleanPath)
+        ? current
+        : [...current, { path: cleanPath, kind, name: cleanName, root: hit.root }],
+    );
+  };
+
+  const removeWorkspaceMention = (targetPath: string, kind: 'file' | 'dir') => {
+    setWorkspaceMentions((current) =>
+      current.filter((item) => !(item.path === targetPath && item.kind === kind)),
+    );
   };
 
   const chooseSlashCommand = (item: SlashCommandItem) => {
@@ -307,11 +337,14 @@ export function useComposerPickers({
   };
 
   const chooseFile = (hit: FileHit) => {
-    if (!picker) return;
-    const token = `@${hit.path}`;
-    insertedMentionsRef.current.add(token);
-    persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
-    setPicker(null);
+    if (picker?.kind === 'files') {
+      persistText(stripMentionTokenFromText(text, picker.start, picker.end));
+      setPicker(null);
+    } else if (mentionOpen) {
+      setMentionOpen(false);
+      setMentionQuery('');
+    }
+    addWorkspaceMention(hit);
   };
 
   const attachAutomationCandidate = (candidate: AutomationPaletteCandidate) => {
@@ -326,8 +359,9 @@ export function useComposerPickers({
       truncated: false,
       errorMessage: null,
     };
-    setAutomationChips((cur) => cur.some((c) => c.token === candidate.token) ? cur : [...cur, loadingChip]);
-    void api.resolveAutomationContext([{ kind: candidate.automationKind, targetId: candidate.targetId, token: candidate.token }])
+    setAutomationChips((cur) => (cur.some((c) => c.token === candidate.token) ? cur : [...cur, loadingChip]));
+    void api
+      .resolveAutomationContext([{ kind: candidate.automationKind, targetId: candidate.targetId, token: candidate.token }])
       .then((res) => {
         const resolved = res.items[0];
         if (!resolved) return;
@@ -345,34 +379,45 @@ export function useComposerPickers({
   };
 
   const chooseUnifiedMention = (entry: UnifiedMentionEntry) => {
-    if (!picker) return;
-    if (entry.kind === 'file') {
-      chooseFile(entry.hit);
+    if (entry.kind === 'file' || entry.kind === 'folder') {
+      chooseFile(entry.kind === 'folder' ? { ...entry.hit, kind: 'dir' } : entry.hit);
       return;
     }
     if (entry.kind === 'skill') {
       const token = `@skill:${entry.skill.id}`;
       insertedMentionsRef.current.add(token);
-      persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
+      if (picker) persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
+      else persistText(text ? `${text.trimEnd()} ${token} ` : `${token} `);
       setPicker(null);
+      setMentionOpen(false);
       return;
     }
     if (entry.kind === 'mcp') {
       const token = `@mcp:${entry.server.name}`;
       insertedMentionsRef.current.add(token);
-      persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
+      if (picker) persistText(text.slice(0, picker.start) + `${token} ` + text.slice(picker.end));
+      else persistText(text ? `${text.trimEnd()} ${token} ` : `${token} `);
       setPicker(null);
+      setMentionOpen(false);
       return;
     }
     if (entry.kind === 'automation') {
       insertedMentionsRef.current.add(entry.candidate.token);
-      persistText(text.slice(0, picker.start) + `${entry.candidate.token} ` + text.slice(picker.end));
+      if (picker) persistText(text.slice(0, picker.start) + `${entry.candidate.token} ` + text.slice(picker.end));
+      else persistText(text ? `${text.trimEnd()} ${entry.candidate.token} ` : `${entry.candidate.token} `);
       setPicker(null);
+      setMentionOpen(false);
       attachAutomationCandidate(entry.candidate);
       return;
     }
-    if (entry.kind === 'aggregate') { persistText(text.slice(0, picker.start) + text.slice(picker.end)); setPicker(null); void agg.resolveCandidate(entry.candidate); return; }
-    persistText(text.slice(0, picker.start) + text.slice(picker.end));
+    if (entry.kind === 'aggregate') {
+      if (picker) persistText(stripMentionTokenFromText(text, picker.start, picker.end));
+      setPicker(null);
+      setMentionOpen(false);
+      void agg.resolveCandidate(entry.candidate);
+      return;
+    }
+    if (picker) persistText(stripMentionTokenFromText(text, picker.start, picker.end));
     setPicker(null);
     void addCitation(entry.hit);
   };
@@ -385,7 +430,9 @@ export function useComposerPickers({
       setMentionOpen(false);
       return;
     }
+    setMentionTab('all');
     setMentionQuery('');
+    setPickerIndex(0);
     setMentionOpen(true);
   };
 
@@ -404,14 +451,7 @@ export function useComposerPickers({
       setCitations((current) =>
         current.some((entry) => entry.identityKey === result.citation.identityKey)
           ? current
-          : [
-              ...current,
-              {
-                identityKey: result.citation.identityKey,
-                hostName: hit.hostName,
-                citation: result.citation,
-              },
-            ],
+          : [...current, { identityKey: result.citation.identityKey, hostName: hit.hostName, citation: result.citation }],
       );
       setMentionOpen(false);
       setMentionQuery('');
@@ -430,21 +470,9 @@ export function useComposerPickers({
     if (event.nativeEvent.isComposing) return false;
     if (picker) {
       const count = picker.kind === 'slash' ? slashItems.length : unifiedMentionItems.length;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setPicker(null);
-        return true;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setPickerIndex((current) => (count ? (current + 1) % count : 0));
-        return true;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setPickerIndex((current) => (count ? (current - 1 + count) % count : 0));
-        return true;
-      }
+      if (event.key === 'Escape') { event.preventDefault(); setPicker(null); return true; }
+      if (event.key === 'ArrowDown') { event.preventDefault(); setPickerIndex((c) => (count ? (c + 1) % count : 0)); return true; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); setPickerIndex((c) => (count ? (c - 1 + count) % count : 0)); return true; }
       if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault();
         const clamped = Math.min(pickerIndex, Math.max(0, count - 1));
@@ -466,22 +494,17 @@ export function useComposerPickers({
     return false;
   };
 
-  const closePickers = () => {
-    setMentionOpen(false);
-    setPicker(null);
-  };
-
+  const closePickers = () => { setMentionOpen(false); setPicker(null); };
   const resetPickers = () => {
     setPicker(null);
     setCitations([]);
+    setWorkspaceMentions([]);
     setAutomationChips([]);
     setMentionOpen(false);
     insertedMentionsRef.current.clear();
   };
 
-  const suppressSlashBlock = (draft: string) =>
-    isKnownSlashDraft(draft, slashCatalog?.commands ?? []);
-
+  const suppressSlashBlock = (draft: string) => isKnownSlashDraft(draft, slashCatalog?.commands ?? []);
   const suppressNativeHandoff = (draft: string) => {
     const trimmed = draft.trimStart();
     const hasSlash = trimmed.startsWith('/');
@@ -493,40 +516,19 @@ export function useComposerPickers({
   };
 
   return {
-    picker,
-    pickerIndex,
-    slashItems,
-    slashLoading,
-    mentionTab,
-    unifiedMentionItems,
-    fileHits,
-    filesLoading,
-    citations,
-    automationChips,
-    mentionOpen,
-    mentionQuery,
-    mentionHits,
-    mentionLoading,
-    mentionError,
-    mentionBusyKey,
+    picker, pickerIndex, slashItems, slashLoading, mentionTab, unifiedMentionItems,
+    fileHits, filesLoading, citations, workspaceMentions, automationChips,
+    mentionOpen, mentionQuery, mentionHits, mentionLoading, mentionError, mentionBusyKey,
     mentionInputRef,
     hasOpenPicker: Boolean(picker || mentionOpen),
     setMentionTab: (tab) => { setMentionTab(tab); setPickerIndex(0); },
-    setMentionQuery,
-    syncPicker,
-    chooseFile,
-    chooseSlashCommand,
-    chooseUnifiedMention,
-    toggleMentionPicker,
-    addCitation,
-    removeCitation,
-    removeAutomationChip,
-    handleTextareaKeyDown,
-    suppressSlashBlock,
-    suppressNativeHandoff,
-    closePickers,
-    resetPickers,
+    setMentionQuery: (q) => { setMentionQuery(q); setPickerIndex(0); },
+    syncPicker, chooseFile, chooseSlashCommand, chooseUnifiedMention, toggleMentionPicker,
+    addCitation, removeCitation, removeWorkspaceMention, removeAutomationChip,
+    handleTextareaKeyDown, suppressSlashBlock, suppressNativeHandoff,
+    closePickers, resetPickers,
     restoreCitations: setCitations,
+    restoreWorkspaceMentions: setWorkspaceMentions,
     restoreAutomationChips: setAutomationChips,
     clearFilePicker: () => setPicker(null),
   };
@@ -549,20 +551,14 @@ export function ComposerCitationsList({
           <div className="citation-row" key={entry.identityKey}>
             <Link2 size={13} aria-hidden="true" />
             <div className="citation-main">
-              <span className="citation-title" title={entry.citation.summary.title}>
-                {view.title}
-              </span>
+              <span className="citation-title" title={entry.citation.summary.title}>{view.title}</span>
               <span className="citation-meta">
                 {view.source} · {view.snapshot}
                 {view.truncated ? ` · ${t('composer.citation.truncated')}` : ''}
               </span>
               {view.preview ? <span className="citation-preview">{view.preview}</span> : null}
             </div>
-            <IconButton
-              icon={X}
-              label={t('composer.aria.removeCitation')}
-              onClick={() => onRemove(entry.identityKey)}
-            />
+            <IconButton icon={X} label={t('composer.aria.removeCitation')} onClick={() => onRemove(entry.identityKey)} />
           </div>
         );
       })}
@@ -587,14 +583,8 @@ export function ComposerAttachmentsList({
           <span className="attachment-name" title={attachment.name || basename(attachment.path ?? '')}>
             {attachment.name || basename(attachment.path ?? '') || t('composer.attachment.image')}
           </span>
-          {attachment.bytes ? (
-            <span className="muted">{formatBytes(attachment.bytes)}</span>
-          ) : null}
-          <IconButton
-            icon={Trash2}
-            label={t('composer.aria.removeAttachment')}
-            onClick={() => onRemove(index)}
-          />
+          {attachment.bytes ? <span className="muted">{formatBytes(attachment.bytes)}</span> : null}
+          <IconButton icon={Trash2} label={t('composer.aria.removeAttachment')} onClick={() => onRemove(index)} />
         </div>
       ))}
     </div>
@@ -613,19 +603,9 @@ export async function uploadComposerAttachments(
       next.push(media);
     } catch (cause) {
       if (cause instanceof ApiError && (cause.status === 404 || cause.status === 405)) {
-        if (file.size > 5 * 1024 * 1024) {
-          throw new Error(t('composer.error.fileTooLarge', { name: file.name }));
-        }
-        next.push({
-          kind: 'image',
-          url: await fileToDataUrl(file),
-          name: file.name,
-          bytes: file.size,
-          mime: file.type,
-        });
-      } else {
-        throw cause;
-      }
+        if (file.size > 5 * 1024 * 1024) throw new Error(t('composer.error.fileTooLarge', { name: file.name }));
+        next.push({ kind: 'image', url: await fileToDataUrl(file), name: file.name, bytes: file.size, mime: file.type });
+      } else throw cause;
     }
   }
   return next;
@@ -634,8 +614,7 @@ export async function uploadComposerAttachments(
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () =>
-      reject(new Error(tNow('composer.error.readFile', { name: file.name })));
+    reader.onerror = () => reject(new Error(tNow('composer.error.readFile', { name: file.name })));
     reader.onload = () => {
       if (typeof reader.result === 'string') resolve(reader.result);
       else reject(new Error(tNow('composer.error.readFile', { name: file.name })));
@@ -650,43 +629,36 @@ export function ComposerPickers({
   pickers: ComposerPickersState;
   cwd?: string | null;
 }) {
-  const { t } = useT();
   const {
-    picker,
-    pickerIndex,
-    slashItems = [],
-    slashLoading = false,
-    mentionTab = 'all',
-    unifiedMentionItems,
-    fileHits = [],
-    filesLoading,
-    mentionOpen,
-    mentionQuery,
-    mentionHits,
-    mentionLoading,
-    mentionError,
-    mentionBusyKey,
-    mentionInputRef,
-    setMentionTab,
-    chooseFile,
-    chooseSlashCommand,
-    chooseUnifiedMention,
-    setMentionQuery,
-    closePickers,
-    addCitation,
+    picker, pickerIndex, slashItems = [], slashLoading = false,
+    mentionTab = 'all', unifiedMentionItems, fileHits = [], filesLoading,
+    mentionOpen, mentionQuery, mentionHits = [], mentionLoading, mentionError, mentionInputRef,
+    setMentionTab, chooseFile, chooseSlashCommand, chooseUnifiedMention,
+    setMentionQuery, closePickers,
   } = pickers;
   const resolvedMentionItems =
     unifiedMentionItems ??
-    (picker?.kind === 'files'
+    (picker?.kind === 'files' || mentionOpen
       ? buildUnifiedMentionEntries({
           tab: mentionTab,
-          query: picker.query,
+          query: mentionOpen ? mentionQuery : picker?.query ?? '',
           files: fileHits,
           skills: [],
           mcpServers: [],
-          sessions: [],
+          sessions: mentionHits,
         })
       : []);
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const count = resolvedMentionItems.length;
+    if (event.key === 'Escape') { event.preventDefault(); closePickers(); return; }
+    if (event.key === 'ArrowDown') { event.preventDefault(); return; }
+    if (event.key === 'Enter' && count > 0) {
+      event.preventDefault();
+      const chosen = resolvedMentionItems[Math.min(pickerIndex, count - 1)];
+      if (chosen) (chooseUnifiedMention ?? ((e) => { if (e.kind === 'file' || e.kind === 'folder') chooseFile(e.hit); }))(chosen);
+    }
+  };
 
   return (
     <>
@@ -699,93 +671,30 @@ export function ComposerPickers({
         />
       ) : null}
 
-      {picker?.kind === 'files' ? (
+      {picker?.kind === 'files' || mentionOpen ? (
         <ComposerUnifiedMentionPalette
+          id={mentionOpen ? 'composer-mention-picker' : 'composer-unified-mention-palette'}
           tab={mentionTab}
           items={resolvedMentionItems}
           activeIndex={pickerIndex}
-          loading={filesLoading}
+          loading={filesLoading || mentionLoading}
+          showSearch={mentionOpen}
+          searchQuery={mentionQuery}
+          searchInputRef={mentionInputRef}
+          error={mentionError}
+          onSearchChange={setMentionQuery}
+          onSearchKeyDown={handleSearchKeyDown}
+          onClose={mentionOpen ? closePickers : undefined}
           onSelectTab={setMentionTab ?? (() => {})}
           onChoose={
             chooseUnifiedMention ??
-            ((entry) => {
-              if (entry.kind === 'file') chooseFile(entry.hit);
-            })
+            ((entry) => { if (entry.kind === 'file' || entry.kind === 'folder') chooseFile(entry.hit); })
           }
         />
       ) : null}
 
-      {!mentionOpen && mentionError ? <div className="composer-picker-empty composer-picker-error" role="alert">{mentionError}</div> : null}
-      {mentionOpen ? (
-        <div className="composer-picker composer-picker--mention" id="composer-mention-picker">
-          <div className="composer-picker-head">
-            <Link2 size={12} aria-hidden="true" />
-            <span>{t('composer.picker.conversations')}</span>
-            {mentionLoading ? <Spinner size={10} /> : null}
-            <span className="composer-picker-head-actions">
-              <IconButton
-                icon={X}
-                label={t('composer.aria.closePicker')}
-                onClick={closePickers}
-              />
-            </span>
-          </div>
-          <div className="composer-picker-search">
-            <Search size={12} aria-hidden="true" />
-            <input
-              ref={mentionInputRef}
-              value={mentionQuery}
-              placeholder={t('composer.picker.searchConversationsHint')}
-              aria-label={t('composer.aria.searchCitation')}
-              onChange={(event) => setMentionQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  closePickers();
-                  return;
-                }
-                if (event.key === 'Enter' && mentionHits[0]) {
-                  event.preventDefault();
-                  void addCitation(mentionHits[0]);
-                }
-              }}
-            />
-          </div>
-          {mentionError ? (
-            <div className="composer-picker-empty composer-picker-error">{mentionError}</div>
-          ) : null}
-          {mentionHits.length === 0 ? (
-            <div className="composer-picker-empty">
-              {mentionLoading
-                ? t('composer.picker.searchingConversations')
-                : mentionQuery.trim()
-                  ? t('composer.picker.noMatchingConversations')
-                  : t('composer.picker.noConversations')}
-            </div>
-          ) : (
-            mentionHits.map((hit) => (
-              <button
-                type="button"
-                key={hit.identityKey}
-                className="composer-picker-item composer-picker-item--mention"
-                disabled={Boolean(mentionBusyKey)}
-                onClick={() => void addCitation(hit)}
-              >
-                <Link2 size={12} aria-hidden="true" />
-                <span className="composer-picker-label composer-picker-label--mention">
-                  {hit.title || t('composer.picker.untitled')}
-                </span>
-                <span className="composer-palette-badge" data-provider={hit.provider}>
-                  {mentionProviderLabel(hit.provider, t)}
-                </span>
-                <span className="composer-picker-path">
-                  {hit.hostName ?? hit.hostId}
-                </span>
-                {mentionBusyKey === hit.identityKey ? <Spinner size={10} /> : null}
-              </button>
-            ))
-          )}
-        </div>
+      {!mentionOpen && mentionError ? (
+        <div className="composer-picker-empty composer-picker-error" role="alert">{mentionError}</div>
       ) : null}
     </>
   );

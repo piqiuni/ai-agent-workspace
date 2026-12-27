@@ -254,3 +254,86 @@
   font-size: var(--fs-meta);
 }
 
+/* Compact inline mention chip bar rendered inside composer editors */
+.composer-mention-chip-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 2px 6px;
+}
+
+.composer-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  min-height: 22px;
+  padding: 1px 4px 1px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+}
+
+.composer-mention-chip[data-mention-chip-kind='session'] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.composer-mention-chip[data-mention-chip-kind='folder'] {
+  border-color: var(--line-accent);
+}
+
+.composer-mention-chip__icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.composer-mention-chip[data-mention-chip-kind='session'] .composer-mention-chip__icon {
+  color: var(--accent-text);
+}
+
+.composer-mention-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.composer-mention-chip__meta {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+
+.composer-mention-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.composer-mention-chip__remove:hover,
+.composer-mention-chip__remove:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-picker-head .composer-picker-close {
+  margin-left: auto;
+}
+
