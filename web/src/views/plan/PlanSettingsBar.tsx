@@ -19,6 +19,7 @@ export interface PlanSettingsBarProps {
   onSelectProject: (projectId: string) => void;
   config: ProjectPmConfig | null;
   capabilities: PmCapabilities | null;
+  detectedGithubRepo?: string | null;
   onConfigSaved: (next: ProjectPmConfig) => void;
   onReload: () => void;
   onOpenTemplates?: () => void;
@@ -37,6 +38,7 @@ export function PlanSettingsBar({
   onSelectProject,
   config,
   capabilities,
+  detectedGithubRepo = null,
   onConfigSaved,
   onReload,
   onOpenTemplates,
@@ -67,8 +69,8 @@ export function PlanSettingsBar({
     setSyncGitHubBoard(Boolean(config?.syncGitHubBoard));
   }, [config]);
 
-  const handleSave = async () => {
-    if (!projectId) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!projectId) return false;
     setSaving(true);
     setError('');
     setNotice('');
@@ -82,11 +84,36 @@ export function PlanSettingsBar({
       });
       onConfigSaved(res.config);
       setNotice(t('pm.settings.savedNotice'));
+      return true;
     } catch (cause) {
       setError(errMsg(cause, t('pm.error.save')));
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const baseMode = config?.mode ?? 'markdown';
+  const baseRepo = (config?.githubRepo ?? '').trim();
+  const baseNum =
+    config?.githubProjectNumber !== null && config?.githubProjectNumber !== undefined
+      ? String(config.githubProjectNumber)
+      : '';
+  const baseSync = Boolean(config?.syncGitHubBoard);
+  const isDirty =
+    Boolean(projectId) &&
+    (mode !== baseMode ||
+      githubRepo.trim() !== baseRepo ||
+      projectNum.trim() !== baseNum ||
+      syncGitHubBoard !== baseSync);
+
+  const handleReloadClick = async () => {
+    if (!projectId) return;
+    if (isDirty) {
+      const saved = await handleSave();
+      if (!saved) return;
+    }
+    onReload();
   };
 
   const handleBootstrap = async () => {
@@ -158,7 +185,16 @@ export function PlanSettingsBar({
           <select
             aria-label={t('pm.settings.mode')}
             value={mode}
-            onChange={(event) => setMode(event.target.value as PmMode)}
+            onChange={(event) => {
+              const nextMode = event.target.value as PmMode;
+              setMode(nextMode);
+              if (nextMode === 'github') {
+                setSyncGitHubBoard(true);
+                if (!githubRepo.trim() && detectedGithubRepo) {
+                  setGithubRepo(detectedGithubRepo);
+                }
+              }
+            }}
           >
             <option value="markdown">{t('pm.settings.modeMarkdown')}</option>
             <option value="github">{t('pm.settings.modeGitHub')}</option>
@@ -171,7 +207,7 @@ export function PlanSettingsBar({
               <span>{t('pm.settings.githubRepo')}</span>
               <input
                 type="text"
-                placeholder={t('pm.settings.githubRepoPlaceholder')}
+                placeholder={detectedGithubRepo || t('pm.settings.githubRepoPlaceholder')}
                 value={githubRepo}
                 onChange={(event) => setGithubRepo(event.target.value)}
               />
@@ -244,8 +280,8 @@ export function PlanSettingsBar({
           <button
             type="button"
             className="button button--small button--ghost"
-            disabled={!projectId}
-            onClick={onReload}
+            disabled={!projectId || saving}
+            onClick={() => void handleReloadClick()}
           >
             <RefreshCw size={12} aria-hidden="true" />
             <span>{t('pm.actions.refresh')}</span>

@@ -116,7 +116,12 @@ export function PlanView({
   const [error, setError] = useState('');
   const [resourceErrors, setResourceErrors] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<ManagedPmCatalog | null>(null);
+  const [catalogSettled, setCatalogSettled] = useState(Boolean(initialData));
   const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null);
+  const catalogRef = useRef<ManagedPmCatalog | null>(null);
+  catalogRef.current = catalog;
+  const autoSyncedProjectsRef = useRef<Set<string>>(new Set());
+  const inFlightSyncProjectRef = useRef<string | null>(null);
   const [runs, setRuns] = useState<PmRunView[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -234,11 +239,86 @@ export function PlanView({
     [t],
   );
 
+  const loadCatalog = useCallback(async () => {
+    if (initialData) return;
+    try { setCatalog(await api.pmCatalog()); }
+    catch { /* fail soft when offline or in legacy mocked environments */ }
+    finally { setCatalogSettled(true); }
+  }, [initialData]);
+  useEffect(() => { void loadCatalog(); }, [loadCatalog]);
+
+  const handleToggleSyncGitHub = useCallback(async (
+    targetProjectId: string,
+    enabled: boolean,
+    detectedRepo: string | null,
+  ) => {
+    const prevCatalog = catalogRef.current;
+    const prevConfig = config;
+    const currentProj = prevCatalog?.projects.find((entry) => entry.id === targetProjectId);
+    const repoPatch =
+      enabled && !currentProj?.githubRepo && detectedRepo ? { githubRepo: detectedRepo } : {};
+    autoSyncedProjectsRef.current.add(targetProjectId);
+    inFlightSyncProjectRef.current = targetProjectId;
+    setCatalogBusyId(targetProjectId);
+    setError('');
+    setCatalog((prev) => prev ? {
+      ...prev,
+      projects: prev.projects.map((p) => p.id === targetProjectId ? {
+        ...p,
+        mode: enabled ? 'github' : p.mode,
+        syncGitHubBoard: enabled,
+        githubRepo: enabled ? (p.githubRepo ?? detectedRepo ?? null) : p.githubRepo,
+        pmConfigured: true,
+      } : p),
+    } : prev);
+    if (targetProjectId === projectId) {
+      setConfig((prev) => prev ? {
+        ...prev,
+        mode: enabled ? 'github' : prev.mode,
+        syncGitHubBoard: enabled,
+        githubRepo: enabled ? (prev.githubRepo ?? detectedRepo ?? null) : prev.githubRepo,
+      } : prev);
+    }
+    const shouldReloadTarget = targetProjectId === projectId || enabled;
+    if (enabled && targetProjectId !== projectId) setProjectId(targetProjectId);
+    try {
+      const res = await api.updatePmConfig(targetProjectId, {
+        ...(enabled ? { mode: 'github' as const } : {}),
+        syncGitHubBoard: enabled,
+        ...repoPatch,
+      });
+      if (shouldReloadTarget) setConfig(res.config);
+      await Promise.all([
+        shouldReloadTarget ? loadProjectData(targetProjectId) : Promise.resolve(),
+        loadCatalog(),
+      ]);
+    } catch (cause) {
+      setCatalog(prevCatalog);
+      if (targetProjectId === projectId) setConfig(prevConfig);
+      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
+    } finally {
+      if (inFlightSyncProjectRef.current === targetProjectId) inFlightSyncProjectRef.current = null;
+      setCatalogBusyId(null);
+    }
+  }, [config, loadCatalog, loadProjectData, projectId, t]);
+
   useEffect(() => {
-    if (initialData || !projectId) return;
+    if (initialData || !projectId || !catalogSettled) return;
+    if (inFlightSyncProjectRef.current === projectId) return;
+    const entry = catalogRef.current?.projects.find((p) => p.id === projectId);
+    if (
+      entry &&
+      entry.pmConfigured === false &&
+      entry.detectedGithubRepo &&
+      !entry.hasSovrelDocs &&
+      !autoSyncedProjectsRef.current.has(projectId)
+    ) {
+      void handleToggleSyncGitHub(entry.id, true, entry.detectedGithubRepo);
+      return;
+    }
     void loadProjectData(projectId);
     return () => { loadGeneration.current += 1; };
-  }, [initialData, loadProjectData, projectId]);
+  }, [catalogSettled, handleToggleSyncGitHub, initialData, loadProjectData, projectId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -279,15 +359,9 @@ export function PlanView({
   const handleCreateItem = async (input: WorkItemInput) => {
     if (!projectId) return;
     setError('');
-    try {
-      await api.createPmItem(projectId, input);
-      await loadProjectData(projectId);
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
-      throw cause;
-    }
+    try { await api.createPmItem(projectId, input); await loadProjectData(projectId); }
+    catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); throw cause; }
   };
-
   const handleUpdateStatus = async (ref: string, status: WorkItemStatus) => {
     if (!projectId) return;
     setError('');
@@ -295,11 +369,8 @@ export function PlanView({
       const item = items.find(entry => entry.ref === ref);
       await api.updatePmItem(projectId, ref, { status, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
-    }
+    } catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); }
   };
-
   const handleToggleDod = async (ref: string, dodIndex: number, checked: boolean) => {
     if (!projectId) return;
     setError('');
@@ -307,51 +378,7 @@ export function PlanView({
       const item = items.find(entry => entry.ref === ref);
       await api.updatePmItem(projectId, ref, { dodIndex, dodChecked: checked, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
-    }
-  };
-
-  const loadCatalog = useCallback(async () => {
-    if (initialData) return;
-    try {
-      const next = await api.pmCatalog();
-      setCatalog(next);
-    } catch {
-      /* fail soft when offline or in legacy mocked environments */
-    }
-  }, [initialData]);
-
-  useEffect(() => {
-    void loadCatalog();
-  }, [loadCatalog]);
-
-  const handleToggleSyncGitHub = async (
-    targetProjectId: string,
-    enabled: boolean,
-    detectedRepo: string | null,
-  ) => {
-    setCatalogBusyId(targetProjectId);
-    setError('');
-    try {
-      const currentProj = catalog?.projects.find((entry) => entry.id === targetProjectId);
-      const repoPatch =
-        enabled && !currentProj?.githubRepo && detectedRepo ? { githubRepo: detectedRepo } : {};
-      const res = await api.updatePmConfig(targetProjectId, {
-        ...(enabled ? { mode: 'github' as const } : {}),
-        syncGitHubBoard: enabled,
-        ...repoPatch,
-      });
-      if (targetProjectId === projectId) {
-        setConfig(res.config);
-        void loadProjectData(targetProjectId);
-      }
-      void loadCatalog();
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
-    } finally {
-      setCatalogBusyId(null);
-    }
+    } catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); }
   };
 
   const handleBindWorkspace = async (workspace: ManagedPmCatalogWorkspace) => {
@@ -424,38 +451,20 @@ export function PlanView({
             data-plan-tab="overview" onClick={() => setTab('overview')}>
             <ClipboardList size={13} /><span>{t('pm.tabs.overview')}</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'board'}
+          <button type="button" role="tab" aria-selected={tab === 'board'}
             className={`plan-subtab${tab === 'board' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="board"
-            onClick={() => setTab('board')}
-          >
-            <Kanban size={13} aria-hidden="true" />
-            <span>{t('pm.tabs.board')}</span>
+            data-plan-tab="board" onClick={() => setTab('board')}>
+            <Kanban size={13} aria-hidden="true" /><span>{t('pm.tabs.board')}</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'phases'}
+          <button type="button" role="tab" aria-selected={tab === 'phases'}
             className={`plan-subtab${tab === 'phases' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="phases"
-            onClick={() => setTab('phases')}
-          >
-            <Layers size={13} aria-hidden="true" />
-            <span>{t('pm.tabs.phases')}</span>
+            data-plan-tab="phases" onClick={() => setTab('phases')}>
+            <Layers size={13} aria-hidden="true" /><span>{t('pm.tabs.phases')}</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'docs'}
+          <button type="button" role="tab" aria-selected={tab === 'docs'}
             className={`plan-subtab${tab === 'docs' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="docs"
-            onClick={() => setTab('docs')}
-          >
-            <FileText size={13} aria-hidden="true" />
-            <span>{t('pm.tabs.docs')}</span>
+            data-plan-tab="docs" onClick={() => setTab('docs')}>
+            <FileText size={13} aria-hidden="true" /><span>{t('pm.tabs.docs')}</span>
           </button>
         </nav>
         )}
@@ -494,6 +503,7 @@ export function PlanView({
         onSelectProject={setProjectId}
         config={config}
         capabilities={capabilities}
+        detectedGithubRepo={catalog?.projects.find((p) => p.id === projectId)?.detectedGithubRepo ?? null}
         onConfigSaved={(next) => {
           setConfig(next);
           void loadProjectData(next.projectId);
@@ -502,34 +512,16 @@ export function PlanView({
         onOpenTemplates={projectId ? () => setTemplatesOpen(true) : undefined}
         headerActions={
           <>
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              disabled={!projectId}
-              onClick={() =>
-                dispatchPmOpenIntake({ projectId, phases: phaseNames })
-              }
-              data-testid="plan-intake-btn"
-            >
-              <Sparkles size={12} aria-hidden="true" />
-              <span>{t('pm.actions.intakeChat')}</span>
+            <button type="button" className="button button--small button--ghost" disabled={!projectId}
+              onClick={() => dispatchPmOpenIntake({ projectId, phases: phaseNames })} data-testid="plan-intake-btn">
+              <Sparkles size={12} aria-hidden="true" /><span>{t('pm.actions.intakeChat')}</span>
             </button>
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              disabled={!projectId}
-              onClick={() =>
-                dispatchPmOpenPromote({
-                  projectId,
-                  githubRepo: config?.githubRepo ?? null,
-                  githubProjectNumber: config?.githubProjectNumber ?? null,
-                  phases: phaseNames,
-                })
-              }
-              data-testid="plan-promote-btn"
-            >
-              <UploadCloud size={12} aria-hidden="true" />
-              <span>{t('pm.actions.promote')}</span>
+            <button type="button" className="button button--small button--ghost" disabled={!projectId}
+              onClick={() => dispatchPmOpenPromote({
+                projectId, githubRepo: config?.githubRepo ?? null,
+                githubProjectNumber: config?.githubProjectNumber ?? null, phases: phaseNames,
+              })} data-testid="plan-promote-btn">
+              <UploadCloud size={12} aria-hidden="true" /><span>{t('pm.actions.promote')}</span>
             </button>
             {headerActions}
           </>

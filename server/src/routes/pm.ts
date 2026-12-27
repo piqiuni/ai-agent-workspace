@@ -29,7 +29,7 @@ import { previewOrBootstrapProjectPm, previewOrSyncPmSkills } from "../pm/bootst
 import { detectOwnerFileConflicts } from "../pm/conflicts.js";
 import { probeGitHubCapabilities } from "../pm/githubCapabilities.js";
 import { GitHubGhAdapter } from "../pm/githubGhAdapter.js";
-import { handlePmCatalogRequest } from "../pm/managedCatalog.js";
+import { handlePmCatalogRequest, inferLocalGithubRepoForProject } from "../pm/managedCatalog.js";
 import {
   archiveProjectDefinition,
   confirmProjectDefinitionSource,
@@ -243,16 +243,33 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
+      const existing = getOrDefaultProjectPmConfig(userId, projectId);
+      const nextMode =
+        body.mode === "github" ? "github" : body.mode === "markdown" ? "markdown" : undefined;
+      const nextSync =
+        typeof body.syncGitHubBoard === "boolean" ? body.syncGitHubBoard : undefined;
+      let nextGithubRepo =
+        typeof body.githubRepo === "string" || body.githubRepo === null
+          ? body.githubRepo
+          : undefined;
+      const effectiveMode = nextMode ?? existing.mode;
+      const effectiveSync = nextSync ?? Boolean(existing.syncGitHubBoard);
+      const effectiveRepo =
+        (nextGithubRepo !== undefined ? nextGithubRepo : existing.githubRepo)?.trim() || "";
+      if ((effectiveMode === "github" || effectiveSync) && !effectiveRepo) {
+        const inferred = inferLocalGithubRepoForProject(userId, projectId);
+        if (inferred) nextGithubRepo = inferred;
+      }
       const config = upsertProjectPmConfig(userId, projectId, {
-        mode: body.mode === "github" ? "github" : body.mode === "markdown" ? "markdown" : undefined,
+        mode: nextMode,
         mdRoot: typeof body.mdRoot === "string" ? body.mdRoot : undefined,
         roadmapPath: typeof body.roadmapPath === "string" ? body.roadmapPath : undefined,
-        githubRepo: typeof body.githubRepo === "string" || body.githubRepo === null ? body.githubRepo : undefined,
+        githubRepo: nextGithubRepo,
         githubProjectNumber:
           typeof body.githubProjectNumber === "number" || body.githubProjectNumber === null
             ? body.githubProjectNumber
             : undefined,
-        syncGitHubBoard: typeof body.syncGitHubBoard === "boolean" ? body.syncGitHubBoard : undefined,
+        syncGitHubBoard: nextSync,
         branchTemplate: typeof body.branchTemplate === "string" ? body.branchTemplate : undefined,
         worktreeRoot:
           typeof body.worktreeRoot === "string" || body.worktreeRoot === null
