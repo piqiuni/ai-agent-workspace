@@ -355,7 +355,15 @@ export function SettingsQuickPopover({
         </div>
 
         <div className="settings-quick-popover__row">
-          <span className="settings-quick-popover__label">{t('shell.settingsMenu.skin')}</span>
+          <div className="settings-quick-popover__inline-row">
+            <span className="settings-quick-popover__label">{t('shell.settingsMenu.skin')}</span>
+            <span
+              className="settings-quick-popover__active-skin"
+              data-testid="settings-quick-active-skin"
+            >
+              {t(SKIN_LABEL_KEYS[themeSkin])}
+            </span>
+          </div>
           <div
             className="settings-quick-popover__swatches"
             role="group"
@@ -521,6 +529,9 @@ export function SettingsQuickPopover({
         aria-label={t('shell.settingsMenu.sectionsHeading')}
         data-testid="settings-quick-sections"
       >
+        <div className="settings-quick-popover__section-heading" aria-hidden="true">
+          {t('shell.settingsMenu.sectionsHeading')}
+        </div>
         {LEVEL1_SHORTCUTS.map(({ id, labelKey, Icon, group, section }) => (
           <button
             key={id}

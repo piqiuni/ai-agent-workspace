@@ -709,3 +709,37 @@
   height: 100%;
   object-fit: cover;
 }
+
+/* R16: Calm composer disclosure, stronger primary generate CTA, lighter template boxes */
+.image-studio-advanced-details { border-top: 1px solid var(--line-subtle); padding-top: 4px; }
+.image-studio-advanced-summary {
+  display: flex; align-items: center; gap: 6px; padding: 6px 2px;
+  color: var(--text-soft); font-size: var(--fs-xs); font-weight: 600;
+  cursor: pointer; list-style: none; user-select: none; transition: color 120ms ease;
+}
+.image-studio-advanced-summary::-webkit-details-marker { display: none; }
+.image-studio-advanced-summary:hover { color: var(--text); }
+.image-studio-advanced-chevron { flex: none; color: var(--muted); transition: transform 140ms ease; }
+.image-studio-advanced-details[open] .image-studio-advanced-chevron { transform: rotate(180deg); }
+.image-studio-advanced-details .image-studio-advanced {
+  margin-top: 6px; padding: 10px 0 4px; border: 0; border-radius: 0; background: transparent;
+}
+.image-studio-composer .image-studio-submit {
+  width: 100%; min-height: 40px; padding: 0 16px; border-radius: var(--radius);
+  font-size: var(--fs-sm); font-weight: 650; letter-spacing: 0.01em; box-shadow: var(--shadow-card-hover);
+}
+.image-studio-composer .image-studio-composer-actions {
+  gap: 6px; padding: 12px 0 14px; border-top: 1px solid var(--line-subtle); box-shadow: none;
+}
+.image-studio-composer .image-studio-save-template-btn {
+  min-height: 30px; color: var(--muted); font-size: var(--fs-xs);
+}
+.image-studio-templates-details .image-studio-templates { padding: 10px 12px 12px; }
+.image-studio-template-card {
+  min-height: 112px; border-color: var(--line-subtle); background: var(--surface); box-shadow: none;
+}
+.image-studio-template-card:hover {
+  border-color: var(--accent-border); background: var(--surface-raised); box-shadow: var(--shadow-card);
+}
+.image-studio-ref-bar,
+.image-studio-style-analyzer { border-color: var(--line-subtle); background: var(--surface); }

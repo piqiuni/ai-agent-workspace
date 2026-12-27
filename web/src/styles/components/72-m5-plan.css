@@ -114,12 +114,13 @@
   align-items: center;
   gap: 6px;
   flex: none;
-  padding: 7px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: transparent;
   color: var(--muted);
   font-size: var(--fs-xs);
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -129,16 +130,16 @@
 }
 
 .plan-subtab--active {
-  background: var(--surface-raised);
-  border-color: var(--line);
+  background: transparent;
   color: var(--text);
+  font-weight: 600;
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 @media (max-width: 900px) {
   .plan-subtabs {
-    flex-wrap: wrap;
-    overflow-x: hidden;
+    flex-wrap: nowrap;
+    overflow-x: auto;
   }
 }
 .plan-settings-bar {

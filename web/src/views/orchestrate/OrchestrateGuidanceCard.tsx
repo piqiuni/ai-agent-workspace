@@ -16,10 +16,11 @@ export const ORCHESTRATE_GUIDANCE_STORAGE_KEY = 'sovrel.orchestrate.guidance.col
 
 function readGuidanceCollapsed(): boolean {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
-    return window.localStorage.getItem(ORCHESTRATE_GUIDANCE_STORAGE_KEY) === '1';
+    if (typeof window === 'undefined' || !window.localStorage) return true;
+    const saved = window.localStorage.getItem(ORCHESTRATE_GUIDANCE_STORAGE_KEY);
+    return saved === null ? true : saved === '1';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -160,7 +161,7 @@ export function OrchestrateGuidanceCard({
               <div className="orchestrate-starter-card__foot">
                 <button
                   type="button"
-                  className="button button--small"
+                  className="button button--small button--ghost"
                   data-orchestrate-starter-action={id}
                   onClick={() => onApplyTemplate(preset)}
                 >
@@ -188,7 +189,7 @@ export function OrchestrateGuidanceCard({
           <div className="orchestrate-starter-card__foot">
             <button
               type="button"
-              className="button button--small"
+              className="button button--small button--ghost"
               data-orchestrate-starter-action="interactive-chat"
               onClick={onOpenChatDelegation}
             >

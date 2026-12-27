@@ -509,7 +509,7 @@ export function RecapView({
           </button>
           <button
             type="button"
-            className="recap-btn"
+            className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
             data-recap-copy-btn="true"
             disabled={!selectedDoc}
             onClick={() => void handleCopyMd()}
@@ -519,7 +519,7 @@ export function RecapView({
           </button>
           <button
             type="button"
-            className="recap-btn"
+            className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
             data-recap-download-btn="true"
             disabled={!selectedDoc}
             onClick={handleDownloadMd}
@@ -631,17 +631,63 @@ export function RecapView({
             />
           ) : (
             <section className="recap-empty-card" data-recap-empty-state="true">
-              <h3 className="recap-card-title">{t('recap.view.emptyStateTitle')}</h3>
-              <p className="recap-scope-muted">{emptyStateBody}</p>
-              <button
-                type="button"
-                className="recap-btn recap-btn--primary"
-                data-recap-generate-btn="true"
-                disabled={generating}
-                onClick={() => void handleGenerate()}
-              >
-                {generating ? t('recap.view.generating') : generateLabel}
-              </button>
+              <div className="recap-empty-card__head">
+                <div className="recap-empty-card__title-row">
+                  <span className="recap-empty-card__date">{selectedKey}</span>
+                  <span className="recap-scope-badge recap-scope-badge--excluded">
+                    {statusLabel('missing')}
+                  </span>
+                </div>
+                <h3 className="recap-card-title">{t('recap.view.emptyStateTitle')}</h3>
+                <p className="recap-scope-muted">{emptyStateBody}</p>
+              </div>
+
+              <div className="recap-empty-card__coverage" aria-label={t('recap.doc.coverageHeading')}>
+                <span className="recap-empty-card__chip">
+                  {t('recap.doc.executorBadge', { provider: settings.cliProvider })}
+                </span>
+                <span className="recap-empty-card__chip">
+                  {settings.timeZone}
+                </span>
+                {hostOptions.length > 0 ? (
+                  <span className="recap-empty-card__chip">
+                    {t('recap.scope.hostCoverageHeading')} · {hostOptions.length}
+                  </span>
+                ) : (
+                  <span className="recap-empty-card__chip">
+                    {t('recap.scope.noHosts')}
+                  </span>
+                )}
+              </div>
+
+              <div className="recap-empty-card__previews" aria-hidden="true">
+                <div className="recap-empty-preview">
+                  <span className="recap-empty-preview__label">{t('recap.doc.generatedHeading')}</span>
+                  <span className="recap-empty-preview__line recap-empty-preview__line--wide" />
+                  <span className="recap-empty-preview__line recap-empty-preview__line--mid" />
+                </div>
+                <div className="recap-empty-preview">
+                  <span className="recap-empty-preview__label">{t('recap.doc.coverageHeading')}</span>
+                  <span className="recap-empty-preview__line recap-empty-preview__line--mid" />
+                </div>
+                <div className="recap-empty-preview">
+                  <span className="recap-empty-preview__label">{t('recap.doc.notesHeading')}</span>
+                  <span className="recap-empty-preview__line recap-empty-preview__line--short" />
+                </div>
+              </div>
+
+              <div className="recap-empty-card__actions">
+                <button
+                  type="button"
+                  className="recap-btn recap-btn--primary recap-btn--lg"
+                  data-recap-generate-btn="true"
+                  disabled={generating}
+                  onClick={() => void handleGenerate()}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  <span>{generating ? t('recap.view.generating') : generateLabel}</span>
+                </button>
+              </div>
             </section>
           )}
         </div>

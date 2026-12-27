@@ -272,32 +272,6 @@ export function OrchestrateView({
   return (
     <div className="activity-canvas-stack" data-testid="orchestrate-view">
       <section className="canvas-card orchestrate-hero" data-testid="orchestrate-hero">
-        <div className="orchestrate-hero__top">
-          <div className="orchestrate-hero__copy">
-            <h2 className="orchestrate-hero__title">{t('shell.orchestrate.heroTitle')}</h2>
-            <p className="orchestrate-hero__desc">{t('shell.orchestrate.subtitle')}</p>
-          </div>
-          <div className="orchestrate-hero__actions">
-            <button
-              type="button"
-              className="button button--small button--accent"
-              onClick={() => onOpenDelegationCompose()}
-            >
-              <Plus size={12} aria-hidden="true" />
-              <span>{t('shell.orchestrate.newPlan')}</span>
-            </button>
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              disabled={loading}
-              onClick={() => void loadAll()}
-            >
-              {loading ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
-              <span>{t('shell.orchestrate.refresh')}</span>
-            </button>
-          </div>
-        </div>
-
         <div className="orchestrate-hero__bar">
           <div
             className="orchestrate-tabs"
@@ -316,26 +290,62 @@ export function OrchestrateView({
                 onClick={() => setActiveTab(tab.id)}
               >
                 <span>{tab.label}</span>
-                {typeof tab.count === 'number' ? (
+                {typeof tab.count === 'number' && tab.count > 0 ? (
                   <span className="orchestrate-tabs__count">{tab.count}</span>
                 ) : null}
               </button>
             ))}
           </div>
 
-          <div className="orchestrate-hero__stats" data-testid="orchestrate-worker-stats">
-            <span className="canvas-chip">
-              {t('shell.orchestrate.workers.statTotal', { count: workerStats.total })}
-            </span>
-            <span className={`canvas-chip${workerStats.running > 0 ? ' canvas-chip--accent' : ''}`}>
-              {t('shell.orchestrate.workers.statRunning', { count: workerStats.running })}
-            </span>
-            <span className={`canvas-chip${workerStats.waiting > 0 ? ' canvas-chip--warn' : ''}`}>
-              {t('shell.orchestrate.workers.statWaiting', { count: workerStats.waiting })}
-            </span>
-            <span className={`canvas-chip${workerStats.done > 0 ? ' canvas-chip--ok' : ''}`}>
-              {t('shell.orchestrate.workers.statDone', { count: workerStats.done })}
-            </span>
+          <div className="orchestrate-hero__right">
+            <div className="orchestrate-hero__stats" data-testid="orchestrate-worker-stats">
+              {workerStats.total === 0 ? (
+                <span className="orchestrate-stat-strip__idle">
+                  {t('shell.orchestrate.workers.statTotal', { count: 0 })}
+                </span>
+              ) : (
+                <>
+                  <span className="orchestrate-stat-strip__item">
+                    {t('shell.orchestrate.workers.statTotal', { count: workerStats.total })}
+                  </span>
+                  {workerStats.running > 0 ? (
+                    <span className="orchestrate-stat-strip__item is-accent">
+                      {t('shell.orchestrate.workers.statRunning', { count: workerStats.running })}
+                    </span>
+                  ) : null}
+                  {workerStats.waiting > 0 ? (
+                    <span className="orchestrate-stat-strip__item is-warn">
+                      {t('shell.orchestrate.workers.statWaiting', { count: workerStats.waiting })}
+                    </span>
+                  ) : null}
+                  {workerStats.done > 0 ? (
+                    <span className="orchestrate-stat-strip__item is-ok">
+                      {t('shell.orchestrate.workers.statDone', { count: workerStats.done })}
+                    </span>
+                  ) : null}
+                </>
+              )}
+            </div>
+
+            <div className="orchestrate-hero__actions">
+              <button
+                type="button"
+                className="button button--small button--accent"
+                onClick={() => onOpenDelegationCompose()}
+              >
+                <Plus size={12} aria-hidden="true" />
+                <span>{t('shell.orchestrate.newPlan')}</span>
+              </button>
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                disabled={loading}
+                onClick={() => void loadAll()}
+              >
+                {loading ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
+                <span>{t('shell.orchestrate.refresh')}</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>

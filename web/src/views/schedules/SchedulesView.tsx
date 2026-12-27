@@ -296,7 +296,7 @@ export function SchedulesView({
           </button>
           <button
             type="button"
-            className="button button--ghost button--small"
+            className="button button--ghost button--small schedules-head__import-btn"
             data-schedules-import-toggle="true"
             disabled={importing || (!importOpen && !importHosts.length)}
             aria-expanded={importOpen}
@@ -314,7 +314,7 @@ export function SchedulesView({
           </button>
           <button
             type="button"
-            className="button button--accent button--small"
+            className="button button--accent button--small schedules-head__create-btn"
             data-schedules-create="true"
             disabled={loading || importing || !hosts.some(h => h.enabled !== false)}
             onClick={() => {

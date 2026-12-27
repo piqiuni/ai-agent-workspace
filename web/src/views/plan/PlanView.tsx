@@ -492,14 +492,14 @@ export function PlanView({
           {!projects.length ? <option value="">{t('pm.settings.noProjects')}</option> :
             projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select></label>
-        <button type="button" disabled={!onOpenInbox} onClick={onOpenInbox}><Inbox size={14} />{t('pm.workbench.approvals')}</button>
-        <button type="button" disabled={!projectId} aria-expanded={inboxOpen}
+        <button type="button" className="button button--small button--ghost" disabled={!onOpenInbox} onClick={onOpenInbox}><Inbox size={14} />{t('pm.workbench.approvals')}</button>
+        <button type="button" className="button button--small button--ghost" disabled={!projectId} aria-expanded={inboxOpen}
           onClick={() => setInboxOpen(value => !value)}><FileText size={14} />{t('pm.workbench.drafts')}</button>
-        <button type="button" disabled={!onSelectActivity}
+        <button type="button" className="button button--small button--ghost" disabled={!onSelectActivity}
           onClick={() => onSelectActivity?.('sessions')}><MessageSquare size={14} />{t('pm.workbench.sessions')}</button>
-        <button type="button" aria-expanded={settingsOpen}
+        <button type="button" className="button button--small button--ghost" aria-expanded={settingsOpen}
           onClick={() => setSettingsOpen(value => !value)}><Settings size={14} />{t('pm.workbench.settings')}</button>
-        <button type="button" disabled={!projectId || loading}
+        <button type="button" className="button button--small button--ghost" disabled={!projectId || loading}
           onClick={() => void loadProjectData(projectId)}><RefreshCw size={14} />{t('pm.actions.refresh')}</button>
       </div>
       <div hidden={!settingsOpen}><PlanSettingsBar

@@ -15,7 +15,7 @@
 
 .settings-group-sublabel {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.3;
   white-space: normal;
@@ -89,7 +89,7 @@
   border-radius: var(--radius-pill);
   background: var(--surface-raised);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.35;
 }
@@ -125,16 +125,97 @@
   margin: 0;
 }
 
+/* Round 15: Compact Linear-style Orchestrate toolbar & quiet guidance disclosure */
+.orchestrate-hero {
+  padding: 8px 12px;
+  gap: 0;
+  border-color: var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+.orchestrate-hero__bar {
+  padding-top: 0;
+  border-top: 0;
+  gap: 8px 12px;
+}
+
+.orchestrate-hero__right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.orchestrate-tabs {
+  padding: 2px;
+  gap: 2px;
+  border-color: var(--line-subtle);
+  background: var(--surface);
+}
+
+.orchestrate-tabs__btn {
+  min-height: 26px;
+  padding: 3px 9px;
+}
+
+.orchestrate-tabs__btn.is-active {
+  border-color: transparent;
+  background: var(--surface-selected);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.orchestrate-tabs__count {
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrate-hero__stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+
+.orchestrate-stat-strip__idle,
+.orchestrate-stat-strip__item {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.orchestrate-stat-strip__item.is-accent {
+  color: var(--accent-strong);
+}
+
+.orchestrate-stat-strip__item.is-warn {
+  color: var(--warn-text);
+}
+
+.orchestrate-stat-strip__item.is-ok {
+  color: var(--ok-text);
+}
+
 /* Orchestrate Center calm guidance banner + quick starter templates */
 .orchestrate-guidance {
-  gap: 12px;
-  border-color: var(--line-strong);
-  background: var(--surface-raised);
+  gap: 10px;
+  border-color: var(--line-subtle);
+  background: var(--surface-recessed);
+  padding: 10px 12px;
 }
 
 .orchestrate-guidance.is-collapsed {
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding: 6px 12px;
 }
 
 .orchestrate-guidance__toggle {
@@ -144,20 +225,20 @@
 
 .orchestrate-guidance__head {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
 .orchestrate-guidance__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
   flex: none;
 }
 
@@ -202,8 +283,8 @@
 }
 
 .orchestrate-starter-card--chat {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
 }
 
 .orchestrate-starter-card__head {

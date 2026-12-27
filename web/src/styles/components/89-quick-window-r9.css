@@ -70,37 +70,74 @@
 }
 
 /* Input surface uses the standard focus ring token */
+.quick-compose__editor {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
 .quick-compose__editor:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px var(--focus-soft);
+  box-shadow: 0 0 0 2px var(--focus-soft), var(--shadow-card);
 }
 
 /* Toolbar grouping: left merged chip group, right icon group + send */
+.quick-compose__toolbar--single-row {
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.quick-compose__toolbar-left {
+  gap: 8px;
+}
+
+.quick-compose__toolbar-right {
+  gap: 6px;
+}
+
 .quick-compose__chip-group {
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
   overflow: hidden;
 }
 
 .quick-compose .quick-compose__chip-group .composer-chip {
   border: 0;
   border-radius: 0;
+  background: transparent;
 }
 
 .quick-compose .quick-compose__chip-group .composer-chip + .composer-chip {
   border-left: 1px solid var(--line-subtle);
 }
 
+.quick-compose__toolbar-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--line-subtle);
+}
+
 .quick-compose__icon-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 6px;
-  margin-right: 2px;
-  border-right: 1px solid var(--line-subtle);
+  gap: 4px;
+  padding-right: 10px;
+  margin-right: 4px;
+  border-right: 1px solid var(--line);
+}
+
+.quick-compose .quick-compose__send-btn:not(:disabled) {
+  box-shadow: var(--shadow-card);
 }
 
 /* Disabled send must stay visible */

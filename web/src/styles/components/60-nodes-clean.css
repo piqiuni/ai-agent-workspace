@@ -6,15 +6,16 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
+  gap: 6px;
+  min-height: 36px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   background: var(--surface-recessed);
 }
 
 .nodes-telemetry-bar--compact {
-  padding: 2px 8px;
+  padding: 3px 8px;
   gap: 6px;
 }
 
@@ -26,19 +27,33 @@
 }
 
 .nodes-telemetry-bar__label {
-  color: var(--muted);
-  font-size: var(--fs-xs);
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
   white-space: nowrap;
 }
 
 .nodes-telemetry-bar__select {
-  height: 26px;
+  height: 28px;
+  min-height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+.nodes-telemetry-bar .button,
+.nodes-telemetry-bar__pause,
+.nodes-telemetry-metrics-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  min-height: 28px;
+  padding-block: 0;
+  line-height: 1;
 }
 
 .nodes-telemetry-bar__select:focus-visible {
@@ -113,7 +128,8 @@
   white-space: nowrap;
   color: var(--text);
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 .nodes-host-card--clean .nodes-host-card__kind,
@@ -126,6 +142,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
   line-height: 1.25;
 }
 
@@ -147,8 +165,13 @@
 }
 
 .nodes-clean-head__icons .icon-button {
-  width: 27px;
-  height: 27px;
+  width: 26px;
+  height: 26px;
+  color: var(--faint);
+}
+
+.nodes-clean-head__icons .icon-button:hover {
+  color: var(--text);
 }
 
 .nodes-host-probe-line {
@@ -226,26 +249,26 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  grid-auto-rows: minmax(112px, auto);
-  gap: 8px;
+  grid-auto-rows: minmax(98px, auto);
+  gap: 7px;
 }
 
 .nodes-clean-metrics .nodes-clean-metric {
   display: grid;
-  grid-template-rows: minmax(20px, auto) 5px minmax(0, 1fr);
+  grid-template-rows: minmax(18px, auto) 4px minmax(0, 1fr);
   align-content: start;
-  min-height: 112px;
+  min-height: 98px;
   min-width: 0;
-  gap: 5px;
-  padding: 8px 10px;
-  border: 0;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-recessed);
 }
 
 .nodes-clean-metrics .nodes-clean-metric--gpu-thermals {
-  grid-template-rows: minmax(20px, auto) 5px minmax(0, 1fr) auto;
-  gap: 3px;
+  grid-template-rows: minmax(18px, auto) 4px minmax(0, 1fr) auto;
+  gap: 4px;
 }
 
 .nodes-clean-metrics .nodes-clean-metric--network {
@@ -253,7 +276,7 @@
 }
 
 .nodes-clean-metrics .nodes-clean-metric--network-traffic {
-  grid-template-rows: minmax(20px, auto) 5px auto minmax(0, 1fr);
+  grid-template-rows: minmax(18px, auto) 4px auto minmax(0, 1fr);
 }
 
 .nodes-clean-metric .nodes-metric__head {
@@ -262,7 +285,7 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  min-height: 20px;
+  min-height: 18px;
   height: auto;
 }
 
@@ -272,9 +295,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
 }
 
 .nodes-clean-metric .nodes-metric__value {
@@ -299,7 +322,7 @@
 
 .nodes-clean-metric .nodes-metric__bar {
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: var(--radius-pill);
   background: var(--meter-track);
   overflow: hidden;

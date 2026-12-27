@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BookmarkPlus, ChevronDown, ChevronUp, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import './registerCatalogs';
@@ -257,7 +257,6 @@ export function ImageStudioComposer({
   onOpenSettings,
 }: ImageStudioComposerProps) {
   const { t } = useT();
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const styleReqSeqRef = React.useRef(0);
   const [pendingStyleReq, setPendingStyleReq] = React.useState<PendingStyleAnalyzeRequest | null>(
     null,
@@ -315,9 +314,6 @@ export function ImageStudioComposer({
       <div className="image-studio-composer-head">
         <div>
           <h3 className="image-studio-panel-title">{t('imageStudio.composer.heading')}</h3>
-          <p className="image-studio-panel-subtitle">
-            {t('imageStudio.composer.headingHint')}
-          </p>
         </div>
       </div>
 
@@ -407,67 +403,6 @@ export function ImageStudioComposer({
         />
       </label>
 
-      <ImageStudioRefImagesBar
-        items={draft.referenceImages ?? []}
-        unsupported={draft.provider === 'gemini-imagen'}
-        onAddFiles={(files) => void attachReferenceFiles(files)}
-        onRemove={(idx) =>
-          onChange({
-            ...draft,
-            referenceImages: (draft.referenceImages ?? []).filter((_, i) => i !== idx),
-          })
-        }
-        onAnalyzeStyle={(image) => {
-          styleReqSeqRef.current += 1;
-          setPendingStyleReq({ key: styleReqSeqRef.current, image });
-        }}
-      />
-
-      <ImageStudioStyleAnalyzer
-        provider={draft.provider}
-        stylePrompt={draft.stylePrompt ?? ''}
-        thumbnailDataUrl={draft.styleThumbnailDataUrl}
-        referenceImages={draft.referenceImages ?? []}
-        pendingRequest={pendingStyleReq}
-        onStylePromptChange={(stylePrompt) => onChange({ ...draft, stylePrompt })}
-        onThumbnailChange={(styleThumbnailDataUrl) =>
-          onChange({ ...draft, styleThumbnailDataUrl })
-        }
-        onApplyAnalysis={(patch) =>
-          onChange({
-            ...draft,
-            stylePrompt: patch.stylePrompt,
-            styleThumbnailDataUrl: patch.thumbnailDataUrl,
-            ...(patch.suggestedStylePreset ? { style: patch.suggestedStylePreset } : {}),
-          })
-        }
-        onToggleBindReference={(image, bound) => {
-          const current = draft.referenceImages ?? [];
-          if (bound) {
-            if (current.some((entry) => entry.dataUrl === image.dataUrl)) return;
-            if (current.length >= MAX_REF_IMAGES) return;
-            onChange({ ...draft, referenceImages: [...current, image] });
-          } else {
-            onChange({
-              ...draft,
-              referenceImages: current.filter((entry) => entry.dataUrl !== image.dataUrl),
-            });
-          }
-        }}
-        onSaveAsStyleTemplate={onSaveAsTemplate}
-        onOpenSettings={onOpenSettings}
-      />
-
-      <label className="image-studio-field">
-        <span>{t('imageStudio.composer.negativePrompt')}</span>
-        <textarea
-          rows={2}
-          value={draft.negativePrompt}
-          placeholder={t('imageStudio.composer.negativePlaceholder')}
-          onChange={(e) => onChange({ ...draft, negativePrompt: e.target.value })}
-        />
-      </label>
-
       <div className="image-studio-row">
         <label className="image-studio-field">
           <span>{t('imageStudio.composer.size')}</span>
@@ -534,81 +469,137 @@ export function ImageStudioComposer({
         </label>
       ) : null}
 
-      <div className="image-studio-row">
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.quality')}</span>
-          <select
-            value={draft.quality}
-            onChange={(e) =>
-              onChange({ ...draft, quality: e.target.value as ImageStudioQuality })
-            }
-          >
-            <option value="auto">{t('imageStudio.quality.auto')}</option>
-            <option value="standard">{t('imageStudio.quality.standard')}</option>
-            <option value="hd">{t('imageStudio.quality.hd')}</option>
-            <option value="low">{t('imageStudio.quality.low')}</option>
-            <option value="medium">{t('imageStudio.quality.medium')}</option>
-            <option value="high">{t('imageStudio.quality.high')}</option>
-          </select>
-        </label>
+      <details className="image-studio-advanced-details" data-image-studio-advanced="true">
+        <summary className="image-studio-advanced-summary">
+          <ChevronDown size={13} className="image-studio-advanced-chevron" aria-hidden="true" />
+          <span>{t('imageStudio.composer.advancedShow')}</span>
+        </summary>
 
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.style')}</span>
-          <select
-            value={draft.style}
-            onChange={(e) => onChange({ ...draft, style: e.target.value })}
-          >
-            <option value="">{t('imageStudio.composer.styleDefault')}</option>
-            <option value="vivid">{t('imageStudio.composer.styleVivid')}</option>
-            <option value="natural">{t('imageStudio.composer.styleNatural')}</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="image-studio-row">
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.count')}</span>
-          <select
-            value={String(draft.n)}
-            onChange={(e) => onChange({ ...draft, n: Number(e.target.value) })}
-          >
-            {[1, 2, 3, 4].map((count) => (
-              <option key={count} value={String(count)}>
-                {count}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.seed')}</span>
-          <input
-            type="number"
-            min={0}
-            max={2147483647}
-            value={draft.seed}
-            placeholder={t('imageStudio.composer.seedPlaceholder')}
-            onChange={(e) => onChange({ ...draft, seed: e.target.value })}
-          />
-        </label>
-      </div>
-
-      <button
-        type="button"
-        className="button button--ghost button--small image-studio-advanced-toggle"
-        aria-expanded={advancedOpen}
-        onClick={() => setAdvancedOpen((open) => !open)}
-      >
-        {advancedOpen ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-        <span>
-          {advancedOpen
-            ? t('imageStudio.composer.advancedHide')
-            : t('imageStudio.composer.advancedShow')}
-        </span>
-      </button>
-
-      {advancedOpen ? (
         <div className="image-studio-advanced">
+          <p className="image-studio-panel-subtitle">
+            {t('imageStudio.composer.headingHint')}
+          </p>
+
+          <label className="image-studio-field">
+            <span>{t('imageStudio.composer.negativePrompt')}</span>
+            <textarea
+              rows={2}
+              value={draft.negativePrompt}
+              placeholder={t('imageStudio.composer.negativePlaceholder')}
+              onChange={(e) => onChange({ ...draft, negativePrompt: e.target.value })}
+            />
+          </label>
+
+          <ImageStudioRefImagesBar
+            items={draft.referenceImages ?? []}
+            unsupported={draft.provider === 'gemini-imagen'}
+            onAddFiles={(files) => void attachReferenceFiles(files)}
+            onRemove={(idx) =>
+              onChange({
+                ...draft,
+                referenceImages: (draft.referenceImages ?? []).filter((_, i) => i !== idx),
+              })
+            }
+            onAnalyzeStyle={(image) => {
+              styleReqSeqRef.current += 1;
+              setPendingStyleReq({ key: styleReqSeqRef.current, image });
+            }}
+          />
+
+          <ImageStudioStyleAnalyzer
+            provider={draft.provider}
+            stylePrompt={draft.stylePrompt ?? ''}
+            thumbnailDataUrl={draft.styleThumbnailDataUrl}
+            referenceImages={draft.referenceImages ?? []}
+            pendingRequest={pendingStyleReq}
+            onStylePromptChange={(stylePrompt) => onChange({ ...draft, stylePrompt })}
+            onThumbnailChange={(styleThumbnailDataUrl) =>
+              onChange({ ...draft, styleThumbnailDataUrl })
+            }
+            onApplyAnalysis={(patch) =>
+              onChange({
+                ...draft,
+                stylePrompt: patch.stylePrompt,
+                styleThumbnailDataUrl: patch.thumbnailDataUrl,
+                ...(patch.suggestedStylePreset ? { style: patch.suggestedStylePreset } : {}),
+              })
+            }
+            onToggleBindReference={(image, bound) => {
+              const current = draft.referenceImages ?? [];
+              if (bound) {
+                if (current.some((entry) => entry.dataUrl === image.dataUrl)) return;
+                if (current.length >= MAX_REF_IMAGES) return;
+                onChange({ ...draft, referenceImages: [...current, image] });
+              } else {
+                onChange({
+                  ...draft,
+                  referenceImages: current.filter((entry) => entry.dataUrl !== image.dataUrl),
+                });
+              }
+            }}
+            onSaveAsStyleTemplate={onSaveAsTemplate}
+            onOpenSettings={onOpenSettings}
+          />
+
+          <div className="image-studio-row">
+            <label className="image-studio-field">
+              <span>{t('imageStudio.composer.quality')}</span>
+              <select
+                value={draft.quality}
+                onChange={(e) =>
+                  onChange({ ...draft, quality: e.target.value as ImageStudioQuality })
+                }
+              >
+                <option value="auto">{t('imageStudio.quality.auto')}</option>
+                <option value="standard">{t('imageStudio.quality.standard')}</option>
+                <option value="hd">{t('imageStudio.quality.hd')}</option>
+                <option value="low">{t('imageStudio.quality.low')}</option>
+                <option value="medium">{t('imageStudio.quality.medium')}</option>
+                <option value="high">{t('imageStudio.quality.high')}</option>
+              </select>
+            </label>
+
+            <label className="image-studio-field">
+              <span>{t('imageStudio.composer.style')}</span>
+              <select
+                value={draft.style}
+                onChange={(e) => onChange({ ...draft, style: e.target.value })}
+              >
+                <option value="">{t('imageStudio.composer.styleDefault')}</option>
+                <option value="vivid">{t('imageStudio.composer.styleVivid')}</option>
+                <option value="natural">{t('imageStudio.composer.styleNatural')}</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="image-studio-row">
+            <label className="image-studio-field">
+              <span>{t('imageStudio.composer.count')}</span>
+              <select
+                value={String(draft.n)}
+                onChange={(e) => onChange({ ...draft, n: Number(e.target.value) })}
+              >
+                {[1, 2, 3, 4].map((count) => (
+                  <option key={count} value={String(count)}>
+                    {count}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="image-studio-field">
+              <span>{t('imageStudio.composer.seed')}</span>
+              <input
+                type="number"
+                min={0}
+                max={2147483647}
+                value={draft.seed}
+                placeholder={t('imageStudio.composer.seedPlaceholder')}
+                onChange={(e) => onChange({ ...draft, seed: e.target.value })}
+              />
+            </label>
+          </div>
+
           <label className="image-studio-field">
             <span>{t('imageStudio.composer.responseFormat')}</span>
             <select
@@ -665,7 +656,7 @@ export function ImageStudioComposer({
             </span>
           </label>
         </div>
-      ) : null}
+      </details>
 
       {error ? (
         <div className="image-studio-error image-studio-error--action" role="alert">

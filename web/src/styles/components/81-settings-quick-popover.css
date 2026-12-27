@@ -6,9 +6,9 @@
   z-index: 1090;
   display: flex;
   flex-direction: column;
-  width: min(272px, calc(100vw - 16px));
+  width: min(296px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
-  padding: 6px;
+  padding: 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-elevated);
@@ -41,9 +41,26 @@
 }
 
 .settings-quick-popover__label {
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
   font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.settings-quick-popover__active-skin {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.settings-quick-popover__section-heading {
+  padding: 4px 8px 2px;
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
   line-height: 1.25;
 }
 
@@ -75,7 +92,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -117,17 +134,20 @@
   border-radius: var(--radius-pill);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: transform var(--motion-fast), box-shadow var(--motion-fast);
 }
 
 .settings-quick-popover__swatch:hover {
   box-shadow: inset 0 0 0 1px var(--text);
+  transform: scale(1.06);
 }
 
 .settings-quick-popover__swatch.is-active {
   box-shadow:
     inset 0 0 0 1px var(--line-strong),
     0 0 0 2px var(--surface-elevated),
-    0 0 0 3.5px var(--accent);
+    0 0 0 4px var(--accent);
+  transform: scale(1.06);
 }
 
 .settings-quick-popover__swatch--sovrel-cyan {
@@ -184,7 +204,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
 }
@@ -203,7 +223,7 @@
   min-width: 38px;
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -211,7 +231,7 @@
 
 .settings-quick-popover__sep {
   height: 1px;
-  margin: 4px 2px;
+  margin: 6px 4px;
   background: var(--line);
   flex: none;
 }
@@ -233,7 +253,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.25;
   text-align: left;
 }
@@ -270,7 +290,7 @@
   background: var(--surface-recessed);
   color: var(--muted);
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   line-height: 1.2;
 }
 
@@ -278,6 +298,6 @@
   flex: none;
   color: var(--faint);
   font-family: var(--mono-font);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
 }

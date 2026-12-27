@@ -445,6 +445,8 @@ export function QuickWindowComposerBar({
           ) : null}
         </div>
 
+        <span className="quick-compose__toolbar-sep" aria-hidden="true" />
+
         <div className="quick-compose__toolbar-right">
           <div className="quick-compose__icon-group" role="group" aria-label={t('quickWindow.composer.toolsGroup')}>
           {pickers ? (
