@@ -8,7 +8,11 @@ import {
   IMAGE_ASPECT_RATIO_PRESETS,
   IMAGE_SIZE_PRESETS,
 } from './ImageStudioComposer';
-import type { CustomImageStudioTemplateInput } from './imageStudioCustomTemplates';
+import {
+  IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS,
+  isValidTemplateThumbnailDataUrl,
+  type CustomImageStudioTemplateInput,
+} from './imageStudioCustomTemplates';
 
 export interface ImageStudioTemplateModalProps {
   open: boolean;
@@ -76,8 +80,8 @@ export function ImageStudioTemplateModal({
       setError(t('imageStudio.templates.validation.nameRequired'));
       return;
     }
-    if (!form.prompt.trim()) {
-      setError(t('imageStudio.templates.validation.promptRequired'));
+    if (!form.prompt.trim() && !form.stylePrompt?.trim()) {
+      setError(t('imageStudio.templates.validation.promptOrStyleRequired'));
       return;
     }
     setError('');
@@ -158,6 +162,22 @@ export function ImageStudioTemplateModal({
             />
           </label>
 
+          {isValidTemplateThumbnailDataUrl(form.thumbnailDataUrl) ? (
+            <div className="image-studio-template-modal-thumb">
+              <img src={form.thumbnailDataUrl} alt={t('imageStudio.templates.thumbnailLabel')} />
+              <div>
+                <span>{t('imageStudio.templates.thumbnailLabel')}</span>
+                <button
+                  type="button"
+                  className="button button--ghost button--small"
+                  onClick={() => setForm({ ...form, thumbnailDataUrl: undefined })}
+                >
+                  {t('imageStudio.templates.thumbnailRemove')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <label className="image-studio-field">
             <span>{t('imageStudio.composer.prompt')}</span>
             <textarea
@@ -167,6 +187,21 @@ export function ImageStudioTemplateModal({
               placeholder={t('imageStudio.composer.promptPlaceholder')}
               onChange={(e) => setForm({ ...form, prompt: e.target.value })}
             />
+          </label>
+
+          <label className="image-studio-field">
+            <span>{t('imageStudio.templates.fieldStylePrompt')}</span>
+            <textarea
+              rows={3}
+              maxLength={IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS}
+              data-image-studio-template-style-prompt-input="true"
+              value={form.stylePrompt ?? ''}
+              placeholder={t('imageStudio.templates.fieldStylePromptPlaceholder')}
+              onChange={(e) => setForm({ ...form, stylePrompt: e.target.value })}
+            />
+            <span className="image-studio-field-hint">
+              {t('imageStudio.templates.fieldStylePromptHint')}
+            </span>
           </label>
 
           <label className="image-studio-field">

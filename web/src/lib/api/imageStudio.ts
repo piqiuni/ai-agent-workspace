@@ -14,6 +14,8 @@ import type {
   ImageStudioSafeModelEndpoint,
   ImageStudioSettingsPublic,
   ImageStudioSettingsUpdateRequest,
+  ImageStudioStyleAnalysisRequest,
+  ImageStudioStyleAnalysisResult,
 } from './types/imageStudio';
 
 export const imageStudioApi = {
@@ -34,6 +36,14 @@ export const imageStudioApi = {
     body: ImageStudioGenerateRequest,
   ): Promise<ImageStudioGenerateResponse> =>
     request('/image-studio/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  analyzeImageStyle: (
+    body: ImageStudioStyleAnalysisRequest,
+  ): Promise<ImageStudioStyleAnalysisResult> =>
+    request('/image-studio/analyze-style', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

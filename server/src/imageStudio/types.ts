@@ -217,6 +217,7 @@ export const IMAGE_STUDIO_DEFAULT_PARAMS: Readonly<ImageStudioDefaults> = Object
 
 export const IMAGE_STUDIO_MAX_PROMPT_CHARS = 4000;
 export const IMAGE_STUDIO_MAX_NEGATIVE_PROMPT_CHARS = 2000;
+export const IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS = 2000;
 export const IMAGE_STUDIO_MAX_CATEGORY_CHARS = 64;
 export const IMAGE_STUDIO_MAX_COUNT = 4;
 export const IMAGE_STUDIO_MAX_REF_IMAGES = 4;
@@ -224,6 +225,37 @@ export const IMAGE_STUDIO_MAX_REF_TOTAL_BYTES = 4 * 1024 * 1024;
 export const IMAGE_STUDIO_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export const IMAGE_STUDIO_REQUEST_TIMEOUT_MS = 60_000;
 export const IMAGE_STUDIO_MAX_REDIRECTS = 3;
+
+export type ImageStudioSuggestedStylePreset = "vivid" | "natural" | "";
+
+export interface ImageStudioStyleAnalysisInput {
+  image: ImageStudioReferenceImageInput;
+  endpointId?: string | null;
+  model?: string | null;
+  provider?: ImageStudioProviderId;
+  locale?: string;
+}
+
+export interface ImageStudioStyleAnalysisSource {
+  kind: "direct-model" | "image-provider";
+  provider: string;
+  model: string;
+  endpointId?: string;
+}
+
+export interface ImageStudioStyleAnalysisResult {
+  styleName: string;
+  summary: string;
+  medium: string;
+  palette: string;
+  lighting: string;
+  composition: string;
+  texture: string;
+  stylePrompt: string;
+  negativePrompt: string;
+  suggestedStylePreset: ImageStudioSuggestedStylePreset;
+  source: ImageStudioStyleAnalysisSource;
+}
 
 export const IMAGE_STUDIO_ALLOWED_EXTRA_KEYS = new Set<string>([
   "background",

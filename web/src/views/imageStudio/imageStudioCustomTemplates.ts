@@ -15,6 +15,9 @@ const VALID_QUALITIES = new Set<ImageStudioQuality>([
 ]);
 
 const MAX_CUSTOM_TEMPLATES = 100;
+export const IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS = 2000;
+export const IMAGE_STUDIO_MAX_THUMBNAIL_CHARS = 24_000;
+const THUMBNAIL_DATA_URL_RE = /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=\s]+$/i;
 
 export interface CustomImageStudioTemplate {
   id: string;
@@ -24,6 +27,8 @@ export interface CustomImageStudioTemplate {
   category: string;
   prompt: string;
   negativePrompt: string;
+  stylePrompt?: string;
+  thumbnailDataUrl?: string;
   quality?: ImageStudioQuality;
   style?: string;
   aspectRatio?: string;
@@ -38,6 +43,8 @@ export interface CustomImageStudioTemplateInput {
   category?: string;
   prompt: string;
   negativePrompt?: string;
+  stylePrompt?: string;
+  thumbnailDataUrl?: string;
   quality?: ImageStudioQuality | '';
   style?: string;
   includeAspectRatio?: boolean;
@@ -50,6 +57,16 @@ interface StoredCustomTemplatesV1 {
   templates: CustomImageStudioTemplate[];
 }
 
+export function isValidTemplateThumbnailDataUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= IMAGE_STUDIO_MAX_THUMBNAIL_CHARS &&
+    THUMBNAIL_DATA_URL_RE.test(trimmed)
+  );
+}
+
 export function isCustomImageStudioTemplate(
   value: unknown,
 ): value is CustomImageStudioTemplate {
@@ -59,13 +76,20 @@ export function isCustomImageStudioTemplate(
     (value as { kind?: unknown }).kind === 'custom' &&
     typeof (value as { id?: unknown }).id === 'string' &&
     typeof (value as { name?: unknown }).name === 'string' &&
-    typeof (value as { prompt?: unknown }).prompt === 'string'
+    (typeof (value as { prompt?: unknown }).prompt === 'string' ||
+      typeof (value as { stylePrompt?: unknown }).stylePrompt === 'string')
   );
 }
 
 function cleanText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   return raw.trim().slice(0, maxLen);
+}
+
+function cleanThumbnailDataUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return isValidTemplateThumbnailDataUrl(trimmed) ? trimmed : undefined;
 }
 
 function cleanQuality(raw: unknown): ImageStudioQuality | undefined {
@@ -81,11 +105,13 @@ function normalizeCustomTemplate(raw: unknown): CustomImageStudioTemplate | null
   const id = cleanText(obj.id, 120);
   const name = cleanText(obj.name, 80);
   const prompt = cleanText(obj.prompt, 4000);
-  if (!id || !name || !prompt) return null;
+  const stylePrompt = cleanText(obj.stylePrompt, IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS);
+  if (!id || !name || (!prompt && !stylePrompt)) return null;
 
   const description = cleanText(obj.description, 240);
   const category = cleanText(obj.category, 60);
   const negativePrompt = cleanText(obj.negativePrompt, 2000);
+  const thumbnailDataUrl = cleanThumbnailDataUrl(obj.thumbnailDataUrl);
   const quality = cleanQuality(obj.quality);
   const style = typeof obj.style === 'string' ? cleanText(obj.style, 40) : undefined;
   const aspectRatio = cleanText(obj.aspectRatio, 24) || undefined;
@@ -103,6 +129,8 @@ function normalizeCustomTemplate(raw: unknown): CustomImageStudioTemplate | null
     category,
     prompt,
     negativePrompt,
+    ...(stylePrompt ? { stylePrompt } : {}),
+    ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     ...(quality ? { quality } : {}),
     ...(style !== undefined && style !== '' ? { style } : {}),
     ...(aspectRatio ? { aspectRatio } : {}),
@@ -177,6 +205,8 @@ export function createCustomImageTemplate(
 ): CustomImageStudioTemplate {
   const randomSuffix = Math.random().toString(36).slice(2, 8);
   const includeRatio = Boolean(input.includeAspectRatio);
+  const stylePrompt = cleanText(input.stylePrompt, IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS);
+  const thumbnailDataUrl = cleanThumbnailDataUrl(input.thumbnailDataUrl);
   const quality = cleanQuality(input.quality);
   const style = cleanText(input.style, 40);
   const aspectRatio = includeRatio ? cleanText(input.aspectRatio, 24) : '';
@@ -190,6 +220,8 @@ export function createCustomImageTemplate(
     category: cleanText(input.category, 60),
     prompt: cleanText(input.prompt, 4000),
     negativePrompt: cleanText(input.negativePrompt, 2000),
+    ...(stylePrompt ? { stylePrompt } : {}),
+    ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     ...(quality ? { quality } : {}),
     ...(style ? { style } : {}),
     ...(aspectRatio ? { aspectRatio } : {}),
@@ -205,6 +237,8 @@ export function updateCustomImageTemplate(
   now = Date.now(),
 ): CustomImageStudioTemplate {
   const includeRatio = Boolean(input.includeAspectRatio);
+  const stylePrompt = cleanText(input.stylePrompt, IMAGE_STUDIO_MAX_STYLE_PROMPT_CHARS);
+  const thumbnailDataUrl = cleanThumbnailDataUrl(input.thumbnailDataUrl);
   const quality = cleanQuality(input.quality);
   const style = cleanText(input.style, 40);
   const aspectRatio = includeRatio ? cleanText(input.aspectRatio, 24) : '';
@@ -218,6 +252,8 @@ export function updateCustomImageTemplate(
     category: cleanText(input.category, 60),
     prompt: cleanText(input.prompt, 4000),
     negativePrompt: cleanText(input.negativePrompt, 2000),
+    ...(stylePrompt ? { stylePrompt } : {}),
+    ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     ...(quality ? { quality } : {}),
     ...(style ? { style } : {}),
     ...(aspectRatio ? { aspectRatio } : {}),
@@ -231,11 +267,27 @@ export function applyCustomTemplateToDraft(
   draft: ImageStudioComposerDraft,
   template: CustomImageStudioTemplate,
 ): ImageStudioComposerDraft {
+  const isPureStyleTemplate = Boolean(template.stylePrompt?.trim()) && !template.prompt.trim();
+  if (isPureStyleTemplate) {
+    return {
+      ...draft,
+      stylePrompt: template.stylePrompt,
+      styleThumbnailDataUrl: cleanThumbnailDataUrl(template.thumbnailDataUrl),
+      negativePrompt: template.negativePrompt || draft.negativePrompt,
+      category: template.category || draft.category,
+      quality: template.quality ?? draft.quality,
+      style: template.style !== undefined ? template.style : draft.style,
+      aspectRatio: template.aspectRatio ?? draft.aspectRatio,
+      size: template.size ?? draft.size,
+    };
+  }
   return {
     ...draft,
     prompt: template.prompt,
     negativePrompt: template.negativePrompt,
     category: template.category,
+    stylePrompt: template.stylePrompt ?? '',
+    styleThumbnailDataUrl: cleanThumbnailDataUrl(template.thumbnailDataUrl),
     quality: template.quality ?? draft.quality,
     style: template.style !== undefined ? template.style : draft.style,
     aspectRatio: template.aspectRatio ?? draft.aspectRatio,
@@ -252,6 +304,8 @@ export function customTemplateInputFromDraft(
     category: draft.category,
     prompt: draft.prompt,
     negativePrompt: draft.negativePrompt,
+    stylePrompt: draft.stylePrompt ?? '',
+    thumbnailDataUrl: cleanThumbnailDataUrl(draft.styleThumbnailDataUrl),
     quality: draft.quality,
     style: draft.style,
     includeAspectRatio: false,
@@ -271,6 +325,8 @@ export function customTemplateInputFromTemplate(
     category: template.category,
     prompt: template.prompt,
     negativePrompt: template.negativePrompt,
+    stylePrompt: template.stylePrompt ?? '',
+    thumbnailDataUrl: cleanThumbnailDataUrl(template.thumbnailDataUrl),
     quality: template.quality ?? '',
     style: template.style ?? '',
     includeAspectRatio: Boolean(template.aspectRatio || template.size),

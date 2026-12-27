@@ -159,3 +159,34 @@ export interface ImageStudioArchiveDownload {
   filename: string;
   bytes: number;
 }
+
+export type ImageStudioSuggestedStylePreset = 'vivid' | 'natural' | '';
+
+export interface ImageStudioStyleAnalysisRequest {
+  image: ImageStudioReferenceImageInput;
+  endpointId?: string | null;
+  model?: string | null;
+  provider?: ImageStudioProviderId;
+  locale?: string;
+}
+
+export interface ImageStudioStyleAnalysisSource {
+  kind: 'direct-model' | 'image-provider';
+  provider: string;
+  model: string;
+  endpointId?: string;
+}
+
+export interface ImageStudioStyleAnalysisResult {
+  styleName: string;
+  summary: string;
+  medium: string;
+  palette: string;
+  lighting: string;
+  composition: string;
+  texture: string;
+  stylePrompt: string;
+  negativePrompt: string;
+  suggestedStylePreset: ImageStudioSuggestedStylePreset;
+  source: ImageStudioStyleAnalysisSource;
+}
