@@ -254,7 +254,10 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_chrome::window_state_flags())
-                .with_denylist(&[window_chrome::QUICK_COMPOSE_WINDOW_LABEL])
+                .with_denylist(&[
+                    window_chrome::MAIN_WINDOW_LABEL,
+                    window_chrome::QUICK_COMPOSE_WINDOW_LABEL,
+                ])
                 .build(),
         )
         .manage(GatewayState::default())
@@ -262,6 +265,7 @@ pub fn run() {
         .manage(notifications::NotificationState::default())
         .manage(MemoryTrimState::default())
         .manage(window_chrome::WindowChromeTracker::default())
+        .manage(window_chrome::MainWindowStateManager::default())
         .manage(quick_window::QuickWindowManager::default())
         .invoke_handler(tauri::generate_handler![
             gateway_status,
@@ -323,6 +327,9 @@ pub fn run() {
                     let _ = trigger_memory_trim(window.app_handle());
                     return;
                 }
+                if window.label() == window_chrome::MAIN_WINDOW_LABEL {
+                    window_chrome::persist_main_window_state_now(window);
+                }
                 api.prevent_close();
                 let _ = window.hide();
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
@@ -331,6 +338,9 @@ pub fn run() {
             }
             WindowEvent::Resized(_) => {
                 window_chrome::handle_window_resized(window);
+                if window.label() == window_chrome::MAIN_WINDOW_LABEL {
+                    window_chrome::handle_main_window_geometry_event(window);
+                }
                 if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
                     let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
                     quick_window::record_quick_window_geometry(window.app_handle(), &mgr);
@@ -339,7 +349,9 @@ pub fn run() {
                 }
             }
             WindowEvent::Moved(_) => {
-                if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
+                if window.label() == window_chrome::MAIN_WINDOW_LABEL {
+                    window_chrome::handle_main_window_geometry_event(window);
+                } else if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
                     let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
                     quick_window::record_quick_window_geometry(window.app_handle(), &mgr);
                 }
@@ -379,6 +391,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if matches!(event, RunEvent::Exit) {
+            window_chrome::flush_main_window_state_on_exit(app_handle);
             if let Some(state) = app_handle.try_state::<GatewayState>() {
                 state.stop();
             }

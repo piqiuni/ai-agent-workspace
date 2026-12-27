@@ -279,7 +279,9 @@ impl GatewayManager {
         let base_url = self.status.base_url.as_deref().ok_or_else(|| "Gateway URL is unavailable".to_string())?;
         let url = Url::parse(base_url).map_err(|error| error.to_string())?;
         let window = app.get_webview_window("main").ok_or_else(|| "Main application window is unavailable".to_string())?;
-        window.navigate(url).map_err(|error| error.to_string())
+        window.navigate(url).map_err(|error| error.to_string())?;
+        crate::window_chrome::sync_webview_bounds(&window);
+        Ok(())
     }
 
     pub fn stop(&mut self) {
