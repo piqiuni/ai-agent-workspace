@@ -6,8 +6,8 @@ export const WORKSPACE_TABS_V1_STORAGE_PREFIX = 'codex.prefs.workspaceTabs.v1';
 export const WORKSPACE_TABS_STORAGE_PREFIX = 'codex.prefs.workspaceTabs.v2';
 export const WORKSPACE_TABS_SAVE_DEBOUNCE_MS = 150;
 export const WORKSPACE_TABS_MAX_BUCKETS = 64;
-export const WORKSPACE_TABS_MAX_TOTAL = 24;
-export const WORKSPACE_TABS_MAX_AGENT = 12;
+export const WORKSPACE_TABS_MAX_TOTAL = 36;
+export const WORKSPACE_TABS_MAX_AGENT = 24;
 export const WORKSPACE_TABS_MAX_TERMINAL = 6;
 export const WORKSPACE_TABS_MAX_SERVICE = 6;
 export const WORKSPACE_TABS_MAX_CLOSED = 12;
@@ -406,24 +406,22 @@ export function activeWorkspaceTabId(
 
 function openTab(state: WorkspaceTabsState, tab: WorkspaceTab | null): WorkspaceTabsState {
   if (!tab) return state;
-  const existing = state.tabs.find((entry) => entry.id === tab.id);
-  if (existing) {
-    return {
-      ...state,
-      tabs: state.tabs.map((entry) =>
-        entry.id === tab.id ? { ...entry, lastActiveAt: tab.lastActiveAt } : entry,
-      ),
-      activeId: tab.id,
-      closed: withoutId(state.closed, tab.id),
-    };
+  const closed = withoutId(state.closed, tab.id);
+  if (state.tabs.some((entry) => entry.id === tab.id)) {
+    return { ...state, tabs: state.tabs.map((e) => (e.id === tab.id ? { ...e, lastActiveAt: tab.lastActiveAt } : e)), activeId: tab.id, closed };
   }
-  if (!canAppendTab(state.tabs, tab)) return state;
-  return {
-    ...state,
-    tabs: [...state.tabs, tab],
-    activeId: tab.id,
-    closed: withoutId(state.closed, tab.id),
-  };
+  let nextTabs = state.tabs;
+  let nextClosed = closed;
+  while (!canAppendTab(nextTabs, tab)) {
+    const sameKind = nextTabs.filter((e) => e.kind === tab.kind && e.id !== state.activeId);
+    const kindFull = nextTabs.filter((e) => e.kind === tab.kind).length >= kindCapacity(tab.kind);
+    const pool = kindFull ? sameKind : (sameKind.length > 0 ? sameKind : nextTabs.filter((e) => e.id !== state.activeId));
+    if (pool.length === 0) return state;
+    const victim = pool.reduce((old, cur) => (cur.lastActiveAt < old.lastActiveAt ? cur : old));
+    nextTabs = withoutId(nextTabs, victim.id);
+    nextClosed = pushClosed(nextClosed, victim);
+  }
+  return { ...state, tabs: [...nextTabs, tab], activeId: tab.id, closed: nextClosed };
 }
 
 export function reduceWorkspaceTabs(

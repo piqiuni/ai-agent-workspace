@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { SessionSummary } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { formatRelative } from '../../lib/format';
+import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
 import { useT } from '../../i18n/store';
 
@@ -19,6 +20,7 @@ export interface WorkspaceCardSessionListProps {
   sessions: readonly SessionSummary[];
   selectedHostId?: string | null;
   selectedSessionId?: string | null;
+  showStandaloneLabel?: boolean;
   onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
 }
 
@@ -32,6 +34,7 @@ export function WorkspaceCardSessionList({
   sessions,
   selectedHostId,
   selectedSessionId,
+  showStandaloneLabel = false,
   onSelectSession,
 }: WorkspaceCardSessionListProps) {
   const { t } = useT();
@@ -57,6 +60,14 @@ export function WorkspaceCardSessionList({
       role="group"
       data-ws-card-sessions={ws.workspaceKey}
     >
+      {showStandaloneLabel ? (
+        <div
+          className="ws-card-sessions__label"
+          data-ws-standalone-label={ws.workspaceKey}
+        >
+          {t('workspace.mode.standaloneSessionsLabel', { count: sorted.length })}
+        </div>
+      ) : null}
       {visible.map((session) => {
         const provider = session.provider ?? 'codex';
         const providerLabel = PROVIDER_BADGE_LABELS[provider] ?? provider;
@@ -70,7 +81,13 @@ export function WorkspaceCardSessionList({
               : session.status === 'error'
                 ? ' is-error'
                 : '';
-        const title = session.customTitle || session.title || session.preview || session.id;
+        const title = sanitizeSessionDisplayTitle(session.customTitle || session.title, {
+          fallbackText: session.preview,
+          workspaceName: ws.name,
+          cwd: session.cwd,
+          updatedAt: session.updatedAt,
+          untitledLabel: t('common.label.untitledSession'),
+        });
         const when = session.updatedAt ? formatRelative(session.updatedAt) : '';
 
         return (
@@ -105,7 +122,7 @@ export function WorkspaceCardSessionList({
           data-ws-card-sessions-more={ws.workspaceKey}
           onClick={() => setShowAll(true)}
         >
-          {t('rail.workspace.showMoreSessions', { count: sorted.length })}
+          {t('rail.workspace.showMoreSessions', { count: hiddenCount })}
         </button>
       ) : null}
     </div>

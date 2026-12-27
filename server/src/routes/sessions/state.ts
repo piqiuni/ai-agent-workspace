@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from "express";
+import { hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../../agy.js";
 import { requireUser } from "../../auth.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
 import { acpSessionFor, acpSessionSnapshot } from "../../providers/acp.js";
@@ -213,6 +214,20 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
       }
       return;
     }
+    if (hostSupportsAgy(context.host)) {
+      try {
+        const state = await openAgyConversation(context.userId, context.host, cid);
+        res.json({ ...snapshotAgyState(state), provider: "agy" });
+      } catch (error) {
+        res.status(502).json({
+          error: (error as Error).message || "could not read AGY session transcript",
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
+    res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+    return;
   }
   if (sessionId.startsWith("claude:")) {
     try {

@@ -73,6 +73,7 @@ export const rail = {
   'rail.session.archiveTitle': 'Archive {name}',
   'rail.session.unarchiveTitle': 'Unarchive {name}',
   'rail.session.showMore': 'Show more',
+  'rail.session.newOnHost': 'New session on {name}',
   'rail.session.noHost': 'No host',
   'rail.session.allHosts': 'All hosts',
   'rail.session.inProgress': 'In progress',

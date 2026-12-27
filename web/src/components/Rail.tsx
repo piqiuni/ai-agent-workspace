@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Folder, ListFilter, Plus, Search, SquareTerminal, X } from 'lucide-react';
+import { ListFilter, MessageSquare, Plus, Search, SquareTerminal, X } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, SessionSummary, TaskWorkspace, User, Workspace } from '../lib/api';
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
-import { buildSessionAliasIndex } from '../lib/workspaceTabsReconcile';
-import { computeActiveRevealTargets, matchTaskWorkspacesToHostNodes } from '../views/workspace/taskWorkspaceMatch';
-import { useRailActiveReveal } from '../views/workspace/useRailActiveReveal';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
 import {
@@ -12,10 +9,10 @@ import {
   resolveSessionKeyboardAction,
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
-import { PaseoHostTree } from './rail/PaseoHostTree';
+import { NativeHostSessionList, visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
-import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
+import { COLLAPSED_HOSTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
 import { desktopBridge } from '../lib/desktop';
@@ -23,8 +20,7 @@ import { findWorkspaceKeyForElement, resolveWorkspaceKeyboardAction } from '../l
 import { EmptyState, IconButton } from './ui';
 import { HostStatusDot } from './HostStatusDot';
 import { useT } from '../i18n/store';
-import { WORKSPACE_WARNING_PREFS_EVENT, loadIgnoredWorkspaceWarnings, setWorkspaceWarningIgnored } from '../lib/workspaceWarningPrefs';
-import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
+import type { SidebarGrouping } from '../lib/uiAppearancePrefs';
 
 export interface RailProps {
   user: User;
@@ -73,6 +69,7 @@ export interface RailProps {
   onToggleArchive?: (hostId: string, session: SessionSummary, archived: boolean) => void;
   sessionContextHandlers?: SessionContextMenuHandlers;
   onNewSession: (projectId?: string | null) => void;
+  onNewSessionForHost?: (host: Host) => void;
   onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
   onOpenWorkspaceTerminal?: (node: PaseoWorkspaceNode) => void;
@@ -103,9 +100,7 @@ export function Rail({
   projectsByHost,
   logicalProjects,
   workspaces = [],
-  taskWorkspaces = [],
   archivedView = false,
-  sidebarGrouping,
   hostFilter,
   providerFilter,
   statusFilter,
@@ -137,6 +132,7 @@ export function Rail({
   onToggleArchive,
   sessionContextHandlers,
   onNewSession,
+  onNewSessionForHost,
   onNewSessionForWorkspace,
   onOpenProjectFolder,
   onOpenWorkspaceTerminal,
@@ -151,10 +147,8 @@ export function Rail({
   onOpenSettings,
   onOpenProjectSettings,
   onCloseDrawer,
-  onImportProjects,
 }: RailProps) {
   const { t } = useT();
-  const { studio } = useAppearanceStudioPrefs();
   const asideRef = useRef<HTMLElement | null>(null);
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
@@ -214,95 +208,43 @@ export function Rail({
     ],
   );
 
-  const totalManagedWorkspaces = hostNodes.reduce(
-    (sum, node) => sum + node.workspaces.length,
-    0,
+  const totalVisibleSessions = useMemo(
+    () =>
+      visibleHosts.reduce(
+        (sum, host) =>
+          sum +
+          visibleNativeHostSessions(sessionsByHost.get(host.id) ?? [], archivedView).length,
+        0,
+      ),
+    [visibleHosts, sessionsByHost, archivedView],
   );
-  const totalWorkspaces = hostNodes.reduce(
-    (sum, node) => sum + node.workspaces.length + node.unmanaged.length,
-    0,
-  );
-  const titleCount =
-    totalManagedWorkspaces > 0 ? totalManagedWorkspaces : totalWorkspaces;
 
   const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
-  const sessionIndex = useMemo(() => buildSessionAliasIndex(sessionsByHost), [sessionsByHost]);
-  const activeTaskWorkspaces = useMemo(() => taskWorkspaces.filter((tw) => !tw.archived), [taskWorkspaces]);
-  const taskMatch = useMemo(
-    () => matchTaskWorkspacesToHostNodes(activeTaskWorkspaces, hostNodes, workspaces, sessionIndex),
-    [activeTaskWorkspaces, hostNodes, workspaces, sessionIndex],
-  );
-  const initialTargets = useMemo(
-    () => computeActiveRevealTargets(selectedHostId, selectedSessionId, hostNodes, activeTaskWorkspaces, taskMatch.parentWorkspaceKeyByTaskId, sessionIndex),
-    [],
-  );
   const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() => {
     const next = loadCollapsedSet(COLLAPSED_HOSTS_KEY);
-    initialTargets.hostIds.forEach((id) => next.delete(id));
+    if (selectedHostId && selectedSessionId) next.delete(selectedHostId);
     return next;
   });
-  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() => {
-    const initial = loadCollapsedSet(EXPANDED_WORKSPACES_KEY);
-    if (selectedWorkspaceKey) initial.add(selectedWorkspaceKey);
-    initialTargets.workspaceKeys.forEach((key) => initial.add(key));
-    return initial;
-  });
-  const [expandedTasks, setExpandedTasks] = useState<Set<string>>(() => new Set(initialTargets.taskIds));
-  const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
-    () => new Set<string>(initialTargets.unmanagedHostIds),
-  );
-  useRailActiveReveal({
-    asideRef, selectedHostId, selectedSessionId, hostNodes, taskWorkspaces: activeTaskWorkspaces,
-    parentWorkspaceKeyByTaskId: taskMatch.parentWorkspaceKeyByTaskId, sessionIndex,
-    onRevealHosts: (ids) => setCollapsedHosts((c) => { const n = new Set(c); ids.forEach((id) => n.delete(id)); return n; }),
-    onRevealWorkspaces: (keys) => setExpandedWorkspaces((c) => { const n = new Set(c); keys.forEach((k) => n.add(k)); saveCollapsedSet(EXPANDED_WORKSPACES_KEY, n); return n; }),
-    onRevealUnmanaged: (ids) => { if (ids.length) setExpandedUnmanaged((c) => { const n = new Set(c); ids.forEach((id) => n.add(id)); return n; }); },
-    onRevealTasks: (ids) => setExpandedTasks((c) => { const n = new Set(c); ids.forEach((id) => n.add(id)); return n; }),
-  });
-  const [ignoredWorkspaceWarnings, setIgnoredWorkspaceWarnings] = useState<
-    Set<string>
-  >(() => loadIgnoredWorkspaceWarnings());
   const [filtersOpen, setFiltersOpen] = useState(false);
 
+  const lastRevealedSessionRef = useRef<string | null>(
+    selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
+  );
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const sync = () =>
-      setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
-    window.addEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
-    return () => window.removeEventListener(WORKSPACE_WARNING_PREFS_EVENT, sync);
-  }, []);
-
-  const lastAutoExpandedRef = useRef<string | null>(selectedWorkspaceKey);
-  useEffect(() => {
-    if (!selectedWorkspaceKey || selectedWorkspaceKey === lastAutoExpandedRef.current) return;
-    lastAutoExpandedRef.current = selectedWorkspaceKey;
-    setExpandedWorkspaces((current) => {
-      if (current.has(selectedWorkspaceKey)) return current;
+    const key = selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null;
+    if (!key || key === lastRevealedSessionRef.current) return;
+    lastRevealedSessionRef.current = key;
+    if (!selectedHostId) return;
+    setCollapsedHosts((current) => {
+      if (!current.has(selectedHostId)) return current;
       const next = new Set(current);
-      next.add(selectedWorkspaceKey);
-      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
+      next.delete(selectedHostId);
+      saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
       return next;
     });
-  }, [selectedWorkspaceKey]);
+  }, [selectedHostId, selectedSessionId]);
 
-  const toggleWorkspace = (workspaceKey: string) => {
-    setExpandedWorkspaces((current) => {
-      const next = toggled(current, workspaceKey);
-      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
-      return next;
-    });
-  };
-
-  const ensureWorkspaceExpanded = (workspaceKey: string) => {
-    setExpandedWorkspaces((current) => {
-      if (current.has(workspaceKey)) return current;
-      const next = new Set(current);
-      next.add(workspaceKey);
-      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
-      return next;
-    });
-  };
-
+  const emptySet = useMemo(() => new Set<string>(), []);
   useRailReveal({
     asideRef,
     selectedWorkspaceKey,
@@ -310,8 +252,8 @@ export function Rail({
     selectedSessionId,
     hostNodes,
     sessionsByHost,
-    expandedWorkspaces,
-    ensureExpanded: ensureWorkspaceExpanded,
+    expandedWorkspaces: emptySet,
+    ensureExpanded: () => {},
   });
 
   const filterCount =
@@ -319,7 +261,6 @@ export function Rail({
     Number(statusFilter !== 'all') +
     Number(projectFilter !== 'all') +
     Number(archivedView);
-  const openImport = onImportProjects ?? (() => {});
 
   const resolvedContextHandlers: SessionContextMenuHandlers = useMemo(
     () => ({
@@ -329,21 +270,6 @@ export function Rail({
     }),
     [onSelectSession, onToggleArchive, sessionContextHandlers],
   );
-
-  const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
-    if (node.workspaceKey === selectedWorkspaceKey) {
-      ensureWorkspaceExpanded(node.workspaceKey);
-      onSelectWorkspace?.(node);
-      return;
-    }
-    ensureWorkspaceExpanded(node.workspaceKey);
-    if (onSelectWorkspace) {
-      onSelectWorkspace(node);
-      return;
-    }
-    const latest = node.sessions.find((entry) => !entry.archived) ?? node.sessions[0];
-    if (latest) onSelectSession(node.hostId, latest.id);
-  };
 
   const handleNewSessionForWorkspace = (node: PaseoWorkspaceNode) => {
     if (onNewSessionForWorkspace) {
@@ -377,7 +303,7 @@ export function Rail({
     <aside
       ref={asideRef}
       className={`rail${drawer ? ' rail--drawer' : ''}`}
-      aria-label={t('rail.title.workspaces')}
+      aria-label={t('shell.activity.sessions')}
     >
       <div className="rail-top">
         {drawer ? (
@@ -394,10 +320,10 @@ export function Rail({
           />
         )}
         <div className="rail-title">
-          <Folder size={13} aria-hidden="true" />
-          <span>{t('rail.title.workspaces')}</span>
-          {titleCount > 0 ? (
-            <span className="rail-title-count">{titleCount}</span>
+          <MessageSquare size={13} aria-hidden="true" />
+          <span>{t('shell.activity.sessions')}</span>
+          {totalVisibleSessions > 0 ? (
+            <span className="rail-title-count">{totalVisibleSessions}</span>
           ) : null}
         </div>
         <IconButton
@@ -424,7 +350,7 @@ export function Rail({
               const firstResult = event.currentTarget
                 .closest('.rail')
                 ?.querySelector<HTMLButtonElement>(
-                  '.rail-list button.paseo-search-row:not(:disabled), .rail-list button.paseo-workspace__main:not(:disabled)',
+                  '.rail-list button.paseo-search-row:not(:disabled), .rail-list button.paseo-session-row:not(:disabled)',
                 );
               if (firstResult) {
                 event.preventDefault();
@@ -608,7 +534,7 @@ export function Rail({
           >
             {t('rail.empty.noHosts')}
           </EmptyState>
-        ) : loadingSessions && totalWorkspaces === 0 ? (
+        ) : loadingSessions && totalVisibleSessions === 0 ? (
           <div className="rail-loading">{t('rail.empty.loadingSessions')}</div>
         ) : searching ? (
           searchMatches.length === 0 ? (
@@ -652,55 +578,30 @@ export function Rail({
             />
           )
         ) : (
-          <PaseoHostTree
-            hostNodes={hostNodes}
-            logicalProjects={logicalProjects}
+          <NativeHostSessionList
+            hosts={visibleHosts}
+            sessionsByHost={sessionsByHost}
             workspaces={workspaces}
-            taskWorkspaces={activeTaskWorkspaces}
-            sessionIndex={sessionIndex}
-            expandedTasks={expandedTasks}
-            sidebarGrouping={sidebarGrouping ?? studio.sidebarGrouping}
-            selectedWorkspaceKey={selectedWorkspaceKey}
+            logicalProjects={logicalProjects}
+            archivedView={archivedView}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}
-            archivedView={archivedView}
             unread={unread}
             collapsedHosts={collapsedHosts}
-            expandedUnmanaged={expandedUnmanaged}
-            expandedWorkspaces={expandedWorkspaces}
-            ignoredWorkspaceWarnings={ignoredWorkspaceWarnings}
+            hostWarnings={hostWarnings}
             onToggleHost={(hostId) => {
               const next = toggled(collapsedHosts, hostId);
               setCollapsedHosts(next);
               saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
             }}
-            onToggleUnmanaged={(hostId) =>
-              setExpandedUnmanaged((current) => toggled(current, hostId))
-            }
-            onToggleWorkspace={toggleWorkspace}
-            onToggleTask={(taskId) => setExpandedTasks((current) => toggled(current, taskId))}
-            onSelectWorkspace={handleSelectWorkspace}
-            onSelectSession={onSelectSession}
-            onSelectTaskWorkspace={onSelectTaskWorkspace}
-            onSelectTaskSession={(tw, session) => {
-              onSelectTaskWorkspace?.(tw);
-              onSelectSession(session.hostId ?? tw.hostId, session.id);
-            }}
-            onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
-            onOpenSessionInNewTab={onOpenSessionInNewTab}
-            onAddWorkspace={() => openImport()}
-            onNewSessionForWorkspace={handleNewSessionForWorkspace}
-            onManageWorkspace={onManageWorkspace}
-            onToggleWorkspacePin={onToggleWorkspacePin}
-            onRequestArchiveWorkspace={onRequestArchiveWorkspace}
-            onToggleWorkspaceWarning={(node, ignored) => {
-              setWorkspaceWarningIgnored(node.hostId, node.workspaceId, ignored);
-              setIgnoredWorkspaceWarnings(loadIgnoredWorkspaceWarnings());
-            }}
-            onOpenSettings={onOpenProjectSettings ?? onOpenSettings}
-            hostWarnings={hostWarnings}
             onRetryHost={onRetryHost}
             onRetryAllWarnings={onRetrySessions}
+            onNewSessionForHost={(host) => {
+              if (onNewSessionForHost) onNewSessionForHost(host);
+              else onNewSession();
+            }}
+            onSelectSession={onSelectSession}
+            onOpenSessionInNewTab={onOpenSessionInNewTab}
           />
         )}
 

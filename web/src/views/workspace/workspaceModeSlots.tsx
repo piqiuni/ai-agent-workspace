@@ -11,6 +11,7 @@ import { WorkspaceSessionTabBar } from './WorkspaceSessionTabBar';
 
 export interface WorkspaceModeSlotsInput {
   railProps: RailProps;
+  workspaceSessionsByHost?: Map<string, SessionSummary[]>;
   taskWorkspaces?: TaskWorkspace[];
   activeWorkspaceName: string;
   activeWorkspaceKey: string | null;
@@ -69,7 +70,7 @@ export function buildWorkspaceModeSlots(
   const { railProps } = input;
   const sharedRail = {
     hosts: railProps.hosts,
-    sessionsByHost: railProps.sessionsByHost,
+    sessionsByHost: input.workspaceSessionsByHost ?? railProps.sessionsByHost,
     projectsByHost: railProps.projectsByHost,
     logicalProjects: railProps.logicalProjects,
     workspaces: railProps.workspaces,

@@ -368,11 +368,12 @@ test('WorkspaceOnlyRail renders workspace cards with metrics, filters by keyword
   assert.match(html, /ws-rail-card__unread/);
   assert.match(html, /aria-label="Add or import workspace"/);
 
-  // Strictly NO nested session tree inside WorkspaceOnlyRail
+  // Uses compact ws-card-sessions (not View 1 paseo-workspace-sessions / paseo-session-row) and shows 1st-level chats uniformly
   assert.doesNotMatch(html, /paseo-workspace-sessions/);
   assert.doesNotMatch(html, /paseo-session-row/);
-  assert.doesNotMatch(html, /Nested Session Secret Title/);
-  assert.doesNotMatch(html, /Print Bed Calibration/);
+  assert.match(html, /ws-card-sessions/);
+  assert.match(html, /Nested Session Secret Title/);
+  assert.match(html, /Print Bed Calibration/);
 
   // Keyword filter matches by name, path, branch, or host
   const hostNodes = groupHostWorkspaces([host], sessionsByHost, new Map(), projects, {
