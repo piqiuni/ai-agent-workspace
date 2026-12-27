@@ -120,6 +120,7 @@ export const usage = {
   'usage.chart.metricLabel': '统计指标',
   'usage.chart.metricTokens': 'Tokens',
   'usage.chart.metricCost': '估算费用',
+  'usage.chart.unpricedTokensHidden': '含 {count} 个未定价模型（{tokens} tokens），切至 Tokens 查看',
   'usage.chart.otherModels': '其他模型',
   'usage.chart.allModels': '全部模型',
   'usage.chart.dailyEmpty': '所选时间窗口内暂无每日聚合数据。',

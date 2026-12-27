@@ -47,6 +47,11 @@ export interface SpeedEventInput {
   /** Optional cumulative counters; tracker computes positive delta automatically. */
   cumulativeOutputTokens?: number | null;
   cumulativeTotalTokens?: number | null;
+  /**
+   * Seed baseline cumulative counters on first sight without emitting a delta
+   * spike or forcing `active: true` from existing historical totals.
+   */
+  seedBaseline?: boolean;
   active?: boolean;
   /**
    * Set to `true` ONLY from authoritative turn/process lifecycle boundaries
@@ -123,6 +128,12 @@ export function registerLiveSpeedSessionProvider(
 
 export function clearLiveSpeedSessionProvidersForTests(): void {
   liveProviders.clear();
+}
+
+export function getTotalSpeedSubscriberCount(): number {
+  let total = 0;
+  for (const set of speedSubscribers.values()) total += set.size;
+  return total;
 }
 
 export function subscribeSpeedEvents(
@@ -256,7 +267,7 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   const cleanHost = sanitizeUsageText(input.hostName, 80) || input.hostId;
   const cleanModel = input.model?.trim() ? sanitizeUsageText(input.model, 128) : null;
 
-  const isLifecycleStart = input.active === true && input.lifecycle === true;
+  const isLifecycleStart = input.active === true && input.lifecycle === true && !input.seedBaseline;
   let sess = state.sessions.get(key);
   if (!sess) {
     sess = {
@@ -271,40 +282,54 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
       activeReason: input.activeReason ?? (isLifecycleStart ? "thinking" : null),
       lastEventAt: ts,
       lastTokenAt: 0,
-      lastCumulativeOutput: null,
-      lastCumulativeTotal: null,
+      lastCumulativeOutput: isLifecycleStart ? 0 : null,
+      lastCumulativeTotal: isLifecycleStart ? 0 : null,
     };
     state.sessions.set(key, sess);
   } else {
     sess.hostName = cleanHost;
     if (cleanModel) sess.model = cleanModel;
     sess.lastEventAt = Math.max(sess.lastEventAt, ts);
+    if (isLifecycleStart && !sess.active && sess.lastCumulativeOutput === null && input.cumulativeOutputTokens == null) {
+      sess.lastCumulativeOutput = 0;
+    }
+    if (isLifecycleStart && !sess.active && sess.lastCumulativeTotal === null && input.cumulativeTotalTokens == null) {
+      sess.lastCumulativeTotal = 0;
+    }
   }
 
-  let deltaOutput = nonNegInt(input.deltaOutputTokens);
-  let deltaTotal = nonNegInt(input.deltaTotalTokens);
+  let deltaOutput = input.seedBaseline ? 0 : nonNegInt(input.deltaOutputTokens);
+  let deltaTotal = input.seedBaseline ? 0 : nonNegInt(input.deltaTotalTokens);
 
   if (
-    deltaOutput === 0 &&
     typeof input.cumulativeOutputTokens === "number" &&
     Number.isFinite(input.cumulativeOutputTokens) &&
     input.cumulativeOutputTokens >= 0
   ) {
     const nextOut = Math.round(input.cumulativeOutputTokens);
-    if (sess.lastCumulativeOutput !== null && nextOut > sess.lastCumulativeOutput) {
+    if (
+      !input.seedBaseline &&
+      deltaOutput === 0 &&
+      sess.lastCumulativeOutput !== null &&
+      nextOut > sess.lastCumulativeOutput
+    ) {
       deltaOutput = nextOut - sess.lastCumulativeOutput;
     }
     sess.lastCumulativeOutput = nextOut;
   }
 
   if (
-    deltaTotal === 0 &&
     typeof input.cumulativeTotalTokens === "number" &&
     Number.isFinite(input.cumulativeTotalTokens) &&
     input.cumulativeTotalTokens >= 0
   ) {
     const nextTotal = Math.round(input.cumulativeTotalTokens);
-    if (sess.lastCumulativeTotal !== null && nextTotal > sess.lastCumulativeTotal) {
+    if (
+      !input.seedBaseline &&
+      deltaTotal === 0 &&
+      sess.lastCumulativeTotal !== null &&
+      nextTotal > sess.lastCumulativeTotal
+    ) {
       deltaTotal = nextTotal - sess.lastCumulativeTotal;
     }
     sess.lastCumulativeTotal = nextTotal;

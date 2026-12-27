@@ -70,20 +70,29 @@ export function UsageStackedChart({
     [daily],
   );
 
-  const { series, dayTotals, maxTotal } = useMemo(() => {
+  const effectiveMetric: ChartMetric =
+    metric === 'cost' && totalKnownUsd <= 0 && totalTokens > 0 ? 'tokens' : metric;
+
+  const { series, dayTotals, maxTotal, hiddenUnpricedModels, hiddenUnpricedTokens } = useMemo(() => {
     const modelTotals = new Map<string, number>();
+    const unpricedModelSet = new Set<string>();
+    let unpricedTokSum = 0;
     const perDayMaps = daily.map((point) => {
       const m = new Map<string, number>();
       if (point.byModel && point.byModel.length > 0) {
         for (const slice of point.byModel) {
-          const val = metric === 'cost' ? slice.costUsd : slice.tokens;
+          if (slice.tokens > 0 && slice.costUsd <= 0) {
+            unpricedModelSet.add(slice.model);
+            unpricedTokSum += slice.tokens;
+          }
+          const val = effectiveMetric === 'cost' ? slice.costUsd : slice.tokens;
           if (val <= 0) continue;
           const prev = m.get(slice.model) ?? 0;
           m.set(slice.model, prev + val);
           modelTotals.set(slice.model, (modelTotals.get(slice.model) ?? 0) + val);
         }
       } else {
-        const val = metric === 'cost' ? point.totalKnownCostUsd : point.totalTokens;
+        const val = effectiveMetric === 'cost' ? point.totalKnownCostUsd : point.totalTokens;
         if (val > 0) {
           m.set('all', val);
           modelTotals.set('all', (modelTotals.get('all') ?? 0) + val);
@@ -138,21 +147,13 @@ export function UsageStackedChart({
       built.reduce((acc, s) => acc + (s.values[i] ?? 0), 0),
     );
     const maxVal = Math.max(0.0001, ...totals);
-    return { series: built, dayTotals: totals, maxTotal: maxVal };
-  }, [daily, metric, t]);
+    return { series: built, dayTotals: totals, maxTotal: maxVal, hiddenUnpricedModels: unpricedModelSet.size, hiddenUnpricedTokens: unpricedTokSum };
+  }, [daily, effectiveMetric, t]);
 
-  const formatVal = (v: number): string =>
-    metric === 'cost' ? formatUsd(v) : formatTokensCompact(v);
+  const formatVal = (v: number): string => (effectiveMetric === 'cost' ? formatUsd(v) : formatTokensCompact(v));
 
-  const headlineTotal =
-    metric === 'cost'
-      ? formatUsd(totalKnownUsd)
-      : formatTokensCompact(totalTokens);
-
-  const tzLabel = timezone?.tzName
-    ? timezone.tzName
-    : t('usage.tz.local');
-
+  const headlineTotal = effectiveMetric === 'cost' ? formatUsd(totalKnownUsd) : formatTokensCompact(totalTokens);
+  const tzLabel = timezone?.tzName ? timezone.tzName : t('usage.tz.local');
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const count = daily.length;
   const { plotRef, width: SVG_W, height: SVG_H } = useChartSize(count > 0);
@@ -160,12 +161,8 @@ export function UsageStackedChart({
   const PLOT_W = Math.max(1, SVG_W - PAD_L - PAD_R);
   const PLOT_H = Math.max(1, SVG_H - PAD_T - PAD_B);
   const { stepX, barFillRatio, barW, ticks } = chartColumns(count, PLOT_W);
-  const areaX = (idx: number): number =>
-    count <= 1
-      ? PAD_L + PLOT_W / 2
-      : PAD_L + (idx / (count - 1)) * PLOT_W;
-  const yCoord = (val: number): number =>
-    PAD_T + PLOT_H - (val / maxTotal) * PLOT_H;
+  const areaX = (idx: number): number => (count <= 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx / (count - 1)) * PLOT_W);
+  const yCoord = (val: number): number => PAD_T + PLOT_H - (val / maxTotal) * PLOT_H;
 
   // Precompute stacked area paths
   const areaPolygons = useMemo(() => {
@@ -213,7 +210,7 @@ export function UsageStackedChart({
       className="canvas-card usage-chart-card usage-chart-card--wide"
       data-testid="usage-stacked-chart"
       data-chart-mode={chartMode}
-      data-chart-metric={metric}
+      data-chart-metric={effectiveMetric}
     >
       <header className="canvas-card__head">
         <div className="canvas-card__title-group">
@@ -263,21 +260,26 @@ export function UsageStackedChart({
           >
             <button
               type="button"
-              className={`usage-segmented__btn${metric === 'cost' ? ' is-active' : ''}`}
-              aria-pressed={metric === 'cost'}
+              className={`usage-segmented__btn${effectiveMetric === 'cost' ? ' is-active' : ''}`}
+              aria-pressed={effectiveMetric === 'cost'}
               onClick={() => setMetric('cost')}
             >
               {t('usage.chart.metricCost')}
             </button>
             <button
               type="button"
-              className={`usage-segmented__btn${metric === 'tokens' ? ' is-active' : ''}`}
-              aria-pressed={metric === 'tokens'}
+              className={`usage-segmented__btn${effectiveMetric === 'tokens' ? ' is-active' : ''}`}
+              aria-pressed={effectiveMetric === 'tokens'}
               onClick={() => setMetric('tokens')}
             >
               {t('usage.chart.metricTokens')}
             </button>
           </div>
+          {effectiveMetric === 'cost' && hiddenUnpricedTokens > 0 ? (
+            <button type="button" className="canvas-chip canvas-chip--warn usage-chart-unpriced-hint" data-testid="usage-chart-unpriced-tokens-hint" onClick={() => setMetric('tokens')}>
+              {t('usage.chart.unpricedTokensHidden', { count: hiddenUnpricedModels, tokens: formatTokensCompact(hiddenUnpricedTokens) })}
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -352,7 +354,7 @@ export function UsageStackedChart({
                         const h = Math.max(1.5, yBot - yTop);
                         const isTop = sIdx === activeSlices.length - 1;
                         const titleText = `${day} · ${slice.model}: ${
-                          metric === 'cost'
+                          effectiveMetric === 'cost'
                             ? formatUsd(slice.val)
                             : `${formatTokensFull(slice.val)} tokens`
                         }`;

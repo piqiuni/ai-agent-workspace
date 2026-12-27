@@ -25,6 +25,7 @@ const catalogEntry = (
  */
 export const DEFAULT_PRICING_CATALOG: readonly UsagePricingCatalogEntry[] = [
   // OpenAI / Codex (GPT-6 frontier API-equivalent baselines + GPT-5/4/o-series)
+  catalogEntry("gpt-6.3-astra", "codex", 3.5, 0.35, 0, 21),
   catalogEntry("gpt-6.2-astra", "codex", 3.0, 0.3, 0, 18),
   catalogEntry("gpt-6.2-sol", "codex", 2.5, 0.25, 0, 15),
   catalogEntry("gpt-6.1-sol", "codex", 2.0, 0.2, 0, 12),
@@ -41,8 +42,12 @@ export const DEFAULT_PRICING_CATALOG: readonly UsagePricingCatalogEntry[] = [
   catalogEntry("gpt-5-codex", "codex", 1.25, 0.125, 0, 10),
   catalogEntry("gpt-5-mini", "codex", 0.25, 0.025, 0, 2),
   catalogEntry("gpt-5-nano", "codex", 0.05, 0.005, 0, 0.4),
+  catalogEntry("o1", "codex", 15, 7.5, 0, 60),
+  catalogEntry("o3-pro", "codex", 20, 0, 0, 80),
+  catalogEntry("o3-mini", "codex", 1.1, 0.55, 0, 4.4),
   catalogEntry("o3", "codex", 2, 0.5, 0, 8),
   catalogEntry("o4-mini", "codex", 1.1, 0.275, 0, 4.4),
+  catalogEntry("codex-mini", "codex", 1.5, 0.375, 0, 6),
   catalogEntry("gpt-4.1", "codex", 2, 0.5, 0, 8),
   catalogEntry("gpt-4.1-mini", "codex", 0.4, 0.1, 0, 1.6),
   catalogEntry("gpt-4o", "codex", 2.5, 1.25, 0, 10),

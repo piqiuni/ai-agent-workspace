@@ -10,6 +10,7 @@ import {
 import { useT } from '../i18n/store';
 import {
   loadUsageSpeedPrefs,
+  saveUsageSpeedPrefs,
   subscribeUsageSpeedPrefs,
 } from '../lib/usageSpeedPrefs';
 import '../i18n/usageCatalogs';
@@ -21,7 +22,6 @@ import {
 import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
 
 const IDLE_POLL_MS = 30_000;
-const BLUR_RELEASE_MS = 400;
 
 export interface AgentSpeedPillProps {
   /** Optional fixture for deterministic SSR / unit tests. */
@@ -60,8 +60,27 @@ export function AgentSpeedPill({
   openRef.current = open;
   const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
   activeRef.current = (speed?.activeConcurrency ?? 0) > 0 || sendingActive;
+  const prefsHydratedRef = useRef(false);
 
   useEffect(() => subscribeUsageSpeedPrefs(setPrefs), []);
+
+  useEffect(() => {
+    if (!autoLoad || prefsHydratedRef.current || typeof window === 'undefined') return;
+    prefsHydratedRef.current = true;
+    let active = true;
+    void api
+      .usageSettings()
+      .then((res) => {
+        if (!active || !res?.settings?.speedPanel) return;
+        setPrefs(saveUsageSpeedPrefs(res.settings.speedPanel));
+      })
+      .catch(() => {
+        /* keep localStorage defaults when offline or unauthenticated */
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad]);
 
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -80,13 +99,11 @@ export function AgentSpeedPill({
     const cancelStartup = scheduleStartupUsageSync();
     let cancelled = false;
     let timer: number | null = null;
-    let blurTimer: number | null = null;
     let controller: AbortController | null = null;
     let unsubscribeStream: (() => void) | null = null;
     let streamPhase: StreamPhase = 'stopped';
 
-    const shouldHoldStream = () =>
-      !cancelled && !document.hidden && (document.hasFocus() || openRef.current);
+    const shouldHoldStream = () => !cancelled && !document.hidden;
 
     const stopPoll = () => {
       if (timer !== null) {
@@ -137,10 +154,6 @@ export function AgentSpeedPill({
     };
 
     const disconnectStream = () => {
-      if (blurTimer !== null) {
-        window.clearTimeout(blurTimer);
-        blurTimer = null;
-      }
       unsubscribeStream?.();
       unsubscribeStream = null;
       streamPhase = 'stopped';
@@ -154,28 +167,11 @@ export function AgentSpeedPill({
     };
 
     const onFocus = () => {
-      if (blurTimer !== null) {
-        window.clearTimeout(blurTimer);
-        blurTimer = null;
-      }
       if (document.hidden) return;
       connectStream();
       // Always fetch fresh snapshot immediately on focus so active thinking/streaming
-      // sessions never lag behind stale pre-blur UI state.
+      // sessions never lag behind stale UI state.
       void run();
-    };
-
-    const onBlur = () => {
-      if (openRef.current || blurTimer !== null) return;
-      // Release the persistent SSE slot quickly when another window (such as
-      // Quick Window) takes focus so Chromium's HTTP/1.1 pool is never starved.
-      blurTimer = window.setTimeout(() => {
-        blurTimer = null;
-        if (!document.hasFocus() && !openRef.current) {
-          disconnectStream();
-          stopPoll();
-        }
-      }, BLUR_RELEASE_MS);
     };
 
     const onVisibility = () => {
@@ -184,25 +180,17 @@ export function AgentSpeedPill({
         stopPoll();
         return;
       }
-      if (document.hasFocus() || openRef.current) {
-        connectStream();
-        void run();
-      } else {
-        // Even an unfocused visible window should reflect fresh concurrency immediately.
-        void fetchSpeed();
-      }
+      connectStream();
+      void run();
     };
 
     setSendingActive(hasAnyActiveOptimisticSend());
     if (shouldHoldStream()) {
       connectStream();
       void run();
-    } else if (!document.hidden) {
-      void fetchSpeed();
     }
     window.addEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
     window.addEventListener('focus', onFocus);
-    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
@@ -212,7 +200,6 @@ export function AgentSpeedPill({
       controller?.abort();
       window.removeEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
       window.removeEventListener('focus', onFocus);
-      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [autoLoad, fetchSpeed, pillVisible, prefs.refreshSec]);
@@ -238,7 +225,9 @@ export function AgentSpeedPill({
 
   const concurrency = Math.max(speed?.activeConcurrency ?? 0, sendingActive ? 1 : 0);
   const currentTps = speed?.currentTps ?? 0;
+  const avgTps = speed?.avgTps60s ?? 0;
   const peakTps = speed?.peakTps60s ?? 0;
+  const displayTps = currentTps > 0 ? currentTps : avgTps;
   const isActive = concurrency > 0;
   const slowdown = Boolean(speed?.slowdownDetected);
   const sparkline = speed?.sparkline ?? [];
@@ -254,15 +243,22 @@ export function AgentSpeedPill({
     return null;
   }
 
-  const speedMode = isActive ? (currentTps > 0 ? 'streaming' : 'thinking') : 'idle';
-  const pillLabel = isActive
-    ? currentTps > 0
+  const speedMode = isActive
+    ? displayTps > 0
+      ? 'streaming'
+      : 'thinking'
+    : displayTps > 0
+      ? 'decaying'
+      : 'idle';
+  const pillLabel =
+    displayTps > 0
       ? t('usage.speed.pillActive', {
           count: concurrency,
-          tps: formatTps(currentTps),
+          tps: formatTps(displayTps),
         })
-      : t('usage.speed.pillThinking', { count: concurrency })
-    : t('usage.speed.pillIdle');
+      : isActive
+        ? t('usage.speed.pillThinking', { count: concurrency })
+        : t('usage.speed.pillIdle');
 
   return (
     <div

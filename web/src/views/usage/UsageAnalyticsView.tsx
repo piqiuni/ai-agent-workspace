@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  RefreshCw,
-  Settings2,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, RefreshCw, Settings2, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -324,9 +319,8 @@ export function UsageAnalyticsView({
               onClick={() => { setQuickAction(null); setSettingsOpen((current) => !current); }}
             >
               <Settings2 size={12} aria-hidden="true" />
-              <span>
-                {settingsOpen ? t('usage.action.closeSettings') : t('usage.action.settings')}
-              </span>
+              <span>{t('usage.action.settings')}</span>
+              <ChevronDown size={12} aria-hidden="true" className={`usage-settings-chevron${settingsOpen ? ' is-open' : ''}`} />
             </button>
           </div>
         </div>

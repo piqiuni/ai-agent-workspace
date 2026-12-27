@@ -137,6 +137,7 @@ function startReadOnlyTranscriptStream(
   loadSnapshot: () => Promise<{ session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }>,
   pollIntervalMs: number,
   formatError: (error: unknown) => string,
+  onSnapshot?: (snap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }, isInitial: boolean) => void,
 ): void {
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -161,6 +162,7 @@ function startReadOnlyTranscriptStream(
     try {
       const snap = await loadSnapshot();
       if (closed) return false;
+      onSnapshot?.(snap, isInitial);
       const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
       if (isInitial) {
         sendEvent("meta", { session: snap.session });
@@ -268,6 +270,27 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
         error instanceof ClaudeTranscriptError
           ? error.message
           : (error as Error).message || "could not read Claude Code session transcript",
+      (snap, isInitial) => {
+        const usage = snap.usage as Record<string, unknown> | null | undefined;
+        const sessionObj = snap.session;
+        const outputTokens = typeof usage?.outputTokens === "number" ? usage.outputTokens : null;
+        const totalTokens = typeof usage?.totalTokens === "number" ? usage.totalTokens : null;
+        const model =
+          (typeof usage?.model === "string" ? usage.model : null) ??
+          (typeof sessionObj.model === "string" ? sessionObj.model : null);
+        recordSpeedEvent({
+          userId: user.id,
+          hostId: host.id,
+          hostName: host.config.name,
+          provider: "claude-code",
+          sessionId: threadId,
+          model,
+          cumulativeOutputTokens: outputTokens,
+          cumulativeTotalTokens: totalTokens,
+          ...(isInitial ? { seedBaseline: true } : {}),
+          active: sessionObj.status === "running",
+        });
+      },
     );
     return;
   }
@@ -348,6 +371,27 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       },
       8_000,
       (error) => (error as Error).message || "could not read remote AGY session transcript",
+      (snap, isInitial) => {
+        const usage = snap.usage as Record<string, unknown> | null | undefined;
+        const sessionObj = snap.session;
+        const outputTokens = typeof usage?.outputTokens === "number" ? usage.outputTokens : null;
+        const totalTokens = typeof usage?.totalTokens === "number" ? usage.totalTokens : null;
+        const model =
+          (typeof usage?.model === "string" ? usage.model : null) ??
+          (typeof sessionObj.model === "string" ? sessionObj.model : null);
+        recordSpeedEvent({
+          userId: user.id,
+          hostId,
+          hostName: hostConfig.name,
+          provider: "agy",
+          sessionId: threadId,
+          model,
+          cumulativeOutputTokens: outputTokens,
+          cumulativeTotalTokens: totalTokens,
+          ...(isInitial ? { seedBaseline: true } : {}),
+          active: sessionObj.status === "running",
+        });
+      },
     );
     return;
   }

@@ -5,6 +5,7 @@ import { WebSocket } from "ws";
 import { quote, remoteCommand, sshArgs } from "../../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
 import { classifySshStderr } from "../../sshFailure.js";
+import { recordSpeedEvent } from "../../usage/speedTracker.js";
 import {
   claudeChildEnvironment,
   remoteConfigDirExport,
@@ -22,8 +23,29 @@ export function send(socket: WebSocket | null, message: object): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+
+function estimateTerminalTokens(data: string): number {
+  const clean = data.replace(ANSI_ESCAPE_RE, "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+  if (!clean) return 0;
+  return Math.min(64, Math.max(1, Math.ceil(clean.length / 4)));
+}
+
 function appendOutput(session: ClaudeTerminalSession, data: string): void {
   session.output = (session.output + data).slice(-MAX_OUTPUT_BYTES);
+  const delta = estimateTerminalTokens(data);
+  if (delta > 0) {
+    recordSpeedEvent({
+      userId: session.userId,
+      hostId: session.host.id,
+      hostName: session.host.config.name,
+      provider: "claude-code",
+      sessionId: session.sessionId,
+      deltaOutputTokens: delta,
+      active: true,
+      activeReason: "streaming",
+    });
+  }
   send(session.socket, { type: "output", data });
 }
 
@@ -45,10 +67,28 @@ function launchLocal(session: ClaudeTerminalSession): void {
   session.process = child;
   session.remote = null;
   session.exited = null;
+  recordSpeedEvent({
+    userId: session.userId,
+    hostId: session.host.id,
+    hostName: session.host.config.name,
+    provider: "claude-code",
+    sessionId: session.sessionId,
+    active: true,
+    lifecycle: true,
+    activeReason: "thinking",
+  });
   child.onData((data) => appendOutput(session, data));
   child.onExit(({ exitCode, signal }) => {
     session.process = null;
     session.exited = { code: exitCode, ...(signal ? { signal } : {}) };
+    recordSpeedEvent({
+      userId: session.userId,
+      hostId: session.host.id,
+      hostName: session.host.config.name,
+      provider: "claude-code",
+      sessionId: session.sessionId,
+      active: false,
+    });
     send(session.socket, { type: "exit", ...session.exited });
   });
 }
@@ -84,6 +124,16 @@ function launchRemote(session: ClaudeTerminalSession): void {
   );
   session.remote = { pidFile, binary: session.binary, nativeId: session.nativeId };
   session.exited = null;
+  recordSpeedEvent({
+    userId: session.userId,
+    hostId: session.host.id,
+    hostName: session.host.config.name,
+    provider: "claude-code",
+    sessionId: session.sessionId,
+    active: true,
+    lifecycle: true,
+    activeReason: "thinking",
+  });
   let stderr = "";
   let settled = false;
 
@@ -92,6 +142,14 @@ function launchRemote(session: ClaudeTerminalSession): void {
     settled = true;
     session.process = null;
     session.exited = { code: code ?? 1 };
+    recordSpeedEvent({
+      userId: session.userId,
+      hostId: session.host.id,
+      hostName: session.host.config.name,
+      provider: "claude-code",
+      sessionId: session.sessionId,
+      active: false,
+    });
     const reason = classifySshStderr(stderr);
     send(session.socket, { type: "exit", ...session.exited, ...(reason ? { reason } : {}) });
     void cleanupRemote(session);

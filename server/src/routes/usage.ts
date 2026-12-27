@@ -13,6 +13,10 @@ import {
   parseUsageTimeZone,
 } from "../usage/aggregation.js";
 import { getSpeedSnapshot, subscribeSpeedEvents } from "../usage/speedTracker.js";
+import {
+  acquireSpeedAggregatorStream,
+  touchSpeedAggregatorRest,
+} from "../usage/liveHostSpeedAggregator.js";
 import { registerDefaultLiveSpeedProviders } from "../usage/liveTurnSpeedSource.js";
 import {
   cloneDefaultPricingCatalog,
@@ -151,6 +155,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
   router.get("/speed", requireUser, (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
+    if (!deps.now) touchSpeedAggregatorRest(user.id);
     res.json(getSpeedSnapshot(user.id, clock()));
   });
 
@@ -162,6 +167,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     res.flushHeaders?.();
 
     const user = (req as AuthenticatedRequest).user!;
+    const releaseAggregator = deps.now ? () => undefined : acquireSpeedAggregatorStream(user.id);
     let closed = false;
     let pushTimer: ReturnType<typeof setTimeout> | null = null;
     let decayTimer: ReturnType<typeof setTimeout> | null = null;
@@ -176,13 +182,14 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       clearDecay();
       const snapshot = getSpeedSnapshot(user.id, clock());
       res.write(`event: speed\ndata: ${JSON.stringify(snapshot)}\n\n`);
-      // While tokens were recently streaming, schedule a lightweight decay tick
-      // so TPS smoothly transitions back to thinking/idle without waiting on idle polls.
-      if (snapshot.currentTps > 0 && !closed && !res.writableEnded) {
+      // While tokens were recently streaming or within the 60s decay window,
+      // schedule a lightweight decay tick so TPS smoothly transitions back to idle.
+      if ((snapshot.currentTps > 0 || snapshot.avgTps60s > 0) && !closed && !res.writableEnded) {
+        const delayMs = snapshot.currentTps > 0 ? 2_000 : 5_000;
         decayTimer = setTimeout(() => {
           decayTimer = null;
           writeSnapshot();
-        }, 2_000);
+        }, delayMs);
       }
     };
 
@@ -204,6 +211,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       clearDecay();
       clearInterval(keepalive);
       unsubscribe();
+      releaseAggregator();
       if (!res.writableEnded) res.end();
     });
   });

@@ -115,13 +115,22 @@
   .usage-unpriced-item .canvas-code { white-space: normal; overflow-wrap: anywhere; }
 }
 
-.usage-shell .canvas-card:not(.usage-loading-card) {
+.usage-shell .canvas-card:not(.usage-loading-card):not(.usage-settings-panel) {
   padding: 4px 0 16px;
   background: none;
   box-shadow: none;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
+}
+
+.usage-shell .usage-settings-panel {
+  background: var(--surface-recessed);
+  border: 1px solid var(--accent-border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-card);
 }
 
 .usage-shell .agent-speed-panel__standby {

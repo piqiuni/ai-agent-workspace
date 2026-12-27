@@ -120,6 +120,7 @@ export const usage = {
   'usage.chart.metricLabel': 'Metric',
   'usage.chart.metricTokens': 'Tokens',
   'usage.chart.metricCost': 'Cost',
+  'usage.chart.unpricedTokensHidden': '{count} unpriced model(s) ({tokens} tokens) hidden in cost view — switch to Tokens',
   'usage.chart.otherModels': 'Other models',
   'usage.chart.allModels': 'All models',
   'usage.chart.dailyEmpty': 'No daily buckets recorded in this range.',

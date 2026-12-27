@@ -294,8 +294,10 @@ async function runUserUsageSync(
     }
 
     if (host.config.kind === "ssh") {
-      const codexCursors = getHostSessionCursors(userId, host.id, "codex");
-      const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
+      const emptyCursors: UsageCursorMap = {};
+      const codexCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "codex");
+      const claudeCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "claude-code");
+      const agyCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "agy");
       let remoteRes: Awaited<ReturnType<typeof collectRemoteSshUsage>>;
       try {
         remoteRes = await runHostProbeTask(
@@ -308,6 +310,7 @@ async function runUserUsageSync(
               remoteRunner,
               remoteTimeoutMs,
               laneSignal,
+              agyCursors,
             ),
           { timeoutMs: remoteTimeoutMs, signal },
         );

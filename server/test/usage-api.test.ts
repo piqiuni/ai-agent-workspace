@@ -381,7 +381,7 @@ test("End-to-end /api/usage/* lifecycle, validation, tenant isolation, zero path
       defaultPricing: unknown[];
       updatedAt: number | null;
     };
-    assert.equal(settingsPayload.defaultPricing.length, 52);
+    assert.equal(settingsPayload.defaultPricing.length, 57);
 
     const badSettings = await fetch(`${base}/api/usage/settings`, {
       method: "PUT",

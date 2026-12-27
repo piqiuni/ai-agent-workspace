@@ -5,7 +5,8 @@ import { parseCodexRateLimits } from "../rollout.js";
 import { remoteCommand, sshArgs } from "../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../rpc/remotePathBootstrap.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
-import { REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
+import { buildCondaPathPrefix } from "./liveHostSpeedAggregator.js";
+import { buildRemoteUsageSyncScript, REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
 import {
   USAGE_PARSER_VERSION,
   type HostCollectionResult,
@@ -168,15 +169,18 @@ export async function collectRemoteSshUsage(
   runner: RemoteUsageRunner = runRemoteInputAsync,
   timeoutMs = REMOTE_USAGE_TIMEOUT_MS,
   signal?: AbortSignal,
+  agyCursors: UsageCursorMap = {},
 ): Promise<HostCollectionResult> {
   const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
   const codexHome = host.config.codexHome || "~/.codex";
   const claudeHome = host.config.claudeHome || "~/.claude";
-  const stdinJson = JSON.stringify({ codex: codexCursors, claude: claudeCursors });
+  const agyHome = "~/.gemini/antigravity-cli/brain";
+  const scriptPayload = buildRemoteUsageSyncScript(codexCursors, claudeCursors, agyCursors);
+  const shCommand = `${buildCondaPathPrefix()} if command -v python3 >/dev/null 2>&1; then exec python3 -u - "$@"; else exec python -u - "$@"; fi`;
   const result = await runner(
     host.config,
-    ["python3", "-c", REMOTE_USAGE_SYNC_SCRIPT, codexHome, claudeHome],
-    stdinJson,
+    ["sh", "-c", shCommand, "_", codexHome, claudeHome, agyHome],
+    scriptPayload,
     Math.min(timeoutMs, REMOTE_USAGE_TIMEOUT_MS),
     signal,
   );
@@ -222,7 +226,9 @@ export async function collectRemoteSshUsage(
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const rec = entry as Record<string, unknown>;
     const provider =
-      rec.provider === "codex" || rec.provider === "claude-code" ? rec.provider : null;
+      rec.provider === "codex" || rec.provider === "claude-code" || rec.provider === "agy"
+        ? rec.provider
+        : null;
     const sessionId = typeof rec.sessionId === "string" ? rec.sessionId.trim() : "";
     if (!provider || !sessionId) continue;
     const model =
