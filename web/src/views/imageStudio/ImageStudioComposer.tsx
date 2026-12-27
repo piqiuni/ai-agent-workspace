@@ -16,7 +16,12 @@ import { handleComposerPasteEvent } from '../../components/composer/composerAtta
 import {
   filesToReferenceImages,
   ImageStudioRefImagesBar,
+  MAX_REF_IMAGES,
 } from './ImageStudioRefImagesBar';
+import {
+  ImageStudioStyleAnalyzer,
+  type PendingStyleAnalyzeRequest,
+} from './ImageStudioStyleAnalyzer';
 import type { ImageStudioTemplate } from './imageStudioTemplates';
 import {
   isCustomImageStudioTemplate,
@@ -39,6 +44,8 @@ export interface ImageStudioComposerDraft {
   steps: string;
   guidanceScale: string;
   extraParamsJson: string;
+  stylePrompt?: string;
+  styleThumbnailDataUrl?: string;
   referenceImages?: ImageStudioReferenceImageInput[];
 }
 
@@ -139,10 +146,14 @@ export function buildGeneratePayload(
 ):
   | { ok: true; payload: ImageStudioGenerateRequest }
   | { ok: false; errorKey: ComposerValidationErrorKey } {
-  const prompt = draft.prompt.trim();
-  if (!prompt) {
+  const basePrompt = draft.prompt.trim();
+  if (!basePrompt) {
     return { ok: false, errorKey: 'imageStudio.composer.validation.promptRequired' };
   }
+  const stylePrompt = draft.stylePrompt?.trim() ?? '';
+  const prompt = [basePrompt, stylePrompt ? `Visual style: ${stylePrompt}` : '']
+    .filter(Boolean)
+    .join('\n\n');
 
   let seed: number | null = null;
   if (draft.seed.trim() !== '') {
@@ -247,6 +258,10 @@ export function ImageStudioComposer({
 }: ImageStudioComposerProps) {
   const { t } = useT();
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const styleReqSeqRef = React.useRef(0);
+  const [pendingStyleReq, setPendingStyleReq] = React.useState<PendingStyleAnalyzeRequest | null>(
+    null,
+  );
 
   const templateTitle = template
     ? isCustomImageStudioTemplate(template)
@@ -402,6 +417,45 @@ export function ImageStudioComposer({
             referenceImages: (draft.referenceImages ?? []).filter((_, i) => i !== idx),
           })
         }
+        onAnalyzeStyle={(image) => {
+          styleReqSeqRef.current += 1;
+          setPendingStyleReq({ key: styleReqSeqRef.current, image });
+        }}
+      />
+
+      <ImageStudioStyleAnalyzer
+        provider={draft.provider}
+        stylePrompt={draft.stylePrompt ?? ''}
+        thumbnailDataUrl={draft.styleThumbnailDataUrl}
+        referenceImages={draft.referenceImages ?? []}
+        pendingRequest={pendingStyleReq}
+        onStylePromptChange={(stylePrompt) => onChange({ ...draft, stylePrompt })}
+        onThumbnailChange={(styleThumbnailDataUrl) =>
+          onChange({ ...draft, styleThumbnailDataUrl })
+        }
+        onApplyAnalysis={(patch) =>
+          onChange({
+            ...draft,
+            stylePrompt: patch.stylePrompt,
+            styleThumbnailDataUrl: patch.thumbnailDataUrl,
+            ...(patch.suggestedStylePreset ? { style: patch.suggestedStylePreset } : {}),
+          })
+        }
+        onToggleBindReference={(image, bound) => {
+          const current = draft.referenceImages ?? [];
+          if (bound) {
+            if (current.some((entry) => entry.dataUrl === image.dataUrl)) return;
+            if (current.length >= MAX_REF_IMAGES) return;
+            onChange({ ...draft, referenceImages: [...current, image] });
+          } else {
+            onChange({
+              ...draft,
+              referenceImages: current.filter((entry) => entry.dataUrl !== image.dataUrl),
+            });
+          }
+        }}
+        onSaveAsStyleTemplate={onSaveAsTemplate}
+        onOpenSettings={onOpenSettings}
       />
 
       <label className="image-studio-field">

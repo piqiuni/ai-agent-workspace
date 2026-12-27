@@ -13,6 +13,7 @@ import {
   updateImageStudioSettings,
   type ImageStudioGenerateDeps,
 } from "../imageStudio/service.js";
+import { analyzeImageStyle, type StyleAnalysisDeps } from "../imageStudio/styleAnalysis.js";
 import { listSafeDirectModelEndpoints } from "../recap/directModelConfig.js";
 import { ImageStudioError } from "../imageStudio/types.js";
 
@@ -40,7 +41,9 @@ function safeDownloadFilename(name: string): string {
   return cleaned || "generated-image.png";
 }
 
-export function createImageStudioRouter(deps: ImageStudioGenerateDeps = {}): express.Router {
+export function createImageStudioRouter(
+  deps: ImageStudioGenerateDeps & StyleAnalysisDeps = {},
+): express.Router {
   const router = express.Router();
   router.use(requireUser);
 
@@ -72,6 +75,16 @@ export function createImageStudioRouter(deps: ImageStudioGenerateDeps = {}): exp
     try {
       const result = await generateStudioImages(userIdOf(req), req.body, deps);
       res.status(201).json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/analyze-style", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const result = await analyzeImageStyle(userIdOf(req), req.body, deps);
+      res.json(result);
     } catch (error) {
       sendError(res, error);
     }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ImagePlus, X } from 'lucide-react';
+import { ImagePlus, Palette, X } from 'lucide-react';
 import type { ImageStudioReferenceImageInput } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import './registerCatalogs';
@@ -49,6 +49,7 @@ export interface ImageStudioRefImagesBarProps {
   unsupported?: boolean;
   onAddFiles: (files: readonly File[]) => void;
   onRemove: (index: number) => void;
+  onAnalyzeStyle?: (image: ImageStudioReferenceImageInput, index: number) => void;
 }
 
 export function ImageStudioRefImagesBar({
@@ -56,6 +57,7 @@ export function ImageStudioRefImagesBar({
   unsupported = false,
   onAddFiles,
   onRemove,
+  onAnalyzeStyle,
 }: ImageStudioRefImagesBarProps) {
   const { t } = useT();
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -120,6 +122,19 @@ export function ImageStudioRefImagesBar({
               >
                 <X size={11} aria-hidden="true" />
               </button>
+              {onAnalyzeStyle ? (
+                <button
+                  type="button"
+                  className="image-studio-ref-analyze"
+                  data-image-studio-ref-analyze={String(idx)}
+                  aria-label={t('imageStudio.refs.analyzeStyle')}
+                  title={t('imageStudio.refs.analyzeStyle')}
+                  onClick={() => onAnalyzeStyle(img, idx)}
+                >
+                  <Palette size={10} aria-hidden="true" />
+                  <span>{t('imageStudio.refs.analyzeStyle')}</span>
+                </button>
+              ) : null}
             </div>
           ))}
         </div>

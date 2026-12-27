@@ -692,3 +692,20 @@
   border: 0;
   background: transparent;
 }
+
+.image-studio-template-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  overflow: hidden;
+}
+
+.image-studio-template-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

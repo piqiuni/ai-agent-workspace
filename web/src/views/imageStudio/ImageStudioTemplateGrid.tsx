@@ -11,7 +11,10 @@ import {
   templateForCategory,
   type ImageStudioTemplate,
 } from './imageStudioTemplates';
-import type { CustomImageStudioTemplate } from './imageStudioCustomTemplates';
+import {
+  isValidTemplateThumbnailDataUrl,
+  type CustomImageStudioTemplate,
+} from './imageStudioCustomTemplates';
 
 export interface ImageStudioTemplatesProps {
   categories: readonly ImageStudioCategorySummary[];
@@ -107,6 +110,11 @@ export function ImageStudioTemplates({
                   ? `${template.aspectRatio} · ${template.size}`
                   : template.aspectRatio
                 : template.size ?? '';
+              const isPureStyle =
+                Boolean(template.stylePrompt?.trim()) && !template.prompt.trim();
+              const safeThumb = isValidTemplateThumbnailDataUrl(template.thumbnailDataUrl)
+                ? template.thumbnailDataUrl
+                : undefined;
               return (
                 <div
                   key={template.id}
@@ -120,6 +128,14 @@ export function ImageStudioTemplates({
                     aria-pressed={selected}
                     onClick={() => onSelectCustomTemplate?.(template)}
                   >
+                    {safeThumb ? (
+                      <span
+                        className="image-studio-template-thumb"
+                        data-image-studio-template-thumb={template.id}
+                      >
+                        <img src={safeThumb} alt="" />
+                      </span>
+                    ) : null}
                     <span className="image-studio-template-card-top">
                       <span
                         className="image-studio-template-icon image-studio-template-icon--custom"
@@ -128,12 +144,14 @@ export function ImageStudioTemplates({
                         <Bookmark size={14} />
                       </span>
                       <span className="image-studio-template-tag image-studio-template-tag--custom">
-                        {t('imageStudio.templates.customTag')}
+                        {isPureStyle
+                          ? t('imageStudio.templates.styleTag')
+                          : t('imageStudio.templates.customTag')}
                       </span>
                     </span>
                     <span className="image-studio-template-name">{template.name}</span>
                     <span className="image-studio-template-description">
-                      {template.description || template.prompt}
+                      {template.description || template.prompt || template.stylePrompt || ''}
                     </span>
                     <span className="image-studio-template-meta">
                       <span>
