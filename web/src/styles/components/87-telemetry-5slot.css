@@ -44,9 +44,14 @@
   min-height: 112px;
 }
 
+.nodes-clean-metrics [data-metric-slot="gpu"],
 .nodes-clean-metrics .nodes-clean-metric--gpu-multi-wide {
   grid-column: 1 / -1;
   height: auto;
+}
+
+.nodes-clean-metrics [data-metric-tile="swap-uptime"] {
+  grid-column: 1 / -1;
 }
 
 .nodes-clean-gpu-count {

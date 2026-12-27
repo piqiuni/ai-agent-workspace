@@ -62,9 +62,20 @@ export function getProjectDefinitionSelection(
   let selected: ProjectDefinitionReadModel | null = null;
   let autoBindFailed = false;
 
-  if (!bindingWorkspaceId && !skipSelection && candidates.length === 1 && candidates[0]!.available) {
+  const availableCheckouts =
+    candidates.length > 1
+      ? candidates.filter((candidate) => candidate.available && candidate.kind === "checkout")
+      : [];
+  const autoCandidate =
+    candidates.length === 1 && candidates[0]!.available
+      ? candidates[0]!
+      : availableCheckouts.length === 1
+        ? availableCheckouts[0]!
+        : null;
+
+  if (!bindingWorkspaceId && !skipSelection && autoCandidate) {
     try {
-      const bound = setProjectDefinitionWorkspace(userId, projectId, candidates[0]!.workspaceId);
+      const bound = setProjectDefinitionWorkspace(userId, projectId, autoCandidate.workspaceId);
       bindingWorkspaceId = bound.workspaceId;
       selected = readBoundProjectDefinition(userId, projectId, true).model;
     } catch (error) {

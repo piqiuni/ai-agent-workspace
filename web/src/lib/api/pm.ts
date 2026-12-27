@@ -54,6 +54,7 @@ export interface ManagedPmCatalogProject {
   name: string;
   mode: PmMode;
   syncGitHubBoard: boolean;
+  pmConfigured?: boolean;
   githubRepo: string | null;
   githubProjectNumber: number | null;
   definitionWorkspaceId: string | null;
@@ -120,6 +121,7 @@ export const pmApi = {
   ): Promise<{ config: ProjectPmConfig }> =>
     request(`${pmBase(projectId)}/config`, {
       method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     }),
 
@@ -167,6 +169,7 @@ export const pmApi = {
   ): Promise<{ item: WorkItem }> =>
     request(`${pmBase(projectId)}/items/${encodeURIComponent(ref)}`, {
       method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     }),
 

@@ -263,45 +263,6 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
         />
       ) : null}
 
-      {metrics.gpuPerCard && gpuCards.length > 1 ? (
-        <MultiGpuSlotTile cards={gpuCards} />
-      ) : singleGpuCard ? (
-        <MetricTile
-          tileKey="gpu"
-          slotKey="gpu"
-          label={singleGpuCard.title}
-          value={singleGpuCard.valueLabel}
-          percent={singleGpuCard.barPercent}
-          detail={[shortGpuModelLabel(singleGpuCard.modelName), singleGpuCard.vramLabel]
-            .filter(Boolean)
-            .join(' · ')}
-          detailTitle={singleGpuCard.detailLabel}
-          className={`nodes-clean-metric--gpu-card${
-            singleGpuCard.thermalsLabel ? ' nodes-clean-metric--gpu-thermals' : ''
-          }`}
-          thermalsLabel={singleGpuCard.thermalsLabel}
-        />
-      ) : (
-        <MetricTile
-          tileKey="gpu"
-          slotKey="gpu"
-          label={t('shell.nodes.hosts.metricGpu')}
-          value={
-            gpuSummary.state === 'unavailable'
-              ? t('shell.nodes.hosts.metricEmpty')
-              : gpuSummary.valueLabel
-          }
-          percent={gpuSummary.barPercent}
-          detail={
-            gpuSummary.state === 'unavailable'
-              ? t('shell.nodes.hosts.metricWaiting')
-              : gpuSummary.detailLabel
-          }
-          empty={gpuSummary.state === 'unavailable'}
-          mutedValue={gpuSummary.state === 'none'}
-        />
-      )}
-
       {metrics.memory ? (
         <MetricTile
           tileKey="memory"
@@ -393,6 +354,45 @@ export function HostCardMetrics({ sample, metrics }: HostCardMetricsProps) {
           />
         )
       ) : null}
+
+      {metrics.gpuPerCard && gpuCards.length > 1 ? (
+        <MultiGpuSlotTile cards={gpuCards} />
+      ) : singleGpuCard ? (
+        <MetricTile
+          tileKey="gpu"
+          slotKey="gpu"
+          label={singleGpuCard.title}
+          value={singleGpuCard.valueLabel}
+          percent={singleGpuCard.barPercent}
+          detail={[shortGpuModelLabel(singleGpuCard.modelName), singleGpuCard.vramLabel]
+            .filter(Boolean)
+            .join(' · ')}
+          detailTitle={singleGpuCard.detailLabel}
+          className={`nodes-clean-metric--gpu-card${
+            singleGpuCard.thermalsLabel ? ' nodes-clean-metric--gpu-thermals' : ''
+          }`}
+          thermalsLabel={singleGpuCard.thermalsLabel}
+        />
+      ) : (
+        <MetricTile
+          tileKey="gpu"
+          slotKey="gpu"
+          label={t('shell.nodes.hosts.metricGpu')}
+          value={
+            gpuSummary.state === 'unavailable'
+              ? t('shell.nodes.hosts.metricEmpty')
+              : gpuSummary.valueLabel
+          }
+          percent={gpuSummary.barPercent}
+          detail={
+            gpuSummary.state === 'unavailable'
+              ? t('shell.nodes.hosts.metricWaiting')
+              : gpuSummary.detailLabel
+          }
+          empty={gpuSummary.state === 'unavailable'}
+          mutedValue={gpuSummary.state === 'none'}
+        />
+      )}
 
       {metrics.swapUptime ? (
         <MetricTile

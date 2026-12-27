@@ -11,6 +11,7 @@ import {
 import {
   getOrDefaultProjectPmConfig,
   getProjectDefinitionWorkspaceId,
+  getProjectPmConfig,
 } from "../db/pmBindings.js";
 import { listTaskWorkspaces } from "../db/taskWorkspaces.js";
 import { assertFencedPath } from "../mcpSkills/fsFence.js";
@@ -42,6 +43,7 @@ export interface ManagedPmCatalogProject {
   name: string;
   mode: PmMode;
   syncGitHubBoard: boolean;
+  pmConfigured: boolean;
   githubRepo: string | null;
   githubProjectNumber: number | null;
   definitionWorkspaceId: string | null;
@@ -197,6 +199,30 @@ function inspectLocalWorkspaceRoot(
   };
 }
 
+function normalizeLocalPathKey(rawPath: string): string {
+  const resolved = path.resolve(rawPath).replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function detectGitHubRepoInLocalDir(candidateDir: string | null | undefined): string | null {
+  const clean = typeof candidateDir === "string" ? candidateDir.trim() : "";
+  if (!clean || !path.isAbsolute(clean)) return null;
+  try {
+    const resolved = path.resolve(clean);
+    assertFencedPath(resolved, resolved);
+    const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return null;
+    return detectGitOriginRepo(resolved);
+  } catch {
+    return null;
+  }
+}
+
+export function inferLocalGithubRepoForProject(userId: string, projectId: string): string | null {
+  const catalog = buildManagedPmCatalog(userId);
+  return catalog.projects.find((entry) => entry.id === projectId)?.detectedGithubRepo ?? null;
+}
+
 /**
  * Strictly local/managed catalog built exclusively from Sovrel's already-managed
  * logical projects, workspaces, and task workspaces. Never invokes `gh repo list`
@@ -206,36 +232,66 @@ export function buildManagedPmCatalog(userId: string): ManagedPmCatalog {
   const projects = listProjects(userId);
   const allWorkspaces = listWorkspaces(userId);
   const allTaskWorkspaces = listTaskWorkspaces(userId);
+  const storedConfigByProject = new Map(
+    projects.map((project) => [project.id, getProjectPmConfig(userId, project.id)] as const),
+  );
   const configByProject = new Map(
-    projects.map((project) => [project.id, getOrDefaultProjectPmConfig(userId, project.id)] as const),
+    projects.map((project) => [
+      project.id,
+      storedConfigByProject.get(project.id) ?? getOrDefaultProjectPmConfig(userId, project.id),
+    ] as const),
   );
 
   const enrichedWorkspaces: ManagedPmCatalogWorkspace[] = allWorkspaces.map((workspace) => {
     const host = getHost(userId, workspace.hostId);
     const mapping = getPathMappingForWorkspace(userId, workspace.id);
+    const isLocalEnabled = Boolean(
+      host && host.config.enabled !== false && host.config.kind === "local",
+    );
     const verified = Boolean(
-      host &&
-        host.config.enabled !== false &&
-        host.config.kind === "local" &&
-        mapping?.state === "verified" &&
-        mapping.hostRoot,
+      isLocalEnabled && mapping?.state === "verified" && mapping.hostRoot,
     );
     const projConfig = workspace.projectId ? configByProject.get(workspace.projectId) : null;
-    const inspected =
+    const mdRoot = projConfig?.mdRoot ?? ".sovrel";
+    const roadmapPath = projConfig?.roadmapPath ?? "docs/roadmap.md";
+    const emptyInspected = {
+      hasSovrelDir: false,
+      hasProjectYaml: false,
+      hasLegacyPmJson: false,
+      hasIssuesDir: false,
+      hasRoadmap: false,
+      detectedGithubRepo: null,
+    };
+    const primaryRoot =
       verified && mapping?.hostRoot
-        ? inspectLocalWorkspaceRoot(
-            path.resolve(mapping.hostRoot),
-            projConfig?.mdRoot ?? ".sovrel",
-            projConfig?.roadmapPath ?? "docs/roadmap.md",
-          )
-        : {
-            hasSovrelDir: false,
-            hasProjectYaml: false,
-            hasLegacyPmJson: false,
-            hasIssuesDir: false,
-            hasRoadmap: false,
-            detectedGithubRepo: null,
-          };
+        ? path.resolve(mapping.hostRoot)
+        : isLocalEnabled && workspace.cwd.trim() && path.isAbsolute(workspace.cwd)
+          ? path.resolve(workspace.cwd)
+          : null;
+    let inspected = primaryRoot
+      ? inspectLocalWorkspaceRoot(primaryRoot, mdRoot, roadmapPath)
+      : emptyInspected;
+
+    if (isLocalEnabled && !inspected.detectedGithubRepo) {
+      let detected =
+        primaryRoot && workspace.cwd.trim() && path.isAbsolute(workspace.cwd)
+          ? detectGitHubRepoInLocalDir(workspace.cwd)
+          : null;
+      if (!detected && workspace.cwd.trim() && path.isAbsolute(workspace.cwd)) {
+        const wsKey = normalizeLocalPathKey(workspace.cwd);
+        for (const tw of allTaskWorkspaces) {
+          if (tw.hostId !== workspace.hostId) continue;
+          if (normalizeLocalPathKey(tw.projectCwd) !== wsKey) continue;
+          detected =
+            detectGitHubRepoInLocalDir(tw.projectCwd) ??
+            detectGitHubRepoInLocalDir(tw.worktreePath);
+          if (detected) break;
+        }
+      }
+      if (detected) {
+        inspected = { ...inspected, detectedGithubRepo: detected };
+      }
+    }
 
     return {
       id: workspace.id,
@@ -253,6 +309,7 @@ export function buildManagedPmCatalog(userId: string): ManagedPmCatalog {
   });
 
   const enrichedProjects: ManagedPmCatalogProject[] = projects.map((project) => {
+    const storedConfig = storedConfigByProject.get(project.id) ?? null;
     const config = configByProject.get(project.id) ?? getOrDefaultProjectPmConfig(userId, project.id);
     const definitionWorkspaceId = getProjectDefinitionWorkspaceId(userId, project.id);
     const ws = enrichedWorkspaces.filter((entry) => entry.projectId === project.id);
@@ -266,6 +323,7 @@ export function buildManagedPmCatalog(userId: string): ManagedPmCatalog {
       name: project.name,
       mode: config.mode,
       syncGitHubBoard: Boolean(config.syncGitHubBoard),
+      pmConfigured: storedConfig !== null,
       githubRepo: config.githubRepo,
       githubProjectNumber: config.githubProjectNumber,
       definitionWorkspaceId,

@@ -48,6 +48,7 @@ export function PlanSourcesSidebar({
     name: project.name,
     mode: 'markdown',
     syncGitHubBoard: false,
+    pmConfigured: false,
     githubRepo: null,
     githubProjectNumber: null,
     definitionWorkspaceId: null,
