@@ -13,7 +13,7 @@ import type { UsageCursorMap } from "./types.js";
  * - Enforces a 22s soft deadline returning valid partial JSON so cursors persist incrementally.
  * - Strictly sets `follow_symlinks=False` everywhere to prevent symlink escapes.
  */
-export const REMOTE_USAGE_SYNC_SCRIPT = String.raw`
+const REMOTE_USAGE_SYNC_SCRIPT_SRC = String.raw`
 import base64, datetime, json, os, re, sqlite3, sys, time
 
 MAX_DEPTH = 4
@@ -142,6 +142,21 @@ def extract_user_text(content):
                     return t
     return ""
 
+def bump_slice(bm, sm, it, cr, cw, ot, rt, tt):
+    if tt <= 0 and it <= 0 and ot <= 0: return
+    k = sm or "unknown"
+    sl = bm.get(k)
+    if sl is None:
+        sl = {"model": k, "turnCount": 0, "inputTokens": 0, "cachedInputTokens": 0, "cacheWriteTokens": 0, "outputTokens": 0, "reasoningTokens": 0, "totalTokens": 0}
+        bm[k] = sl
+    sl["turnCount"] += 1; sl["inputTokens"] += it; sl["cachedInputTokens"] += cr
+    sl["cacheWriteTokens"] += cw; sl["outputTokens"] += ot; sl["reasoningTokens"] += rt; sl["totalTokens"] += tt
+
+def finish_slices(bm, fallback):
+    raw = sorted(bm.values(), key=lambda x: (-x["totalTokens"], x["model"]))
+    mu = raw if any(s["model"] != "unknown" for s in raw) else []
+    return mu, next((s["model"] for s in mu if s["model"] != "unknown"), fallback)
+
 def parse_codex_file(fpath, fname, mtime_ms, size):
     m = UUID_RE.search(fname)
     sid = m.group(1) if m else (fname[:-6] if fname.endswith(".jsonl") else fname)
@@ -149,10 +164,14 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
     user_title = ""
     cwd = model = rate_limits = None
     observed_models = []
+    by_model = {}
     started = last_act = None
     task_started = task_complete = user_msgs = 0
     in_t = cached_t = write_t = out_t = reason_t = tot_t = 0
     has_sample = False
+
+    def add_slice(s_model, d_in, d_cached, d_write, d_out, d_reason, d_tot):
+        bump_slice(by_model, s_model, d_in, d_cached, d_write, d_out, d_reason, d_tot)
 
     def feed_line(raw_line):
         nonlocal sid, explicit_title, user_title, cwd, model, rate_limits, started, last_act
@@ -246,19 +265,24 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
                 tu = pl
             if tu is not None:
                 has_sample = True
-                in_t = nint(tu.get("input_tokens")) if nint(tu.get("input_tokens")) is not None else in_t
-                cached_t = nint(tu.get("cached_input_tokens")) if nint(tu.get("cached_input_tokens")) is not None else cached_t
+                nin = nint(tu.get("input_tokens"))
+                nc = nint(tu.get("cached_input_tokens"))
                 cw = nint(tu.get("cache_write_input_tokens"))
                 if cw is None:
                     cw = nint(tu.get("cache_creation_input_tokens"))
-                write_t = cw if cw is not None else write_t
-                out_t = nint(tu.get("output_tokens")) if nint(tu.get("output_tokens")) is not None else out_t
+                nout = nint(tu.get("output_tokens"))
                 ro = nint(tu.get("reasoning_output_tokens"))
                 if ro is None:
                     ro = nint(tu.get("reasoning_tokens"))
-                reason_t = ro if ro is not None else reason_t
                 rtot = nint(tu.get("total_tokens"))
-                tot_t = rtot if rtot is not None else (in_t + out_t)
+                nxt_in = nin if nin is not None else in_t
+                nxt_cached = nc if nc is not None else cached_t
+                nxt_write = cw if cw is not None else write_t
+                nxt_out = nout if nout is not None else out_t
+                nxt_reason = ro if ro is not None else reason_t
+                nxt_tot = rtot if rtot is not None else (nxt_in + nxt_out)
+                add_slice(model, max(0, nxt_in - in_t), max(0, nxt_cached - cached_t), max(0, nxt_write - write_t), max(0, nxt_out - out_t), max(0, nxt_reason - reason_t), max(0, nxt_tot - tot_t, max(0, nxt_in - in_t) + max(0, nxt_out - out_t)))
+                in_t, cached_t, write_t, out_t, reason_t, tot_t = nxt_in, nxt_cached, nxt_write, nxt_out, nxt_reason, nxt_tot
 
     with open(fpath, "rb") as fh:
         if size <= CODEX_FAST_THRESHOLD:
@@ -280,9 +304,10 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
     resolved_started = min(started, resolved_last) if started is not None else None
     session = None
     if tot_t > 0 or in_t > 0 or out_t > 0:
+        model_usage, dom_model = finish_slices(by_model, model)
         session = {
             "provider": "codex", "sessionId": sid, "title": explicit_title or user_title or "Codex session",
-            "workspaceLabel": ws_label(cwd), "model": model, "models": observed_models,
+            "workspaceLabel": ws_label(cwd), "model": dom_model, "models": observed_models, "modelUsage": model_usage,
             "turnCount": turns,
             "inputTokens": in_t, "cachedInputTokens": cached_t, "cacheWriteTokens": write_t,
             "outputTokens": out_t, "reasoningTokens": reason_t, "totalTokens": max(tot_t, in_t + out_t),
@@ -413,24 +438,31 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
                 continue
             if role != "assistant":
                 continue
-            if isinstance(msg.get("model"), str) and msg["model"].strip():
-                model = msg["model"].strip()
-                if model not in observed_models:
-                    observed_models.append(model)
+            msg_model = msg.get("model").strip() if isinstance(msg.get("model"), str) and msg["model"].strip() else None
+            if msg_model:
+                model = msg_model
+                if msg_model not in observed_models:
+                    observed_models.append(msg_model)
             usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
             if not usage:
                 continue
             mid = msg.get("id") if isinstance(msg.get("id"), str) and msg["id"].strip() else None
             rid = entry.get("requestId") if isinstance(entry.get("requestId"), str) and entry["requestId"].strip() else None
             key = ("m:" + mid) if mid else (("r:" + rid) if rid else ("l:" + str(idx)))
+            prev_m = by_msg[key][4] if key in by_msg else None
             by_msg[key] = (
                 nint(usage.get("input_tokens")) or 0,
                 nint(usage.get("cache_read_input_tokens")) or 0,
                 nint(usage.get("cache_creation_input_tokens")) or 0,
                 nint(usage.get("output_tokens")) or 0,
+                msg_model or prev_m or model,
             )
     if not by_msg:
         return None
+    by_model = {}
+    for v in by_msg.values():
+        bump_slice(by_model, v[4], v[0], v[1], v[2], v[3], 0, v[0] + v[1] + v[2] + v[3])
+    model_usage, dom_model = finish_slices(by_model, model)
     in_t = sum(v[0] for v in by_msg.values())
     cached_t = sum(v[1] for v in by_msg.values())
     write_t = sum(v[2] for v in by_msg.values())
@@ -440,7 +472,7 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
         return None
     return {
         "provider": "claude-code", "sessionId": "claude:" + native_id,
-        "title": title or "Claude Code session", "workspaceLabel": ws_label(cwd), "model": model, "models": observed_models,
+        "title": title or "Claude Code session", "workspaceLabel": ws_label(cwd), "model": dom_model, "models": observed_models, "modelUsage": model_usage,
         "turnCount": max(user_turns, len(by_msg)),
         "inputTokens": in_t, "cachedInputTokens": cached_t, "cacheWriteTokens": write_t,
         "outputTokens": out_t, "reasoningTokens": 0, "totalTokens": tot_t,
@@ -451,6 +483,7 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
 def parse_agy_file(fpath, cid, mtime_ms, size):
     model = ws = title = user_title = None
     observed_models = []
+    by_model = {}
     started = last_act = None
     model_turns = user_turns = in_t = cr_t = cw_t = out_t = reason_t = dtot = 0
     with open(fpath, "rb") as fh:
@@ -495,20 +528,17 @@ def parse_agy_file(fpath, cid, mtime_ms, size):
             rt = nint(obj.get("reasoning_tokens") if obj.get("reasoning_tokens") is not None else obj.get("reasoning_output_tokens")) or 0
             tt = nint(obj.get("total_tokens") if obj.get("total_tokens") is not None else obj.get("totalTokens")) or 0
             if it > 0 or cr > 0 or cw > 0 or ot > 0 or tt > 0:
-                model_turns += 1
-                in_t += it
-                cr_t += cr
-                cw_t += cw
-                out_t += ot
-                reason_t += rt
-                dtot += max(tt, it + cr + cw + ot)
+                row_tot = max(tt, it + cr + cw + ot)
+                model_turns += 1; in_t += it; cr_t += cr; cw_t += cw; out_t += ot; reason_t += rt; dtot += row_tot
+                bump_slice(by_model, rm or model, it, cr, cw, ot, rt, row_tot)
     total = max(dtot, in_t + cr_t + cw_t + out_t)
     if total <= 0:
         return None
+    model_usage, dom_model = finish_slices(by_model, model)
     return {
         "provider": "agy", "sessionId": "agy:" + cid,
         "title": title or user_title or ("AGY session " + cid[:8]),
-        "workspaceLabel": ws, "model": model, "models": observed_models,
+        "workspaceLabel": ws, "model": dom_model, "models": observed_models, "modelUsage": model_usage,
         "turnCount": max(model_turns, user_turns, 1),
         "inputTokens": in_t, "cachedInputTokens": cr_t, "cacheWriteTokens": cw_t,
         "outputTokens": out_t, "reasoningTokens": reason_t, "totalTokens": total,
@@ -704,6 +734,13 @@ if __name__ == "__main__":
     main()
 `;
 
+export const REMOTE_USAGE_SYNC_SCRIPT = REMOTE_USAGE_SYNC_SCRIPT_SRC.split("\n")
+  .map((line) => {
+    const match = line.match(/^( +)(.*)$/);
+    return match ? `${" ".repeat(Math.floor(match[1]!.length / 2))}${match[2]}` : line;
+  })
+  .filter((line) => line.trim().length > 0)
+  .join("\n");
 export function buildRemoteUsageSyncScript(
   codexCursors: UsageCursorMap,
   claudeCursors: UsageCursorMap,

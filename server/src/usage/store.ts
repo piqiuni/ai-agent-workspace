@@ -4,6 +4,7 @@ import {
   computeSessionCost,
   defaultUsageUserSettings,
   isMissingUsageModel,
+  roundUsd,
   sanitizeUsageText,
   validateUsageUserSettings,
 } from "./pricing.js";
@@ -15,6 +16,7 @@ import {
   type UsageLedgerRecord,
   type UsageLedgerUpsert,
   type UsageModelPrice,
+  type UsageModelUsageSlice,
   type UsageProviderId,
   type UsageQuotaProviderId,
   type UsageQuotaRecord,
@@ -74,8 +76,100 @@ function normalizeModelsList(raw: unknown, primaryModel: string | null): string[
   return [...seen].slice(0, 32);
 }
 
+function normalizeModelUsageSlices(raw: unknown): UsageModelUsageSlice[] {
+  const source = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string" && raw.trim()
+      ? parseJsonSafe<unknown>(raw)
+      : null;
+  if (!Array.isArray(source)) return [];
+  const out: UsageModelUsageSlice[] = [];
+  for (const entry of source) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const model = typeof rec.model === "string" ? rec.model.trim().slice(0, 128) : "";
+    if (!model) continue;
+    const inputTokens = toNonNegInt(rec.inputTokens);
+    const cachedInputTokens = toNonNegInt(rec.cachedInputTokens);
+    const cacheWriteTokens = toNonNegInt(rec.cacheWriteTokens);
+    const outputTokens = toNonNegInt(rec.outputTokens);
+    const reasoningTokens = toNonNegInt(rec.reasoningTokens);
+    const totalTokens = Math.max(toNonNegInt(rec.totalTokens), inputTokens + outputTokens);
+    if (totalTokens <= 0) continue;
+    const rawCost = toOptionalNum(rec.estimatedCostUsd);
+    const cs = rec.costSource === "native" || rec.costSource === "estimated" || rec.costSource === "unpriced"
+      ? rec.costSource
+      : undefined;
+    out.push({
+      model,
+      turnCount: toNonNegInt(rec.turnCount),
+      inputTokens,
+      cachedInputTokens,
+      cacheWriteTokens,
+      outputTokens,
+      reasoningTokens,
+      totalTokens,
+      ...(rawCost !== null ? { estimatedCostUsd: rawCost } : {}),
+      ...(cs ? { costSource: cs } : {}),
+    });
+  }
+  return out
+    .sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model))
+    .slice(0, 64);
+}
+
+function priceModelUsageSlices(params: {
+  provider: UsageProviderId;
+  slices: UsageModelUsageSlice[];
+  nativeCostUsd: number | null;
+  settings: UsageUserSettings;
+  remotePrices: Map<string, UsageModelPrice>;
+}): {
+  slices: UsageModelUsageSlice[];
+  nativeCostUsd: number | null;
+  estimatedCostUsd: number | null;
+  costSource: UsageCostSource;
+} {
+  if (params.nativeCostUsd !== null && Number.isFinite(params.nativeCostUsd) && params.nativeCostUsd >= 0) {
+    return {
+      slices: params.slices.map((s) => ({ ...s, costSource: "native" as const, estimatedCostUsd: null })),
+      nativeCostUsd: roundUsd(params.nativeCostUsd),
+      estimatedCostUsd: null,
+      costSource: "native",
+    };
+  }
+  let sumEst = 0;
+  let hasEst = false;
+  const priced = params.slices.map((slice) => {
+    const cost = computeSessionCost({
+      provider: params.provider,
+      model: slice.model === "unknown" ? null : slice.model,
+      inputTokens: slice.inputTokens,
+      cachedInputTokens: slice.cachedInputTokens,
+      cacheWriteTokens: slice.cacheWriteTokens,
+      outputTokens: slice.outputTokens,
+      nativeCostUsd: null,
+      pricingOverrides: params.settings.pricingOverrides,
+      modelAliases: params.settings.modelAliases,
+      remotePrices: params.remotePrices,
+    });
+    if (cost.costSource === "estimated") {
+      hasEst = true;
+      sumEst += cost.estimatedCostUsd ?? 0;
+    }
+    return { ...slice, estimatedCostUsd: cost.estimatedCostUsd, costSource: cost.costSource };
+  });
+  return {
+    slices: priced,
+    nativeCostUsd: null,
+    estimatedCostUsd: hasEst ? roundUsd(sumEst) : null,
+    costSource: hasEst ? "estimated" : "unpriced",
+  };
+}
+
 function rowToLedgerRecord(row: Record<string, unknown>): UsageLedgerRecord {
   const model = row.model == null ? null : String(row.model);
+  const modelUsage = normalizeModelUsageSlices(row.model_usage_json);
   return {
     userId: String(row.user_id),
     hostId: String(row.host_id),
@@ -86,6 +180,7 @@ function rowToLedgerRecord(row: Record<string, unknown>): UsageLedgerRecord {
     title: String(row.title ?? ""),
     model,
     models: normalizeModelsList(row.models_json, model),
+    ...(modelUsage.length > 0 ? { modelUsage } : {}),
     parserVersion: Math.max(1, toNonNegInt(row.parser_version ?? 1)),
     turnCount: toNonNegInt(row.turn_count),
     inputTokens: toNonNegInt(row.input_tokens),
@@ -154,35 +249,42 @@ export function getUsageSettings(userId: string): {
  */
 export function rebuildDailyBucketsInTx(userId: string, now: number): void {
   db.prepare("DELETE FROM usage_daily_buckets WHERE user_id = ?").run(userId);
-  db.prepare(
-    `INSERT INTO usage_daily_buckets (
-      user_id, day_utc, host_id, provider, model,
-      sessions_count, turn_count,
-      input_tokens, cached_input_tokens, cache_write_tokens,
-      output_tokens, reasoning_tokens, total_tokens,
-      native_cost_usd, estimated_cost_usd, updated_at
-    )
-    SELECT
-      user_id,
-      strftime('%Y-%m-%d', last_activity_at / 1000, 'unixepoch') AS day_utc,
-      host_id,
-      provider,
-      COALESCE(model, '') AS model,
-      COUNT(*) AS sessions_count,
-      SUM(turn_count) AS turn_count,
-      SUM(input_tokens) AS input_tokens,
-      SUM(cached_input_tokens) AS cached_input_tokens,
-      SUM(cache_write_tokens) AS cache_write_tokens,
-      SUM(output_tokens) AS output_tokens,
-      SUM(reasoning_tokens) AS reasoning_tokens,
-      SUM(total_tokens) AS total_tokens,
-      SUM(CASE WHEN cost_source = 'native' THEN COALESCE(native_cost_usd, 0) ELSE 0 END) AS native_cost_usd,
-      SUM(CASE WHEN cost_source = 'estimated' THEN COALESCE(estimated_cost_usd, 0) ELSE 0 END) AS estimated_cost_usd,
-      ?
-    FROM session_usage_ledger
-    WHERE user_id = ?
-    GROUP BY user_id, day_utc, host_id, provider, COALESCE(model, '')`,
-  ).run(now, userId);
+  const rows = db.prepare(
+    `SELECT strftime('%Y-%m-%d', last_activity_at / 1000, 'unixepoch') AS day_utc,
+            host_id, provider, model, model_usage_json, turn_count,
+            input_tokens, cached_input_tokens, cache_write_tokens,
+            output_tokens, reasoning_tokens, total_tokens,
+            cost_source, native_cost_usd, estimated_cost_usd
+     FROM session_usage_ledger WHERE user_id = ?`,
+  ).all(userId) as Array<Record<string, unknown>>;
+  type Bucket = { dayUtc: string; hostId: string; provider: string; model: string; sessionsCount: number; turnCount: number; inputTokens: number; cachedInputTokens: number; cacheWriteTokens: number; outputTokens: number; reasoningTokens: number; totalTokens: number; nativeCostUsd: number; estimatedCostUsd: number; };
+  const buckets = new Map<string, Bucket>();
+  const addBucket = (dayUtc: string, hostId: string, provider: string, model: string, turnCount: number, inT: number, crT: number, cwT: number, outT: number, reT: number, totT: number, natUsd: number, estUsd: number) => {
+    const key = `${dayUtc}\0${hostId}\0${provider}\0${model}`;
+    let b = buckets.get(key);
+    if (!b) { b = { dayUtc, hostId, provider, model, sessionsCount: 0, turnCount: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, nativeCostUsd: 0, estimatedCostUsd: 0 }; buckets.set(key, b); }
+    b.sessionsCount += 1; b.turnCount += turnCount; b.inputTokens += inT; b.cachedInputTokens += crT;
+    b.cacheWriteTokens += cwT; b.outputTokens += outT; b.reasoningTokens += reT; b.totalTokens += totT;
+    b.nativeCostUsd += natUsd; b.estimatedCostUsd += estUsd;
+  };
+  for (const r of rows) {
+    const dayUtc = String(r.day_utc ?? ""), hostId = String(r.host_id), provider = String(r.provider);
+    const cs = String(r.cost_source ?? "unpriced"), natTotal = cs === "native" ? (toOptionalNum(r.native_cost_usd) ?? 0) : 0;
+    const estTotal = cs === "estimated" ? (toOptionalNum(r.estimated_cost_usd) ?? 0) : 0;
+    const slices = normalizeModelUsageSlices(r.model_usage_json);
+    if (slices.length > 0) {
+      const sumTok = slices.reduce((s, x) => s + x.totalTokens, 0);
+      for (const s of slices) {
+        const sNat = cs === "native" && sumTok > 0 ? roundUsd(natTotal * (s.totalTokens / sumTok)) : 0;
+        const sEst = cs !== "native" && s.costSource === "estimated" ? (s.estimatedCostUsd ?? 0) : 0;
+        addBucket(dayUtc, hostId, provider, s.model, s.turnCount, s.inputTokens, s.cachedInputTokens, s.cacheWriteTokens, s.outputTokens, s.reasoningTokens, s.totalTokens, sNat, sEst);
+      }
+    } else {
+      addBucket(dayUtc, hostId, provider, r.model == null ? "" : String(r.model), toNonNegInt(r.turn_count), toNonNegInt(r.input_tokens), toNonNegInt(r.cached_input_tokens), toNonNegInt(r.cache_write_tokens), toNonNegInt(r.output_tokens), toNonNegInt(r.reasoning_tokens), toNonNegInt(r.total_tokens), natTotal, estTotal);
+    }
+  }
+  const ins = db.prepare(`INSERT INTO usage_daily_buckets (user_id, day_utc, host_id, provider, model, sessions_count, turn_count, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, total_tokens, native_cost_usd, estimated_cost_usd, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const b of buckets.values()) ins.run(userId, b.dayUtc, b.hostId, b.provider, b.model, b.sessionsCount, b.turnCount, b.inputTokens, b.cachedInputTokens, b.cacheWriteTokens, b.outputTokens, b.reasoningTokens, b.totalTokens, roundUsd(b.nativeCostUsd), roundUsd(b.estimatedCostUsd), now);
 }
 
 function recalculateNonNativeRowsInTx(
@@ -193,7 +295,7 @@ function recalculateNonNativeRowsInTx(
 ): number {
   const nonNativeRows = db
     .prepare(
-      `SELECT host_id, provider, session_id, model,
+      `SELECT host_id, provider, session_id, model, model_usage_json,
               input_tokens, cached_input_tokens, cache_write_tokens, output_tokens
        FROM session_usage_ledger
        WHERE user_id = ? AND cost_source != 'native'`,
@@ -205,6 +307,7 @@ function recalculateNonNativeRowsInTx(
      SET estimated_cost_usd = ?, cost_source = ?,
          model = COALESCE(?, model),
          models_json = CASE WHEN ? IS NOT NULL AND (models_json IS NULL OR models_json = '[]' OR TRIM(models_json) = '') THEN ? ELSE models_json END,
+         model_usage_json = CASE WHEN ? != '[]' THEN ? ELSE model_usage_json END,
          parser_version = MAX(parser_version, ?)
      WHERE user_id = ? AND host_id = ? AND provider = ? AND session_id = ?`,
   );
@@ -213,31 +316,28 @@ function recalculateNonNativeRowsInTx(
   for (const row of nonNativeRows) {
     const provider = String(row.provider) as UsageProviderId;
     const rawModel = row.model == null ? null : String(row.model);
-    const assignLegacy = provider === "codex" && isMissingUsageModel(rawModel);
-    const cost = computeSessionCost({
-      provider,
-      model: rawModel,
-      inputTokens: toNonNegInt(row.input_tokens),
-      cachedInputTokens: toNonNegInt(row.cached_input_tokens),
-      cacheWriteTokens: toNonNegInt(row.cache_write_tokens),
-      outputTokens: toNonNegInt(row.output_tokens),
-      nativeCostUsd: null,
-      pricingOverrides: settings.pricingOverrides,
-      modelAliases: settings.modelAliases,
-      remotePrices,
-    });
-    const fallbackModel = assignLegacy && cost.costSource === "estimated" ? CODEX_LEGACY_DEFAULT_MODEL : null;
+    const slices = normalizeModelUsageSlices(row.model_usage_json);
+    const assignLegacy = slices.length === 0 && provider === "codex" && isMissingUsageModel(rawModel);
+    let estUsd: number | null; let costSource: UsageCostSource; let slicesJson = "[]";
+    if (slices.length > 0) {
+      const priced = priceModelUsageSlices({ provider, slices, nativeCostUsd: null, settings, remotePrices });
+      estUsd = priced.estimatedCostUsd; costSource = priced.costSource; slicesJson = JSON.stringify(priced.slices);
+    } else {
+      const cost = computeSessionCost({
+        provider, model: rawModel,
+        inputTokens: toNonNegInt(row.input_tokens), cachedInputTokens: toNonNegInt(row.cached_input_tokens),
+        cacheWriteTokens: toNonNegInt(row.cache_write_tokens), outputTokens: toNonNegInt(row.output_tokens),
+        nativeCostUsd: null, pricingOverrides: settings.pricingOverrides, modelAliases: settings.modelAliases, remotePrices,
+      });
+      estUsd = cost.estimatedCostUsd; costSource = cost.costSource;
+    }
+    const fallbackModel = assignLegacy && costSource === "estimated" ? CODEX_LEGACY_DEFAULT_MODEL : null;
     updateStmt.run(
-      cost.estimatedCostUsd,
-      cost.costSource,
-      fallbackModel,
-      fallbackModel,
+      estUsd, costSource, fallbackModel, fallbackModel,
       fallbackModel ? JSON.stringify([fallbackModel]) : null,
+      slicesJson, slicesJson,
       assignLegacy ? USAGE_PARSER_VERSION : 1,
-      userId,
-      String(row.host_id),
-      provider,
-      String(row.session_id),
+      userId, String(row.host_id), provider, String(row.session_id),
     );
     recalculatedSessions += 1;
   }
@@ -290,10 +390,14 @@ export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): 
   return inImmediateTransaction(() => {
     const rows = db
       .prepare(
-        `SELECT host_id, provider, session_id, model, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens
+        `SELECT host_id, provider, session_id, model, model_usage_json, cost_source, estimated_cost_usd,
+                input_tokens, cached_input_tokens, cache_write_tokens, output_tokens
          FROM session_usage_ledger
-         WHERE user_id = ? AND cost_source = 'unpriced'
-           AND ((model IS NOT NULL AND TRIM(model) != '') OR provider = 'codex')`,
+         WHERE user_id = ? AND cost_source != 'native'
+           AND (
+             (cost_source = 'unpriced' AND ((model IS NOT NULL AND TRIM(model) != '') OR provider = 'codex'))
+             OR model_usage_json LIKE '%"unpriced"%'
+           )`,
       )
       .all(userId) as Array<Record<string, unknown>>;
     if (rows.length === 0) return 0;
@@ -305,6 +409,7 @@ export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): 
            cost_source = ?,
            model = COALESCE(?, model),
            models_json = CASE WHEN ? IS NOT NULL AND (models_json IS NULL OR models_json = '[]' OR TRIM(models_json) = '') THEN ? ELSE models_json END,
+           model_usage_json = CASE WHEN ? != '[]' THEN ? ELSE model_usage_json END,
            parser_version = MAX(parser_version, ?)
        WHERE user_id = ? AND host_id = ? AND provider = ? AND session_id = ?`,
     );
@@ -312,32 +417,31 @@ export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): 
     for (const row of rows) {
       const provider = String(row.provider) as UsageProviderId;
       const rawModel = row.model == null ? null : String(row.model);
-      const assignLegacy = provider === "codex" && isMissingUsageModel(rawModel);
-      const cost = computeSessionCost({
-        provider,
-        model: rawModel,
-        inputTokens: toNonNegInt(row.input_tokens),
-        cachedInputTokens: toNonNegInt(row.cached_input_tokens),
-        cacheWriteTokens: toNonNegInt(row.cache_write_tokens),
-        outputTokens: toNonNegInt(row.output_tokens),
-        nativeCostUsd: null,
-        pricingOverrides: settings.pricingOverrides,
-        modelAliases: settings.modelAliases,
-        remotePrices,
-      });
-      if (cost.costSource === "unpriced") continue;
+      const slices = normalizeModelUsageSlices(row.model_usage_json);
+      const assignLegacy = slices.length === 0 && provider === "codex" && isMissingUsageModel(rawModel);
+      let estUsd: number | null; let costSource: UsageCostSource; let slicesJson = "[]";
+      if (slices.length > 0) {
+        const priced = priceModelUsageSlices({ provider, slices, nativeCostUsd: null, settings, remotePrices });
+        const nextJson = JSON.stringify(priced.slices);
+        if (nextJson === String(row.model_usage_json ?? "") && priced.costSource === String(row.cost_source ?? "") && priced.estimatedCostUsd === toOptionalNum(row.estimated_cost_usd)) continue;
+        estUsd = priced.estimatedCostUsd; costSource = priced.costSource; slicesJson = nextJson;
+      } else {
+        const cost = computeSessionCost({
+          provider, model: rawModel,
+          inputTokens: toNonNegInt(row.input_tokens), cachedInputTokens: toNonNegInt(row.cached_input_tokens),
+          cacheWriteTokens: toNonNegInt(row.cache_write_tokens), outputTokens: toNonNegInt(row.output_tokens),
+          nativeCostUsd: null, pricingOverrides: settings.pricingOverrides, modelAliases: settings.modelAliases, remotePrices,
+        });
+        if (cost.costSource === "unpriced") continue;
+        estUsd = cost.estimatedCostUsd; costSource = cost.costSource;
+      }
       const fallbackModel = assignLegacy ? CODEX_LEGACY_DEFAULT_MODEL : null;
       updateStmt.run(
-        cost.estimatedCostUsd,
-        cost.costSource,
-        fallbackModel,
-        fallbackModel,
+        estUsd, costSource, fallbackModel, fallbackModel,
         fallbackModel ? JSON.stringify([fallbackModel]) : null,
+        slicesJson, slicesJson,
         assignLegacy ? USAGE_PARSER_VERSION : 1,
-        userId,
-        String(row.host_id),
-        provider,
-        String(row.session_id),
+        userId, String(row.host_id), provider, String(row.session_id),
       );
       updated += 1;
     }
@@ -418,8 +522,8 @@ export function upsertUsageLedgerAndQuotas(
         output_tokens, reasoning_tokens, total_tokens,
         native_cost_usd, estimated_cost_usd, cost_source,
         started_at, last_activity_at, source_mtime_ms, source_size, synced_at,
-        parser_version, models_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        parser_version, models_json, model_usage_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, host_id, provider, session_id) DO UPDATE SET
         host_name = excluded.host_name,
         workspace_path = COALESCE(excluded.workspace_path, session_usage_ledger.workspace_path),
@@ -444,7 +548,8 @@ export function upsertUsageLedgerAndQuotas(
         source_size = excluded.source_size,
         synced_at = excluded.synced_at,
         parser_version = MAX(session_usage_ledger.parser_version, excluded.parser_version),
-        models_json = CASE WHEN excluded.models_json != '[]' THEN excluded.models_json ELSE session_usage_ledger.models_json END`,
+        models_json = CASE WHEN excluded.models_json != '[]' THEN excluded.models_json ELSE session_usage_ledger.models_json END,
+        model_usage_json = CASE WHEN excluded.model_usage_json != '[]' THEN excluded.model_usage_json ELSE session_usage_ledger.model_usage_json END`,
     );
 
     let updatedSessions = 0;
@@ -460,54 +565,39 @@ export function upsertUsageLedgerAndQuotas(
       );
       const rawModel = item.model?.trim() ? item.model.trim().slice(0, 128) : null;
       const parserVersion = Math.max(1, toNonNegInt(item.parserVersion ?? USAGE_PARSER_VERSION));
+      const rawSlices = normalizeModelUsageSlices(item.modelUsage);
       const model =
         item.provider === "codex" &&
+        rawSlices.length === 0 &&
         isMissingUsageModel(rawModel) &&
         parserVersion >= USAGE_PARSER_VERSION
           ? CODEX_LEGACY_DEFAULT_MODEL
-          : rawModel;
+          : rawModel ?? rawSlices.find((s) => s.model !== "unknown")?.model ?? null;
       const models = normalizeModelsList(item.models, model);
-      const cost = computeSessionCost({
-        provider: item.provider,
-        model,
-        inputTokens,
-        cachedInputTokens,
-        cacheWriteTokens,
-        outputTokens,
-        nativeCostUsd: item.nativeCostUsd,
-        pricingOverrides: settings.pricingOverrides,
-        modelAliases: settings.modelAliases,
-        remotePrices,
-      });
+      let costNative: number | null; let costEst: number | null; let costSource: UsageCostSource;
+      let pricedSlicesJson = "[]";
+      if (rawSlices.length > 0) {
+        const priced = priceModelUsageSlices({ provider: item.provider, slices: rawSlices, nativeCostUsd: item.nativeCostUsd, settings, remotePrices });
+        costNative = priced.nativeCostUsd; costEst = priced.estimatedCostUsd; costSource = priced.costSource;
+        pricedSlicesJson = JSON.stringify(priced.slices);
+      } else {
+        const cost = computeSessionCost({
+          provider: item.provider, model, inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens,
+          nativeCostUsd: item.nativeCostUsd, pricingOverrides: settings.pricingOverrides, modelAliases: settings.modelAliases, remotePrices,
+        });
+        costNative = cost.nativeCostUsd; costEst = cost.estimatedCostUsd; costSource = cost.costSource;
+      }
       const lastActivityAt = toOptionalEpochMs(item.lastActivityAt) ?? now;
       const startedAt = toOptionalEpochMs(item.startedAt);
 
       ledgerStmt.run(
-        userId,
-        item.hostId,
-        item.provider,
-        item.sessionId,
-        sanitizeUsageText(item.hostName, 80),
-        item.workspacePath,
-        sanitizeUsageText(item.title, 160),
-        model,
-        toNonNegInt(item.turnCount),
-        inputTokens,
-        cachedInputTokens,
-        cacheWriteTokens,
-        outputTokens,
-        reasoningTokens,
-        totalTokens,
-        cost.nativeCostUsd,
-        cost.estimatedCostUsd,
-        cost.costSource,
-        startedAt,
-        lastActivityAt,
-        toNonNegInt(item.sourceMtimeMs),
-        toNonNegInt(item.sourceSize),
-        now,
-        parserVersion,
-        JSON.stringify(models),
+        userId, item.hostId, item.provider, item.sessionId,
+        sanitizeUsageText(item.hostName, 80), item.workspacePath, sanitizeUsageText(item.title, 160),
+        model, toNonNegInt(item.turnCount),
+        inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens,
+        costNative, costEst, costSource, startedAt, lastActivityAt,
+        toNonNegInt(item.sourceMtimeMs), toNonNegInt(item.sourceSize), now, parserVersion,
+        JSON.stringify(models), pricedSlicesJson,
       );
       updatedSessions += 1;
     }
@@ -593,13 +683,8 @@ export function listLedgerRowsForUser(
     conditions.push("provider = ?");
     params.push(filters.provider);
   }
-  if (filters.model) {
-    if (filters.model === "unknown") {
-      conditions.push("(model IS NULL OR model = '')");
-    } else {
-      conditions.push("model = ?");
-      params.push(filters.model);
-    }
+  if (filters.model === "unknown") {
+    conditions.push("(model IS NULL OR model = '')");
   }
 
   const rows = db
@@ -609,7 +694,14 @@ export function listLedgerRowsForUser(
        ORDER BY last_activity_at DESC`,
     )
     .all(...params) as Array<Record<string, unknown>>;
-  return rows.map(rowToLedgerRecord);
+  const records = rows.map(rowToLedgerRecord);
+  if (filters.model && filters.model !== "unknown") {
+    const target = filters.model;
+    return records.filter(
+      (rec) => rec.model === target || (rec.modelUsage?.some((s) => s.model === target) ?? false),
+    );
+  }
+  return records;
 }
 
 export function getLedgerSession(

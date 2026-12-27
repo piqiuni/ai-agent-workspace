@@ -1,9 +1,12 @@
 import type { SessionUsage } from "../sessions.js";
+import type { UsageModelUsageSlice } from "../usage/types.js";
 import { clipped, textOf, timestampOf } from "./shared.js";
 
 export interface ClaudeSessionUsageSummary {
   usage: SessionUsage | null;
   model: string | null;
+  models?: string[];
+  modelUsage?: UsageModelUsageSlice[];
   turnCount: number;
   startedAt: number | null;
   lastActivityAt: number | null;
@@ -18,6 +21,7 @@ export interface ClaudeSessionUsageSummary {
 }
 
 interface ClaudeMessageUsageEntry {
+  model: string | null;
   inputTokens: number;
   cachedInputTokens: number;
   cacheWriteTokens: number;
@@ -128,8 +132,10 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
     const msgId = nonEmptyString(message?.id);
     const reqId = nonEmptyString(entry.requestId ?? entry.request_id);
     const key = msgId ? `msg:${msgId}` : reqId ? `req:${reqId}` : `line:${i}`;
+    const prevEntry = byMessageKey.get(key);
 
     byMessageKey.set(key, {
+      model: entryModel ?? prevEntry?.model ?? model,
       inputTokens,
       cachedInputTokens,
       cacheWriteTokens,
@@ -147,12 +153,31 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
   let latestOutputTokens: number | null = null;
   let peakUsed: number | null = null;
   let latestSampledAt: number | null = null;
+  const byModel = new Map<string, UsageModelUsageSlice>();
+  const observedModels = new Set<string>();
 
   for (const item of byMessageKey.values()) {
     inputTokens += item.inputTokens;
     cachedInputTokens += item.cachedInputTokens;
     cacheWriteTokens += item.cacheWriteTokens;
     outputTokens += item.outputTokens;
+    const itemTotal =
+      item.inputTokens + item.cachedInputTokens + item.cacheWriteTokens + item.outputTokens;
+    if (itemTotal > 0) {
+      const sliceModel = item.model ?? model ?? "unknown";
+      if (sliceModel !== "unknown") observedModels.add(sliceModel);
+      let slice = byModel.get(sliceModel);
+      if (!slice) {
+        slice = { model: sliceModel, turnCount: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+        byModel.set(sliceModel, slice);
+      }
+      slice.turnCount += 1;
+      slice.inputTokens += item.inputTokens;
+      slice.cachedInputTokens += item.cachedInputTokens;
+      slice.cacheWriteTokens += item.cacheWriteTokens;
+      slice.outputTokens += item.outputTokens;
+      slice.totalTokens += itemTotal;
+    }
     const contextUsed = item.inputTokens + item.cachedInputTokens + item.cacheWriteTokens;
     latestContextUsed = contextUsed;
     latestCachedInput = item.cachedInputTokens;
@@ -163,6 +188,13 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
         latestSampledAt === null ? item.timestamp : Math.max(latestSampledAt, item.timestamp);
     }
   }
+
+  const rawSlices = [...byModel.values()].sort(
+    (a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model),
+  );
+  const modelUsage = rawSlices.some((s) => s.model !== "unknown") ? rawSlices : [];
+  const dominantModel = modelUsage.find((s) => s.model !== "unknown")?.model ?? model;
+  model = dominantModel;
 
   const totalInput = inputTokens + cachedInputTokens + cacheWriteTokens;
   const cacheHitRate =
@@ -201,6 +233,8 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
   return {
     usage,
     model,
+    models: [...observedModels],
+    modelUsage,
     turnCount,
     startedAt,
     lastActivityAt,

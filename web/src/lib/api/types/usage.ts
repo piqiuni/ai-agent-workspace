@@ -400,6 +400,19 @@ export interface UsageHostsResponse {
   hosts: UsageHostRow[];
 }
 
+export interface UsageModelUsageSlice {
+  model: string;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  estimatedCostUsd?: number | null;
+  costSource?: UsageCostSource;
+}
+
 export interface UsageSessionRow {
   hostId: string;
   hostName: string;
@@ -409,6 +422,7 @@ export interface UsageSessionRow {
   workspaceLabel: string | null;
   model: string | null;
   models?: string[];
+  modelUsage?: UsageModelUsageSlice[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;

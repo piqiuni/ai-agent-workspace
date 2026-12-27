@@ -40,7 +40,7 @@ export const USAGE_SESSION_SORTS: readonly UsageSessionSort[] = [
 
 export const USAGE_SORT_DIRS: readonly UsageSortDir[] = ["asc", "desc"];
 
-export const USAGE_PARSER_VERSION = 4;
+export const USAGE_PARSER_VERSION = 5;
 
 export interface UsageTimeZone {
   offsetMinutes: number;
@@ -412,6 +412,19 @@ export interface UsageHostsResponse {
   hosts: UsageHostRow[];
 }
 
+export interface UsageModelUsageSlice {
+  model: string;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  estimatedCostUsd?: number | null;
+  costSource?: UsageCostSource;
+}
+
 export interface UsageSessionRow {
   hostId: string;
   hostName: string;
@@ -421,6 +434,7 @@ export interface UsageSessionRow {
   workspaceLabel: string | null;
   model: string | null;
   models: string[];
+  modelUsage?: UsageModelUsageSlice[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;
@@ -518,6 +532,7 @@ export interface UsageLedgerRecord {
   title: string;
   model: string | null;
   models: string[];
+  modelUsage?: UsageModelUsageSlice[];
   parserVersion: number;
   turnCount: number;
   inputTokens: number;
@@ -545,6 +560,7 @@ export interface UsageLedgerUpsert {
   title: string;
   model: string | null;
   models?: string[];
+  modelUsage?: UsageModelUsageSlice[];
   parserVersion?: number;
   turnCount: number;
   inputTokens: number;

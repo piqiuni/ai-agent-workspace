@@ -28,6 +28,7 @@ const SPARKLINE_BUCKETS = 12;
 const BUCKET_MS = WINDOW_MS / SPARKLINE_BUCKETS; // 5_000ms
 const CURRENT_WINDOW_MS = 10_000;
 const ACTIVE_TTL_MS = 15_000;
+export const OPEN_TURN_TTL_MS = 180_000;
 export const LIFECYCLE_ACTIVE_TTL_MS = 30 * 60_000;
 const STALE_SESSION_MS = 5 * 60_000;
 const SLOWDOWN_MIN_PEAK_TPS = 8;
@@ -59,6 +60,8 @@ export interface SpeedEventInput {
    */
   seedBaseline?: boolean;
   active?: boolean;
+  /** True when tail parser confirms an open turn (survives 180s between JSONL flushes). */
+  inOpenTurn?: boolean;
   /**
    * Set to `true` ONLY from authoritative turn/process lifecycle boundaries
    * (e.g. `turn/started`, child process spawn, in-flight model attempt).
@@ -107,6 +110,8 @@ interface TrackedSession {
   active: boolean;
   /** True when explicitly started by a turn/process lifecycle event (`active: true`). */
   lifecycleActive: boolean;
+  /** True when transcript tail parser detected an open turn (180s TTL). */
+  inOpenTurn: boolean;
   activeReason: "thinking" | "executing" | "streaming" | null;
   lastEventAt: number;
   lastTokenAt: number;
@@ -288,11 +293,9 @@ function pruneUserState(state: UserSpeedState, now: number): void {
   }
 
   for (const [key, sess] of state.sessions.entries()) {
-    const ttl = sess.lifecycleActive ? LIFECYCLE_ACTIVE_TTL_MS : ACTIVE_TTL_MS;
+    const ttl = sess.lifecycleActive ? LIFECYCLE_ACTIVE_TTL_MS : sess.inOpenTurn ? OPEN_TURN_TTL_MS : ACTIVE_TTL_MS;
     if (sess.active && now - sess.lastEventAt > ttl) {
-      sess.active = false;
-      sess.lifecycleActive = false;
-      sess.activeReason = null;
+      sess.active = false; sess.lifecycleActive = false; sess.inOpenTurn = false; sess.activeReason = null;
     }
     if (!sess.active && now - sess.lastEventAt > STALE_SESSION_MS) {
       state.sessions.delete(key);
@@ -318,10 +321,8 @@ export function clearHostActiveSpeedSessions(
   for (const sess of state.sessions.values()) {
     if (sess.hostId !== hostId) continue;
     if (provider && sess.provider !== provider) continue;
-    if (sess.active || sess.lifecycleActive) {
-      sess.active = false;
-      sess.lifecycleActive = false;
-      sess.activeReason = null;
+    if (sess.active || sess.lifecycleActive || sess.inOpenTurn) {
+      sess.active = false; sess.lifecycleActive = false; sess.inOpenTurn = false; sess.activeReason = null;
       changed = true;
     }
   }
@@ -350,6 +351,7 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
     sess = {
       key, hostId: input.hostId, hostName: cleanHost, provider: input.provider, sessionId: input.sessionId,
       model: cleanModel, active: Boolean(input.active), lifecycleActive: isLifecycleStart,
+      inOpenTurn: Boolean(input.inOpenTurn) && Boolean(input.active),
       activeReason: input.activeReason ?? (isLifecycleStart ? "thinking" : null),
       lastEventAt: ts, lastTokenAt: 0,
       lastCumulativeOutput: isLifecycleStart ? 0 : null, lastCumulativeTotal: isLifecycleStart ? 0 : null,
@@ -387,16 +389,18 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   if (typeof input.active === "boolean") {
     sess.active = input.active;
     if (!input.active) {
-      sess.lifecycleActive = false; sess.activeReason = null;
+      sess.lifecycleActive = false; sess.inOpenTurn = false; sess.activeReason = null;
       const endTs = inTurnEnd ?? ts;
       sess.turnEndedAt = sess.turnStartedAt !== null ? Math.max(sess.turnStartedAt, endTs) : endTs;
     } else {
       sess.turnEndedAt = null;
       if (input.lifecycle === true) sess.lifecycleActive = true;
+      if (typeof input.inOpenTurn === "boolean") sess.inOpenTurn = input.inOpenTurn;
       sess.activeReason = input.activeReason ?? (hasTokens ? "streaming" : sess.activeReason ?? "thinking");
     }
-  } else if (hasTokens) {
-    sess.active = true; sess.activeReason = "streaming"; sess.turnEndedAt = null;
+  } else {
+    if (typeof input.inOpenTurn === "boolean") sess.inOpenTurn = input.inOpenTurn;
+    if (hasTokens) { sess.active = true; sess.activeReason = "streaming"; sess.turnEndedAt = null; }
   }
   if (hasTokens) {
     const outInc = deltaOutput > 0 ? deltaOutput : (input.deltaOutputTokens == null && input.cumulativeOutputTokens == null ? deltaTotal : 0);

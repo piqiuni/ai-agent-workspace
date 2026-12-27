@@ -302,6 +302,7 @@ export const usage = {
   'usage.speed.hostConcurrency': '{count} 并发',
   'usage.speed.sessionActive': '运行中',
   'usage.speed.sessionRecent': '近期活跃',
+  'usage.speed.overflowBadge': '+{count}',
   'usage.speed.noActiveHosts': '当前各主机均处于待命状态',
   'usage.speed.standbyDetail': '已通过 SSE 实时订阅 Sovrel 托管的 Codex / Claude Code / AGY 运行流；空闲零轮询开销，外部终端历史会话点击上方“同步用量”汇入。',
   'usage.speed.idleHint': '当前无活跃运行流（空闲零开销，有流活动时自动更新）。',

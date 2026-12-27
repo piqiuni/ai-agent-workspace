@@ -14,6 +14,7 @@ import {
   type HostCollectionResult,
   type UsageCursorMap,
   type UsageLedgerUpsert,
+  type UsageModelUsageSlice,
   type UsageQuotaUpsert,
 } from "./types.js";
 
@@ -35,6 +36,7 @@ export interface ParsedCodexRolloutUsage {
   cwd: string | null;
   model: string | null;
   models: string[];
+  modelUsage?: UsageModelUsageSlice[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;
@@ -186,10 +188,10 @@ function createCodexAccumulator(
   let cwd: string | null = null;
   let model: string | null = null;
   const observedModels = new Set<string>();
+  const byModel = new Map<string, UsageModelUsageSlice>();
   const recordModel = (candidate: string | null): void => {
     if (!candidate) return;
-    model = candidate;
-    observedModels.add(candidate);
+    model = candidate; observedModels.add(candidate);
   };
   let taskStartedCount = 0;
   let taskCompleteCount = 0;
@@ -217,16 +219,24 @@ function createCodexAccumulator(
 
   const applyTotalUsage = (usageObj: Record<string, unknown>): void => {
     hasTokenSample = true;
-    inputTokens = nonNegInt(usageObj.input_tokens) ?? inputTokens;
-    cachedInputTokens = nonNegInt(usageObj.cached_input_tokens) ?? cachedInputTokens;
-    cacheWriteTokens =
-      nonNegInt(usageObj.cache_write_input_tokens ?? usageObj.cache_creation_input_tokens) ??
-      cacheWriteTokens;
-    outputTokens = nonNegInt(usageObj.output_tokens) ?? outputTokens;
-    reasoningTokens =
-      nonNegInt(usageObj.reasoning_output_tokens ?? usageObj.reasoning_tokens) ?? reasoningTokens;
-    const reportedTotal = nonNegInt(usageObj.total_tokens);
-    totalTokens = reportedTotal ?? inputTokens + outputTokens;
+    const nextIn = nonNegInt(usageObj.input_tokens) ?? inputTokens;
+    const nextCached = nonNegInt(usageObj.cached_input_tokens) ?? cachedInputTokens;
+    const nextWrite = nonNegInt(usageObj.cache_write_input_tokens ?? usageObj.cache_creation_input_tokens) ?? cacheWriteTokens;
+    const nextOut = nonNegInt(usageObj.output_tokens) ?? outputTokens;
+    const nextReason = nonNegInt(usageObj.reasoning_output_tokens ?? usageObj.reasoning_tokens) ?? reasoningTokens;
+    const nextTot = nonNegInt(usageObj.total_tokens) ?? (nextIn + nextOut);
+    const dIn = Math.max(0, nextIn - inputTokens), dCached = Math.max(0, nextCached - cachedInputTokens);
+    const dWrite = Math.max(0, nextWrite - cacheWriteTokens), dOut = Math.max(0, nextOut - outputTokens);
+    const dReason = Math.max(0, nextReason - reasoningTokens), dTot = Math.max(0, nextTot - totalTokens, dIn + dOut);
+    if (dTot > 0 || dIn > 0 || dOut > 0) {
+      const sliceModel = model ?? "unknown";
+      let slice = byModel.get(sliceModel);
+      if (!slice) { slice = { model: sliceModel, turnCount: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 }; byModel.set(sliceModel, slice); }
+      slice.turnCount += 1; slice.inputTokens += dIn; slice.cachedInputTokens += dCached;
+      slice.cacheWriteTokens += dWrite; slice.outputTokens += dOut; slice.reasoningTokens += dReason; slice.totalTokens += dTot;
+    }
+    inputTokens = nextIn; cachedInputTokens = nextCached; cacheWriteTokens = nextWrite;
+    outputTokens = nextOut; reasoningTokens = nextReason; totalTokens = nextTot;
   };
 
   const feedLine = (rawLine: string): void => {
@@ -375,32 +385,17 @@ function createCodexAccumulator(
               ? 1
               : 0;
 
+    const rawSlices = [...byModel.values()].sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model));
+    const modelUsage = rawSlices.some((s) => s.model !== "unknown") ? rawSlices : [];
+    const dominantModel = modelUsage.find((s) => s.model !== "unknown")?.model ?? model;
     return {
-      sessionId,
-      title: explicitTitle || userTitle || "Codex session",
-      cwd,
-      model,
-      models: [...observedModels],
-      turnCount: resolvedTurns,
-      inputTokens,
-      cachedInputTokens,
-      cacheWriteTokens,
-      outputTokens,
-      reasoningTokens,
+      sessionId, title: explicitTitle || userTitle || "Codex session", cwd,
+      model: dominantModel, models: [...observedModels], modelUsage, turnCount: resolvedTurns,
+      inputTokens, cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens,
       totalTokens: Math.max(totalTokens, inputTokens + outputTokens),
-      startedAt: resolvedStarted,
-      lastActivityAt: resolvedLast,
-      rateLimits,
-      rateLimitMode:
-        rateLimits?.primary || rateLimits?.secondary
-          ? "subscription"
-          : sawNullRateLimits
-            ? "api-key"
-            : null,
-      contextWindow:
-        latestUsed !== null || contextSize !== null
-          ? { used: latestUsed, peakUsed, size: contextSize }
-          : null,
+      startedAt: resolvedStarted, lastActivityAt: resolvedLast, rateLimits,
+      rateLimitMode: rateLimits?.primary || rateLimits?.secondary ? "subscription" : sawNullRateLimits ? "api-key" : null,
+      contextWindow: latestUsed !== null || contextSize !== null ? { used: latestUsed, peakUsed, size: contextSize } : null,
     };
   };
 
@@ -558,6 +553,7 @@ function toCodexUpsert(
     title: parsed.title,
     model: parsed.model,
     models: parsed.models,
+    modelUsage: parsed.modelUsage ?? [],
     parserVersion: PARSER_VERSION,
     turnCount: parsed.turnCount,
     inputTokens: parsed.inputTokens,

@@ -10,6 +10,7 @@ import {
   type HostCollectionResult,
   type UsageCursorMap,
   type UsageLedgerUpsert,
+  type UsageModelUsageSlice,
 } from "./types.js";
 
 const MAX_LOCAL_AGY_CONVERSATIONS = 2000;
@@ -31,6 +32,7 @@ export interface ParsedAgyTranscriptUsage {
   workspaceLabel: string | null;
   model: string | null;
   models: string[];
+  modelUsage: UsageModelUsageSlice[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;
@@ -125,6 +127,7 @@ function createAgyAccumulator(conversationId: string, fileMtimeMs: number) {
   let workspaceLabel: string | null = null;
   let primaryModel: string | null = null;
   const observedModels = new Set<string>();
+  const byModel = new Map<string, UsageModelUsageSlice>();
   let modelTurns = 0;
   let userTurns = 0;
   let inputTokens = 0;
@@ -187,13 +190,27 @@ function createAgyAccumulator(conversationId: string, fileMtimeMs: number) {
     const rowDirectTotal = nonNegInt(obj.total_tokens ?? obj.totalTokens);
 
     if (inTok > 0 || cacheRead > 0 || cacheWrite > 0 || outTok > 0 || rowDirectTotal > 0) {
+      const rowTotal = Math.max(rowDirectTotal, inTok + cacheRead + cacheWrite + outTok);
       modelTurns += 1;
       inputTokens += inTok;
       cachedInputTokens += cacheRead;
       cacheWriteTokens += cacheWrite;
       outputTokens += outTok;
       reasoningTokens += reasonTok;
-      directTotalTokens += Math.max(rowDirectTotal, inTok + cacheRead + cacheWrite + outTok);
+      directTotalTokens += rowTotal;
+      const sliceModel = rowModel ?? primaryModel ?? "unknown";
+      let slice = byModel.get(sliceModel);
+      if (!slice) {
+        slice = { model: sliceModel, turnCount: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+        byModel.set(sliceModel, slice);
+      }
+      slice.turnCount += 1;
+      slice.inputTokens += inTok;
+      slice.cachedInputTokens += cacheRead;
+      slice.cacheWriteTokens += cacheWrite;
+      slice.outputTokens += outTok;
+      slice.reasoningTokens += reasonTok;
+      slice.totalTokens += rowTotal;
     }
   };
 
@@ -203,13 +220,21 @@ function createAgyAccumulator(conversationId: string, fileMtimeMs: number) {
       inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens,
     );
     if (totalTokens <= 0) return null;
+    const rawSlices = [...byModel.values()].sort(
+      (a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model),
+    );
+    const hasNamedSlice = rawSlices.some((s) => s.model !== "unknown");
+    const modelUsage = hasNamedSlice ? rawSlices : [];
+    const dominantModel =
+      modelUsage.find((s) => s.model !== "unknown")?.model ?? primaryModel;
     return {
       conversationId,
       sessionId: `agy:${conversationId}`,
       title: explicitTitle || userTitle || swarmWorkerLabel || `AGY session ${conversationId.slice(0, 8)}`,
       workspaceLabel,
-      model: primaryModel,
+      model: dominantModel,
       models: [...observedModels],
+      modelUsage,
       turnCount: Math.max(modelTurns, userTurns, 1),
       inputTokens,
       cachedInputTokens,
@@ -374,6 +399,7 @@ function toAgyUpsert(
     title: parsed.title,
     model: parsed.model,
     models: parsed.models,
+    modelUsage: parsed.modelUsage,
     parserVersion: USAGE_PARSER_VERSION,
     turnCount: parsed.turnCount,
     inputTokens: parsed.inputTokens,
