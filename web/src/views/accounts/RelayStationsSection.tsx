@@ -7,15 +7,21 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Terminal,
   Trash2,
   Zap,
 } from 'lucide-react';
 import type {
   AgyRelayStatus,
   ClaudeAuthEnvField,
+  CliWritebackBackupMeta,
+  CliWritebackPreviewResponse,
   CodexWireApi,
   CreateRelayStationInput,
   LocalCliCandidateDto,
+  NewApiOverviewResponse,
+  NewApiPricingResponse,
+  NewApiTokensResponse,
   RelayScopeId,
   RelayStationAdapter,
   RelayStationKind,
@@ -26,7 +32,9 @@ import type {
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import '../../i18n/providerDiscoveryCatalogs';
+import { CliWritebackDrawer } from './CliWritebackDrawer';
 import { LocalCliDiscoveryCard } from './LocalCliDiscoveryCard';
+import { NewApiStationPanel } from './NewApiStationPanel';
 
 function normalizeRootPreview(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -59,6 +67,22 @@ export interface RelayStationsSectionProps {
   ) => void;
   onDiscoverModels: (id: string) => void;
   onDisableAgyRelay: () => void;
+  newApiState?: Record<string, { overview?: NewApiOverviewResponse | null; pricing?: NewApiPricingResponse | null; tokens?: NewApiTokensResponse | null; loading?: boolean }>;
+  onSaveManagement?: (id: string, input: { managementUserId?: string; managementToken?: string; clear?: boolean }) => void;
+  onRefreshNewApi?: (id: string) => void;
+  onLoadNewApiPricing?: (id: string) => void;
+  onBindNewApiToken?: (id: string, tokenId: string, mode: 'update' | 'create_sibling', openWritebackAfter?: boolean) => void;
+  writebackStationId?: string | null;
+  writebackPreview?: CliWritebackPreviewResponse | null;
+  writebackBackups?: CliWritebackBackupMeta[];
+  writebackErrorCode?: string | null;
+  writebackErrorMessage?: string | null;
+  onOpenWriteback?: (id: string) => void;
+  onCloseWriteback?: () => void;
+  onPreviewWriteback?: (id: string, targets: RelayTargetId[]) => void;
+  onApplyWriteback?: (input: { stationId: string; targets: RelayTargetId[]; expectedDigests: Record<string, string>; confirmed: boolean }) => void;
+  onRefreshWritebackBackups?: () => void;
+  onRollbackWriteback?: (input: { backupId: string; confirmed: boolean }) => void;
 }
 
 export function RelayStationsSection({
@@ -79,6 +103,22 @@ export function RelayStationsSection({
   onApply,
   onDiscoverModels,
   onDisableAgyRelay,
+  newApiState = {},
+  onSaveManagement = () => {},
+  onRefreshNewApi = () => {},
+  onLoadNewApiPricing = () => {},
+  onBindNewApiToken = () => {},
+  writebackStationId = null,
+  writebackPreview = null,
+  writebackBackups = [],
+  writebackErrorCode = null,
+  writebackErrorMessage = null,
+  onOpenWriteback = () => {},
+  onCloseWriteback = () => {},
+  onPreviewWriteback = () => {},
+  onApplyWriteback = () => {},
+  onRefreshWritebackBackups = () => {},
+  onRollbackWriteback = () => {},
 }: RelayStationsSectionProps) {
   const { t } = useT();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -408,6 +448,16 @@ export function RelayStationsSection({
                     ) : null}
                     <button
                       type="button"
+                      className="button button--small button--ghost"
+                      disabled={busy}
+                      data-relay-writeback-btn={station.id}
+                      onClick={() => onOpenWriteback(station.id)}
+                    >
+                      <Terminal size={11} aria-hidden="true" />
+                      <span>{t('settings.accounts.writeback.openBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
                       className="button button--small button--primary"
                       disabled={busy || applyTargets.length === 0}
                       data-relay-apply-btn={station.id}
@@ -444,11 +494,41 @@ export function RelayStationsSection({
                     </button>
                   </div>
                 </footer>
+                {(station.adapter === 'newapi' || station.managementConfigured) ? (
+                  <NewApiStationPanel
+                    station={station}
+                    busy={busy}
+                    overview={newApiState[station.id]?.overview ?? null}
+                    pricing={newApiState[station.id]?.pricing ?? null}
+                    tokens={newApiState[station.id]?.tokens ?? null}
+                    loading={Boolean(newApiState[station.id]?.loading)}
+                    onSaveManagement={onSaveManagement}
+                    onRefresh={onRefreshNewApi}
+                    onLoadPricing={onLoadNewApiPricing}
+                    onBindToken={onBindNewApiToken}
+                  />
+                ) : null}
               </article>
             );
           })}
         </div>
       )}
+
+      {writebackStationId && stations.some((s) => s.id === writebackStationId) ? (
+        <CliWritebackDrawer
+          station={stations.find((s) => s.id === writebackStationId)!}
+          busy={busy}
+          preview={writebackPreview?.stationId === writebackStationId ? writebackPreview : null}
+          backups={writebackBackups}
+          errorCode={writebackErrorCode}
+          errorMessage={writebackErrorMessage}
+          onClose={onCloseWriteback}
+          onPreview={onPreviewWriteback}
+          onApply={onApplyWriteback}
+          onRefreshBackups={onRefreshWritebackBackups}
+          onRollback={onRollbackWriteback}
+        />
+      ) : null}
 
       <div className="accounts-add-key-box" data-testid="relay-station-form">
         <div className="accounts-add-key-box__head">

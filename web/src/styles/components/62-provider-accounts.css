@@ -394,6 +394,199 @@
   gap: 5px;
 }
 
+.accounts-newapi-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.accounts-newapi-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.accounts-newapi-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.accounts-newapi-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.accounts-newapi-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.accounts-newapi-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-sm);
+}
+
+.accounts-newapi-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.accounts-newapi-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.accounts-newapi-table th,
+.accounts-newapi-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-subtle);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.accounts-newapi-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.accounts-newapi-token-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.accounts-writeback-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.accounts-writeback-drawer__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.accounts-writeback-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+  font-size: var(--fs-xs);
+}
+
+.accounts-writeback-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.accounts-diff-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  overflow: hidden;
+}
+
+.accounts-diff-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-code-head);
+}
+
+.accounts-diff-pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.accounts-diff-line {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.accounts-diff-line.is-add {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-text);
+}
+
+.accounts-diff-line.is-del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-text);
+}
+
+.accounts-writeback-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.accounts-writeback-backups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.accounts-backups-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.accounts-backup-row {
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
 @container accounts (max-width: 750px) {
   .accounts-grid {
     grid-template-columns: minmax(0, 1fr);
