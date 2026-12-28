@@ -20,6 +20,7 @@ export const DEFAULT_VOICE_DUPLEX_SETTINGS: VoiceDuplexSettingsPublic = Object.f
   ttsFormat: 'mp3',
   ttsSpeed: 1.0,
   ttsFallbackToBrowser: true,
+  ttsProviderAccountId: null,
   ttsApiKeyConfigured: false,
   ttsApiKeyHint: null,
   voiceAutoApproveAllowed: false,

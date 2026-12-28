@@ -1,3 +1,8 @@
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { getUserSetting, setUserSetting } from "../db.js";
 import {
   encryptVoiceApiKey,
@@ -100,6 +105,40 @@ function clampStoredFloat(
   return Math.round(Math.min(range.max, Math.max(range.min, raw)) * 1000) / 1000;
 }
 
+const PROVIDER_ACCOUNT_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function normalizeProviderAccountId(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") {
+    throw new VoiceError(400, "invalid_provider_account", "ttsProviderAccountId must be text or null");
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("..") || !PROVIDER_ACCOUNT_ID_RE.test(trimmed)) {
+    throw new VoiceError(400, "invalid_provider_account", "ttsProviderAccountId is invalid");
+  }
+  return trimmed;
+}
+
+function resolveTtsRelayAccount(
+  userId: string,
+  accountId: string,
+  relayOptions?: RelayStationsOptions,
+) {
+  try {
+    return resolveRelayStationCredential(accountId, {
+      ...relayOptions,
+      userId,
+      requiredScope: "audio",
+    });
+  } catch (error) {
+    if (error instanceof ProviderAccountError) {
+      throw new VoiceError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
+}
+
 function toPersisted(
   stored: Omit<VoiceDuplexSettingsStored, "ttsApiKey">,
 ): VoiceDuplexSettingsPersisted {
@@ -122,6 +161,7 @@ function toPersisted(
     ttsFormat: stored.ttsFormat,
     ttsSpeed: stored.ttsSpeed,
     ttsFallbackToBrowser: stored.ttsFallbackToBrowser,
+    ttsProviderAccountId: stored.ttsProviderAccountId ?? null,
     ttsApiKeyEnc: stored.ttsApiKeyEnc,
     ttsApiKeyHint: stored.ttsApiKeyHint,
     voiceAutoApproveAllowed: false,
@@ -150,7 +190,10 @@ export function toPublicVoiceDuplexSettings(
     ttsFormat: stored.ttsFormat,
     ttsSpeed: stored.ttsSpeed,
     ttsFallbackToBrowser: stored.ttsFallbackToBrowser,
-    ttsApiKeyConfigured: Boolean(stored.ttsApiKeyEnc || stored.ttsApiKey.trim()),
+    ttsProviderAccountId: stored.ttsProviderAccountId ?? null,
+    ttsApiKeyConfigured: Boolean(
+      stored.ttsApiKeyEnc || stored.ttsApiKey.trim() || stored.ttsProviderAccountId,
+    ),
     ttsApiKeyHint: stored.ttsApiKeyHint ?? voiceApiKeyHintOf(stored.ttsApiKey),
     voiceAutoApproveAllowed: false,
   };
@@ -184,6 +227,7 @@ function readRawDuplexSettings(userId: string): RawDuplexSettings {
     ttsFormat: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFormat,
     ttsSpeed: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsSpeed,
     ttsFallbackToBrowser: DEFAULT_VOICE_DUPLEX_SETTINGS.ttsFallbackToBrowser,
+    ttsProviderAccountId: null,
     voiceAutoApproveAllowed: false,
   };
   const raw = getUserSetting(userId, VOICE_DUPLEX_SETTINGS_KEY);
@@ -256,6 +300,12 @@ function readRawDuplexSettings(userId: string): RawDuplexSettings {
         DEFAULT_VOICE_DUPLEX_SETTINGS.ttsSpeed,
       ),
       ttsFallbackToBrowser: parsed.ttsFallbackToBrowser !== false,
+      ttsProviderAccountId:
+        typeof parsed.ttsProviderAccountId === "string" &&
+        !parsed.ttsProviderAccountId.includes("..") &&
+        PROVIDER_ACCOUNT_ID_RE.test(parsed.ttsProviderAccountId.trim())
+          ? parsed.ttsProviderAccountId.trim()
+          : null,
       // Always fail-closed regardless of stored payload.
       voiceAutoApproveAllowed: false,
     },
@@ -305,7 +355,7 @@ export function getUserVoiceDuplexSettingsPublic(userId: string): VoiceDuplexSet
   }
   return {
     ...raw.base,
-    ttsApiKeyConfigured: Boolean(raw.enc),
+    ttsApiKeyConfigured: Boolean(raw.enc || raw.base.ttsProviderAccountId),
     ttsApiKeyHint: raw.hint,
     voiceAutoApproveAllowed: false,
   };
@@ -314,6 +364,7 @@ export function getUserVoiceDuplexSettingsPublic(userId: string): VoiceDuplexSet
 export function setUserVoiceDuplexSettings(
   userId: string,
   input: unknown,
+  opts: { relayOptions?: RelayStationsOptions } = {},
 ): VoiceDuplexSettingsPublic {
   const raw = readRawDuplexSettings(userId);
   const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
@@ -331,10 +382,22 @@ export function setUserVoiceDuplexSettings(
       ? obj.ttsAllowLoopbackEndpoint
       : raw.base.ttsAllowLoopbackEndpoint;
 
+  const nextTtsProviderAccountId = obj.ttsProviderAccountId !== undefined
+    ? normalizeProviderAccountId(obj.ttsProviderAccountId)
+    : raw.base.ttsProviderAccountId;
+  const hasManualKey = typeof obj.ttsApiKey === "string" && obj.ttsApiKey.trim().length > 0;
+  if (nextTtsProviderAccountId && hasManualKey) {
+    throw new VoiceError(
+      400,
+      "invalid_request",
+      "Cannot combine ttsProviderAccountId with a manual TTS API key",
+    );
+  }
+
   const rawBaseUrl = obj.ttsApiBaseUrl !== undefined
     ? cleanSingleLine(obj.ttsApiBaseUrl, 2_048, "ttsApiBaseUrl", raw.base.ttsApiBaseUrl)
     : raw.base.ttsApiBaseUrl;
-  const normalizedBaseUrl = (rawBaseUrl || DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl).replace(
+  let normalizedBaseUrl = (rawBaseUrl || DEFAULT_VOICE_DUPLEX_SETTINGS.ttsApiBaseUrl).replace(
     /\/+$/,
     "",
   );
@@ -345,31 +408,49 @@ export function setUserVoiceDuplexSettings(
     "ttsBackend",
     raw.base.ttsBackend,
   );
-  if (
-    obj.ttsApiBaseUrl !== undefined ||
-    obj.ttsAllowLoopbackEndpoint !== undefined ||
-    nextTtsBackend === "openai-compatible"
-  ) {
-    assertSafeTtsBaseUrl(normalizedBaseUrl, nextAllowLoopback);
-  }
-
-  // Allow replacing or clearing a corrupted/tampered envelope without decrypting it first.
   let nextKeyEnc = raw.enc;
   let nextKeyHint = raw.hint;
-  if (obj.clearTtsApiKey === true) {
+  if (nextTtsProviderAccountId) {
+    const resolved = resolveTtsRelayAccount(userId, nextTtsProviderAccountId, opts.relayOptions);
+    if (obj.ttsApiBaseUrl !== undefined) {
+      assertSafeTtsBaseUrl(normalizedBaseUrl, nextAllowLoopback);
+      if (new URL(normalizedBaseUrl).origin !== new URL(resolved.station.codexUrl).origin) {
+        throw new VoiceError(
+          400,
+          "origin_mismatch",
+          "ttsApiBaseUrl origin must match the linked provider account origin",
+        );
+      }
+    } else {
+      normalizedBaseUrl = resolved.station.codexUrl.replace(/\/+$/, "");
+      assertSafeTtsBaseUrl(normalizedBaseUrl, nextAllowLoopback);
+    }
     nextKeyEnc = null;
     nextKeyHint = null;
-  } else if (typeof obj.ttsApiKey === "string" && obj.ttsApiKey.trim().length > 0) {
-    const cleaned = cleanSingleLine(obj.ttsApiKey, 512, "ttsApiKey", "");
-    nextKeyEnc = encryptVoiceApiKey(cleaned);
-    nextKeyHint = voiceApiKeyHintOf(cleaned);
-  } else if (!raw.enc && raw.hasLegacyField) {
-    const migrated = readVoiceApiKeyWithMigration({
-      apiKeyEnc: null,
-      apiKey: raw.legacyApiKey,
-    });
-    nextKeyEnc = migrated.apiKeyEnc;
-    nextKeyHint = migrated.apiKeyHint;
+  } else {
+    if (
+      obj.ttsApiBaseUrl !== undefined ||
+      obj.ttsAllowLoopbackEndpoint !== undefined ||
+      nextTtsBackend === "openai-compatible"
+    ) {
+      assertSafeTtsBaseUrl(normalizedBaseUrl, nextAllowLoopback);
+    }
+    // Allow replacing or clearing a corrupted/tampered envelope without decrypting it first.
+    if (obj.clearTtsApiKey === true) {
+      nextKeyEnc = null;
+      nextKeyHint = null;
+    } else if (hasManualKey) {
+      const cleaned = cleanSingleLine(obj.ttsApiKey, 512, "ttsApiKey", "");
+      nextKeyEnc = encryptVoiceApiKey(cleaned);
+      nextKeyHint = voiceApiKeyHintOf(cleaned);
+    } else if (!raw.enc && raw.hasLegacyField) {
+      const migrated = readVoiceApiKeyWithMigration({
+        apiKeyEnc: null,
+        apiKey: raw.legacyApiKey,
+      });
+      nextKeyEnc = migrated.apiKeyEnc;
+      nextKeyHint = migrated.apiKeyHint;
+    }
   }
 
   const nextPersisted: VoiceDuplexSettingsPersisted = {
@@ -438,6 +519,7 @@ export function setUserVoiceDuplexSettings(
       typeof obj.ttsFallbackToBrowser === "boolean"
         ? obj.ttsFallbackToBrowser
         : raw.base.ttsFallbackToBrowser,
+    ttsProviderAccountId: nextTtsProviderAccountId,
     ttsApiKeyEnc: nextKeyEnc,
     ttsApiKeyHint: nextKeyHint,
     voiceAutoApproveAllowed: false,
@@ -448,7 +530,7 @@ export function setUserVoiceDuplexSettings(
   void _omitEnc;
   return {
     ...publicFields,
-    ttsApiKeyConfigured: Boolean(nextPersisted.ttsApiKeyEnc),
+    ttsApiKeyConfigured: Boolean(nextPersisted.ttsApiKeyEnc || nextPersisted.ttsProviderAccountId),
     voiceAutoApproveAllowed: false,
   };
 }

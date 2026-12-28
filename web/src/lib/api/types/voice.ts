@@ -12,6 +12,7 @@ export interface VoiceSettingsPublic {
   apiModel: string;
   apiKeyConfigured: boolean;
   apiKeyHint?: string | null;
+  providerAccountId?: string | null;
   localCliPath: string;
   localModelPath: string;
   localExtraArgs: string;
@@ -25,6 +26,7 @@ export interface VoiceSettingsUpdateRequest {
   apiModel?: string;
   apiKey?: string;
   clearApiKey?: boolean;
+  providerAccountId?: string | null;
   localCliPath?: string;
   localModelPath?: string;
   localExtraArgs?: string;
@@ -70,6 +72,7 @@ export interface VoiceDuplexSettingsPublic {
   ttsFormat: VoiceTtsFormat;
   ttsSpeed: number;
   ttsFallbackToBrowser: boolean;
+  ttsProviderAccountId?: string | null;
   ttsApiKeyConfigured: boolean;
   ttsApiKeyHint: string | null;
   voiceAutoApproveAllowed: false;
@@ -94,6 +97,7 @@ export interface VoiceDuplexSettingsUpdateRequest {
   ttsFormat?: VoiceTtsFormat;
   ttsSpeed?: number;
   ttsFallbackToBrowser?: boolean;
+  ttsProviderAccountId?: string | null;
   ttsApiKey?: string;
   clearTtsApiKey?: boolean;
 }

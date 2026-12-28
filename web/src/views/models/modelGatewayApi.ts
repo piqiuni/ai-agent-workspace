@@ -33,6 +33,7 @@ export interface ModelEndpoint {
   credentialConfigured: boolean;
   credentialHint: string | null;
   credentialRevision: number | null;
+  providerAccountId: string | null;
   revision: number;
   enabled: boolean;
   models: ModelDescriptor[];
@@ -115,6 +116,7 @@ export interface CreateEndpointInput {
   networkClass: ModelNetworkClass;
   authMode: ModelAuthMode;
   credential?: string;
+  providerAccountId?: string | null;
   models: Array<{
     modelId: string;
     source: 'manual';

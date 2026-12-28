@@ -1,3 +1,5 @@
+import type { RelayStationsOptions } from "../accounts/relayStations.js";
+
 export const MODEL_ENDPOINT_SCHEMA_VERSION = "model-endpoint-v1" as const;
 export const MODEL_ENDPOINT_PUBLIC_SCHEMA_VERSION = "model-endpoint-public-v1" as const;
 
@@ -105,6 +107,7 @@ export interface ModelEndpointRecord {
   revision: number;
   credentialRevision: number | null;
   credentialHint: string | null;
+  providerAccountId?: string | null;
   models: ModelDescriptor[];
   timeouts: ModelEndpointTimeouts;
   createdAt: number;
@@ -131,6 +134,7 @@ export interface ModelEndpointOwnerView {
   credentialConfigured: boolean;
   credentialHint: string | null;
   credentialRevision: number | null;
+  providerAccountId: string | null;
   revision: number;
   enabled: boolean;
   models: ModelDescriptor[];
@@ -155,6 +159,7 @@ export interface CreateModelEndpointInput {
   networkClass: ModelNetworkClass;
   authMode: ModelAuthMode;
   credential?: string;
+  providerAccountId?: string | null;
   enabled?: boolean;
   models?: ModelDescriptorInput[];
   timeouts?: Partial<ModelEndpointTimeouts>;
@@ -167,6 +172,7 @@ export interface UpdateModelEndpointInput {
   baseUrl?: string;
   networkClass?: ModelNetworkClass;
   authMode?: ModelAuthMode;
+  providerAccountId?: string | null;
   enabled?: boolean;
   models?: ModelDescriptorInput[];
   timeouts?: Partial<ModelEndpointTimeouts>;
@@ -221,6 +227,7 @@ export interface ModelEndpointRepository {
 export interface ModelEndpointServiceOptions {
   repository: ModelEndpointRepository;
   getMasterSecret?: () => Buffer;
+  relayOptions?: RelayStationsOptions;
   now?: () => number;
   newEndpointId?: () => string;
 }

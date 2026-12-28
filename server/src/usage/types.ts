@@ -155,6 +155,15 @@ export interface UsageUserSettings {
 
 export type RelayQuotaAdapterId = "sub2api";
 
+export interface RelayQuotaAvailableAccount {
+  id: string;
+  name: string;
+  baseUrl: string;
+  maskedApiKey: string;
+  adapter: string;
+  networkClass: string;
+}
+
 export interface RelayQuotaMonitorConfig {
   id: string;
   name: string;
@@ -162,6 +171,7 @@ export interface RelayQuotaMonitorConfig {
   baseUrl: string;
   refreshIntervalSec: number;
   enabled: boolean;
+  providerAccountId?: string | null;
   secretConfigured: boolean;
   maskedSecret: string | null;
   createdAt: number;
@@ -197,6 +207,7 @@ export interface RelayQuotaSnapshot {
 export interface RelayQuotaListResponse {
   monitors: RelayQuotaMonitorConfig[];
   snapshots: RelayQuotaSnapshot[];
+  availableAccounts?: RelayQuotaAvailableAccount[];
 }
 
 export interface UsageRemotePricingMeta {

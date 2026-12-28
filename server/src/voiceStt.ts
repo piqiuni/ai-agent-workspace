@@ -4,6 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "./accounts/relayStations.js";
+import { ProviderAccountError } from "./accounts/types.js";
 import { getUserSetting, setUserSetting } from "./db.js";
 import {
   encryptVoiceApiKey,
@@ -25,6 +30,7 @@ export interface VoiceSettingsPublic {
   apiModel: string;
   apiKeyConfigured: boolean;
   apiKeyHint?: string | null;
+  providerAccountId: string | null;
   localCliPath: string;
   localModelPath: string;
   localExtraArgs: string;
@@ -34,6 +40,7 @@ export interface VoiceSettingsStored extends Omit<VoiceSettingsPublic, "apiKeyCo
   apiKey: string;
   apiKeyEnc?: string | null;
   apiKeyHint?: string | null;
+  providerAccountId: string | null;
 }
 
 interface VoiceSettingsPersisted extends Omit<VoiceSettingsPublic, "apiKeyConfigured"> {
@@ -74,6 +81,7 @@ export const DEFAULT_VOICE_SETTINGS_STORED: VoiceSettingsStored = {
   apiBaseUrl: "https://api.openai.com/v1",
   apiModel: "whisper-1",
   apiKey: "",
+  providerAccountId: null,
   localCliPath: "",
   localModelPath: "",
   localExtraArgs: "",
@@ -97,8 +105,9 @@ export function toPublicVoiceSettings(stored: VoiceSettingsStored): VoiceSetting
     language: stored.language,
     apiBaseUrl: stored.apiBaseUrl,
     apiModel: stored.apiModel,
-    apiKeyConfigured: Boolean(stored.apiKeyEnc || stored.apiKey.trim()),
+    apiKeyConfigured: Boolean(stored.apiKeyEnc || stored.apiKey.trim() || stored.providerAccountId),
     apiKeyHint: stored.apiKeyHint ?? voiceApiKeyHintOf(stored.apiKey),
+    providerAccountId: stored.providerAccountId ?? null,
     localCliPath: stored.localCliPath,
     localModelPath: stored.localModelPath,
     localExtraArgs: stored.localExtraArgs,
@@ -114,6 +123,7 @@ function toPersistedVoiceSettings(stored: VoiceSettingsStored): VoiceSettingsPer
     apiModel: stored.apiModel,
     apiKeyEnc: stored.apiKeyEnc ?? null,
     apiKeyHint: stored.apiKeyHint ?? voiceApiKeyHintOf(stored.apiKey),
+    providerAccountId: stored.providerAccountId ?? null,
     localCliPath: stored.localCliPath,
     localModelPath: stored.localModelPath,
     localExtraArgs: stored.localExtraArgs,
@@ -134,6 +144,40 @@ function validateUrl(raw: unknown, fallback: string): string {
     throw new VoiceSttError(400, "invalid_api_url", "apiBaseUrl protocol must be http or https");
   }
   return trimmed;
+}
+
+const PROVIDER_ACCOUNT_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function normalizeProviderAccountId(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") {
+    throw new VoiceSttError(400, "invalid_provider_account", "providerAccountId must be text or null");
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("..") || !PROVIDER_ACCOUNT_ID_RE.test(trimmed)) {
+    throw new VoiceSttError(400, "invalid_provider_account", "providerAccountId is invalid");
+  }
+  return trimmed;
+}
+
+function resolveAudioRelayAccount(
+  userId: string,
+  accountId: string,
+  relayOptions?: RelayStationsOptions,
+) {
+  try {
+    return resolveRelayStationCredential(accountId, {
+      ...relayOptions,
+      userId,
+      requiredScope: "audio",
+    });
+  } catch (error) {
+    if (error instanceof ProviderAccountError) {
+      throw new VoiceSttError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
 }
 
 function cleanSingleLine(raw: unknown, maxLen: number, label: string, fallback: string): string {
@@ -175,6 +219,7 @@ function readRawVoiceSettings(userId: string): RawVoiceSettingsRecord {
     language: DEFAULT_VOICE_SETTINGS_STORED.language,
     apiBaseUrl: DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
     apiModel: DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+    providerAccountId: null,
     localCliPath: DEFAULT_VOICE_SETTINGS_STORED.localCliPath,
     localModelPath: DEFAULT_VOICE_SETTINGS_STORED.localModelPath,
     localExtraArgs: DEFAULT_VOICE_SETTINGS_STORED.localExtraArgs,
@@ -207,6 +252,12 @@ function readRawVoiceSettings(userId: string): RawVoiceSettingsRecord {
       apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
         ? parsed.apiModel.trim()
         : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+      providerAccountId:
+        typeof parsed.providerAccountId === "string" &&
+        !parsed.providerAccountId.includes("..") &&
+        PROVIDER_ACCOUNT_ID_RE.test(parsed.providerAccountId.trim())
+          ? parsed.providerAccountId.trim()
+          : null,
       localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
       localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
       localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
@@ -263,12 +314,16 @@ export function getUserVoiceSettingsPublic(userId: string): VoiceSettingsPublic 
   }
   return {
     ...raw.base,
-    apiKeyConfigured: Boolean(raw.enc),
+    apiKeyConfigured: Boolean(raw.enc || raw.base.providerAccountId),
     apiKeyHint: raw.hint,
   };
 }
 
-export function setUserVoiceSettings(userId: string, input: unknown): VoiceSettingsPublic {
+export function setUserVoiceSettings(
+  userId: string,
+  input: unknown,
+  opts: { relayOptions?: RelayStationsOptions } = {},
+): VoiceSettingsPublic {
   const raw = readRawVoiceSettings(userId);
   const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
 
@@ -280,13 +335,44 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
     backend = obj.backend;
   }
 
-  // Allow clearing or replacing a corrupted/tampered envelope without decrypting it first.
+  const nextProviderAccountId = obj.providerAccountId !== undefined
+    ? normalizeProviderAccountId(obj.providerAccountId)
+    : raw.base.providerAccountId;
+  const hasManualKey = typeof obj.apiKey === "string" && obj.apiKey.trim().length > 0;
+  if (nextProviderAccountId && hasManualKey) {
+    throw new VoiceSttError(
+      400,
+      "invalid_request",
+      "Cannot combine providerAccountId with a manual API key",
+    );
+  }
+
+  let nextApiBaseUrl = obj.apiBaseUrl !== undefined
+    ? validateUrl(obj.apiBaseUrl, DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl)
+    : raw.base.apiBaseUrl;
   let apiKeyEnc = raw.enc;
   let apiKeyHint = raw.hint;
-  if (obj.clearApiKey === true) {
+
+  if (nextProviderAccountId) {
+    const resolved = resolveAudioRelayAccount(userId, nextProviderAccountId, opts.relayOptions);
+    if (obj.apiBaseUrl !== undefined) {
+      if (new URL(nextApiBaseUrl).origin !== new URL(resolved.station.codexUrl).origin) {
+        throw new VoiceSttError(
+          400,
+          "origin_mismatch",
+          "apiBaseUrl origin must match the linked provider account origin",
+        );
+      }
+    } else {
+      nextApiBaseUrl = resolved.station.codexUrl;
+    }
     apiKeyEnc = null;
     apiKeyHint = null;
-  } else if (typeof obj.apiKey === "string" && obj.apiKey.trim().length > 0) {
+  } else if (obj.clearApiKey === true) {
+    // Allow clearing or replacing a corrupted/tampered envelope without decrypting it first.
+    apiKeyEnc = null;
+    apiKeyHint = null;
+  } else if (hasManualKey) {
     const cleaned = cleanSingleLine(obj.apiKey, 512, "apiKey", "");
     apiKeyEnc = encryptVoiceApiKey(cleaned);
     apiKeyHint = voiceApiKeyHintOf(cleaned);
@@ -306,10 +392,9 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
     enabled: typeof obj.enabled === "boolean" ? obj.enabled : raw.base.enabled,
     backend,
     language: cleanSingleLine(obj.language, 32, "language", raw.base.language) || "auto",
-    apiBaseUrl: obj.apiBaseUrl !== undefined
-      ? validateUrl(obj.apiBaseUrl, DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl)
-      : raw.base.apiBaseUrl,
+    apiBaseUrl: nextApiBaseUrl,
     apiModel: cleanSingleLine(obj.apiModel, 128, "apiModel", raw.base.apiModel) || "whisper-1",
+    providerAccountId: nextProviderAccountId,
     apiKeyEnc,
     apiKeyHint,
     localCliPath: cleanSingleLine(obj.localCliPath, 512, "localCliPath", raw.base.localCliPath),
@@ -322,7 +407,7 @@ export function setUserVoiceSettings(userId: string, input: unknown): VoiceSetti
   void _omitEnc;
   return {
     ...publicFields,
-    apiKeyConfigured: Boolean(nextPersisted.apiKeyEnc),
+    apiKeyConfigured: Boolean(nextPersisted.apiKeyEnc || nextPersisted.providerAccountId),
   };
 }
 
@@ -439,6 +524,7 @@ export interface VoiceTranscribeDeps {
   fetchImpl?: typeof fetch;
   execFileFn?: VoiceExecFileFn;
   envPath?: string;
+  relayOptions?: RelayStationsOptions;
 }
 
 export async function transcribeVoiceAudio(
@@ -482,7 +568,25 @@ export async function transcribeVoiceAudio(
   const startedAt = Date.now();
 
   if (settings.backend === "api") {
-    if (!settings.apiKey.trim() && !isLoopbackUrl(settings.apiBaseUrl)) {
+    let effectiveBaseUrl = settings.apiBaseUrl;
+    let effectiveApiKey = settings.apiKey.trim();
+    if (settings.providerAccountId) {
+      const resolved = resolveAudioRelayAccount(
+        userId,
+        settings.providerAccountId,
+        deps.relayOptions,
+      );
+      if (new URL(effectiveBaseUrl).origin !== new URL(resolved.station.codexUrl).origin) {
+        throw new VoiceSttError(
+          400,
+          "origin_mismatch",
+          "apiBaseUrl origin does not match the linked provider account origin",
+        );
+      }
+      effectiveBaseUrl = resolved.station.codexUrl;
+      effectiveApiKey = resolved.apiKey.trim();
+    }
+    if (!effectiveApiKey && !isLoopbackUrl(effectiveBaseUrl)) {
       throw new VoiceSttError(
         400,
         "missing_api_key",
@@ -498,11 +602,11 @@ export async function transcribeVoiceAudio(
     }
 
     const headers: Record<string, string> = {};
-    if (settings.apiKey.trim()) {
-      headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+    if (effectiveApiKey) {
+      headers.Authorization = `Bearer ${effectiveApiKey}`;
     }
 
-    const endpoint = `${settings.apiBaseUrl.replace(/\/+$/, "")}/audio/transcriptions`;
+    const endpoint = `${effectiveBaseUrl.replace(/\/+$/, "")}/audio/transcriptions`;
     const response = await fetchFn(endpoint, {
       method: "POST",
       headers,
@@ -513,7 +617,7 @@ export async function transcribeVoiceAudio(
     if (!response.ok) {
       const detail = redactVoiceSecret(
         (await response.text().catch(() => "")).slice(0, 300),
-        settings.apiKey,
+        effectiveApiKey,
       );
       throw new VoiceSttError(
         502,

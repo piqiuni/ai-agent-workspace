@@ -32,6 +32,7 @@ type EndpointRow = Record<string, unknown> & {
   revision?: number;
   credential_revision?: number | null;
   credential_hint?: string | null;
+  provider_account_id?: string | null;
   models_json?: string;
   timeouts_json?: string;
   created_at?: number;
@@ -106,6 +107,9 @@ function mapEndpoint(row: EndpointRow): ModelEndpointRecord {
         !Number.isSafeInteger(row.credential_revision) ||
         row.credential_revision < 1)) ||
     (row.credential_hint !== null && typeof row.credential_hint !== "string") ||
+    (row.provider_account_id !== undefined &&
+      row.provider_account_id !== null &&
+      typeof row.provider_account_id !== "string") ||
     (row.credential_revision === null) !== (row.credential_hint === null) ||
     typeof row.created_at !== "number" ||
     typeof row.updated_at !== "number"
@@ -125,6 +129,7 @@ function mapEndpoint(row: EndpointRow): ModelEndpointRecord {
     revision: row.revision,
     credentialRevision: row.credential_revision,
     credentialHint: row.credential_hint,
+    providerAccountId: row.provider_account_id ?? null,
     models: parseStoredModels(row.models_json),
     timeouts: parseStoredTimeouts(row.timeouts_json),
     createdAt: row.created_at,
@@ -160,7 +165,7 @@ const ENDPOINT_SELECT = `
 SELECT
   e.user_id, e.id, e.schema_version, e.display_name, e.protocol, e.base_url,
   e.network_class, e.auth_mode, e.enabled, e.revision, e.credential_revision,
-  c.hint AS credential_hint, e.models_json, e.timeouts_json,
+  e.provider_account_id, c.hint AS credential_hint, e.models_json, e.timeouts_json,
   e.created_at, e.updated_at
 FROM model_gateway_endpoints AS e
 LEFT JOIN model_gateway_credentials AS c
@@ -247,8 +252,8 @@ export class SqliteModelEndpointRepository implements ModelEndpointRepository {
             `INSERT INTO model_gateway_endpoints (
                user_id, id, schema_version, display_name, protocol, base_url,
                network_class, auth_mode, enabled, revision, credential_revision,
-               models_json, timeouts_json, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               provider_account_id, models_json, timeouts_json, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             endpoint.userId,
@@ -262,6 +267,7 @@ export class SqliteModelEndpointRepository implements ModelEndpointRepository {
             endpoint.enabled ? 1 : 0,
             endpoint.revision,
             endpoint.credentialRevision,
+            endpoint.providerAccountId ?? null,
             JSON.stringify(endpoint.models),
             JSON.stringify(endpoint.timeouts),
             endpoint.createdAt,
@@ -298,8 +304,8 @@ export class SqliteModelEndpointRepository implements ModelEndpointRepository {
         .prepare(
           `UPDATE model_gateway_endpoints
            SET display_name = ?, protocol = ?, base_url = ?, network_class = ?,
-               auth_mode = ?, enabled = ?, models_json = ?, timeouts_json = ?,
-               revision = ?, updated_at = ?
+               auth_mode = ?, enabled = ?, provider_account_id = ?, models_json = ?,
+               timeouts_json = ?, revision = ?, updated_at = ?
            WHERE user_id = ? AND id = ? AND revision = ?`,
         )
         .run(
@@ -309,6 +315,7 @@ export class SqliteModelEndpointRepository implements ModelEndpointRepository {
           endpoint.networkClass,
           endpoint.authMode,
           endpoint.enabled ? 1 : 0,
+          endpoint.providerAccountId ?? null,
           JSON.stringify(endpoint.models),
           JSON.stringify(endpoint.timeouts),
           endpoint.revision,

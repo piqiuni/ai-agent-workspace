@@ -4,6 +4,7 @@ import { AudioLines, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   api,
   ApiError,
+  type RelayStationSummary,
   type VoiceDuplexSettingsPublic,
   type VoiceTtsBackend,
   type VoiceTtsFormat,
@@ -19,6 +20,7 @@ import '../../i18n/settingsCatalogs';
 
 export interface VoiceDuplexSettingsSectionProps {
   initialSettings?: VoiceDuplexSettingsPublic;
+  initialRelayStations?: RelayStationSummary[];
   autoLoad?: boolean;
 }
 
@@ -30,12 +32,16 @@ function errorMessageOf(error: unknown, fallback: string): string {
 
 export function VoiceDuplexSettingsSection({
   initialSettings,
+  initialRelayStations,
   autoLoad = true,
 }: VoiceDuplexSettingsSectionProps) {
   const { t } = useT();
   const storeSettings = useVoiceDuplexSettings(autoLoad && !initialSettings);
   const [draft, setDraft] = useState<VoiceDuplexSettingsPublic>(
     initialSettings ?? storeSettings ?? DEFAULT_VOICE_DUPLEX_SETTINGS,
+  );
+  const [relayStations, setRelayStations] = useState<RelayStationSummary[]>(
+    initialRelayStations ?? [],
   );
   const [ttsApiKeyInput, setTtsApiKeyInput] = useState('');
   const [clearTtsApiKey, setClearTtsApiKey] = useState(false);
@@ -48,6 +54,31 @@ export function VoiceDuplexSettingsSection({
       setDraft(storeSettings);
     }
   }, [initialSettings, storeSettings]);
+
+  useEffect(() => {
+    if (initialRelayStations) {
+      setRelayStations(initialRelayStations);
+      return;
+    }
+    if (!autoLoad) return;
+    let active = true;
+    void api
+      .listRelayStations()
+      .then((res) => {
+        if (active) setRelayStations(res.stations);
+      })
+      .catch(() => {
+        /* Manual TTS URL/key fallback remains usable if relay listing fails. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, initialRelayStations]);
+
+  const audioStations = relayStations.filter(
+    (station) => !station.scopes || station.scopes.includes('audio'),
+  );
+  const linkedTtsAccountId = draft.ttsProviderAccountId ?? '';
 
   const handleSave = async () => {
     setSaving(true);
@@ -73,8 +104,11 @@ export function VoiceDuplexSettingsSection({
         ttsFormat: draft.ttsFormat,
         ttsSpeed: draft.ttsSpeed,
         ttsFallbackToBrowser: draft.ttsFallbackToBrowser,
-        ttsApiKey: ttsApiKeyInput.trim() || undefined,
-        clearTtsApiKey: clearTtsApiKey || undefined,
+        ttsProviderAccountId: draft.ttsProviderAccountId ?? null,
+        ttsApiKey: !draft.ttsProviderAccountId && ttsApiKeyInput.trim()
+          ? ttsApiKeyInput.trim()
+          : undefined,
+        clearTtsApiKey: !draft.ttsProviderAccountId && clearTtsApiKey ? true : undefined,
       });
       setDraft(res.settings);
       setVoiceDuplexSettingsStore(res.settings);
@@ -272,6 +306,37 @@ export function VoiceDuplexSettingsSection({
 
       {draft.ttsBackend === 'openai-compatible' ? (
         <>
+          <label className="voice-settings-field">
+            <span>{t('settings.voice.providerAccountLabel')}</span>
+            <select
+              aria-label={t('settings.voice.providerAccountLabel')}
+              data-voice-tts-provider-account-select="true"
+              value={linkedTtsAccountId}
+              onChange={(e) => {
+                const accountId = e.target.value;
+                if (!accountId) {
+                  setDraft((prev) => ({ ...prev, ttsProviderAccountId: null }));
+                  return;
+                }
+                const station = audioStations.find((item) => item.id === accountId);
+                setTtsApiKeyInput('');
+                setClearTtsApiKey(false);
+                setDraft((prev) => ({
+                  ...prev,
+                  ttsProviderAccountId: accountId,
+                  ttsApiBaseUrl: station ? station.codexUrl : prev.ttsApiBaseUrl,
+                }));
+              }}
+            >
+              <option value="">{t('settings.voice.providerAccountManual')}</option>
+              {audioStations.map((station) => (
+                <option key={station.id} value={station.id}>
+                  {station.name} ({station.maskedApiKey})
+                </option>
+              ))}
+            </select>
+          </label>
+
           <div className="voice-settings-grid">
             <label className="voice-settings-field">
               <span>{t('settings.voice.duplex.ttsApiBaseUrl')}</span>
@@ -330,40 +395,46 @@ export function VoiceDuplexSettingsSection({
             <span>{t('settings.voice.duplex.ttsAllowLoopback')}</span>
           </label>
 
-          <label className="voice-settings-field">
-            <span>{t('settings.voice.duplex.ttsApiKeyLabel')}</span>
-            <div className="voice-settings-key-row">
-              <input
-                type="password"
-                autoComplete="off"
-                value={ttsApiKeyInput}
-                placeholder={
-                  draft.ttsApiKeyConfigured && !clearTtsApiKey
-                    ? (draft.ttsApiKeyHint
-                        ? t('settings.voice.duplex.ttsApiKeyConfigured', { hint: draft.ttsApiKeyHint })
-                        : t('settings.voice.duplex.ttsApiKeyConfiguredNoHint'))
-                    : t('settings.voice.duplex.ttsApiKeyEmpty')
-                }
-                onChange={(e) => {
-                  setTtsApiKeyInput(e.target.value);
-                  setClearTtsApiKey(false);
-                }}
-              />
-              {draft.ttsApiKeyConfigured && !clearTtsApiKey ? (
-                <button
-                  type="button"
-                  className="button button--ghost button--small"
-                  onClick={() => {
-                    setClearTtsApiKey(true);
-                    setTtsApiKeyInput('');
+          {linkedTtsAccountId ? (
+            <p className="voice-settings-note">
+              {t('settings.voice.providerAccountLinkedNote')}
+            </p>
+          ) : (
+            <label className="voice-settings-field">
+              <span>{t('settings.voice.duplex.ttsApiKeyLabel')}</span>
+              <div className="voice-settings-key-row">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={ttsApiKeyInput}
+                  placeholder={
+                    draft.ttsApiKeyConfigured && !clearTtsApiKey
+                      ? (draft.ttsApiKeyHint
+                          ? t('settings.voice.duplex.ttsApiKeyConfigured', { hint: draft.ttsApiKeyHint })
+                          : t('settings.voice.duplex.ttsApiKeyConfiguredNoHint'))
+                      : t('settings.voice.duplex.ttsApiKeyEmpty')
+                  }
+                  onChange={(e) => {
+                    setTtsApiKeyInput(e.target.value);
+                    setClearTtsApiKey(false);
                   }}
-                >
-                  <Trash2 size={12} aria-hidden="true" />
-                  <span>{t('settings.voice.clearApiKey')}</span>
-                </button>
-              ) : null}
-            </div>
-          </label>
+                />
+                {draft.ttsApiKeyConfigured && !clearTtsApiKey ? (
+                  <button
+                    type="button"
+                    className="button button--ghost button--small"
+                    onClick={() => {
+                      setClearTtsApiKey(true);
+                      setTtsApiKeyInput('');
+                    }}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span>{t('settings.voice.clearApiKey')}</span>
+                  </button>
+                ) : null}
+              </div>
+            </label>
+          )}
 
           <div className="settings-pref-row">
             <span className="settings-pref-label">{t('settings.voice.duplex.ttsFallbackLabel')}</span>

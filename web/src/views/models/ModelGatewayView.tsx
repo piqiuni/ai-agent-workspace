@@ -2,6 +2,7 @@ import { KeyRound, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import { api, type RelayStationSummary } from '../../lib/api';
 import { parseBtwSlashCommand } from '../../lib/inputSemantics';
 import { useBtwSideChat } from '../console/useBtwSideChat';
 import { ModelAssistantSection } from './ModelAssistantSection';
@@ -39,6 +40,7 @@ export function ModelGatewayView() {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [noticeKey, setNoticeKey] = useState<MessageKey | null>(null);
   const [endpoints, setEndpoints] = useState<ModelEndpoint[]>([]);
+  const [relayStations, setRelayStations] = useState<RelayStationSummary[]>([]);
   const [assistants, setAssistants] = useState<ModelAssistant[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
@@ -158,12 +160,16 @@ export function ModelGatewayView() {
     setLoading(true);
     setErrorCode(null);
     try {
-      const [nextEndpoints, nextAssistants, nextChats] = await Promise.all([
+      const [nextEndpoints, nextAssistants, nextChats, nextRelays] = await Promise.all([
         modelGatewayApi.listEndpoints(),
         modelGatewayApi.listAssistants(),
         modelGatewayApi.listChats(),
+        api.listRelayStations().catch(() => ({ stations: [] })),
       ]);
       setEndpoints(nextEndpoints);
+      setRelayStations(
+        nextRelays.stations.filter((station) => !station.scopes || station.scopes.includes('chat')),
+      );
       setAssistants(nextAssistants);
       setChats(nextChats);
       const target = preferredChatId ?? selectedChatId ?? nextChats[0]?.id ?? null;
@@ -204,7 +210,11 @@ export function ModelGatewayView() {
         baseUrl: endpointForm.baseUrl,
         networkClass: endpointForm.networkClass,
         authMode: endpointForm.authMode,
-        credential: endpointForm.authMode === 'bearer' ? endpointForm.credential : undefined,
+        providerAccountId: endpointForm.providerAccountId || undefined,
+        credential:
+          endpointForm.authMode !== 'none' && !endpointForm.providerAccountId
+            ? endpointForm.credential
+            : undefined,
         models: [
           {
             modelId: endpointForm.modelId,
@@ -218,6 +228,7 @@ export function ModelGatewayView() {
         displayName: '',
         baseUrl: '',
         credential: '',
+        providerAccountId: '',
         modelId: '',
       });
       await reloadData(selectedChatId);
@@ -419,6 +430,7 @@ export function ModelGatewayView() {
       {!loading && tab === 'endpoints' ? (
         <ModelEndpointSection
           endpoints={endpoints}
+          relayStations={relayStations}
           form={endpointForm}
           credentialDrafts={credentialDrafts}
           onFormChange={setEndpointForm}

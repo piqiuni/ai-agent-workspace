@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Mic, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import type {
+  RelayStationSummary,
   VoiceBackend,
   VoiceCliProbeResult,
   VoiceDuplexSettingsPublic,
@@ -22,6 +23,7 @@ export interface VoiceSettingsPanelProps {
   initialSettings?: VoiceSettingsPublic;
   initialProbe?: VoiceCliProbeResult | null;
   initialDuplexSettings?: VoiceDuplexSettingsPublic;
+  initialRelayStations?: RelayStationSummary[];
   autoLoad?: boolean;
 }
 
@@ -35,12 +37,16 @@ export function VoiceSettingsPanel({
   initialSettings,
   initialProbe = null,
   initialDuplexSettings,
+  initialRelayStations,
   autoLoad = true,
 }: VoiceSettingsPanelProps) {
   const { t } = useT();
   const storeSettings = useVoiceSettings(autoLoad && !initialSettings);
   const [draft, setDraft] = useState<VoiceSettingsPublic>(
     initialSettings ?? storeSettings ?? DEFAULT_VOICE_SETTINGS,
+  );
+  const [relayStations, setRelayStations] = useState<RelayStationSummary[]>(
+    initialRelayStations ?? [],
   );
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [clearApiKey, setClearApiKey] = useState(false);
@@ -56,6 +62,27 @@ export function VoiceSettingsPanel({
     }
   }, [initialSettings, storeSettings]);
 
+  useEffect(() => {
+    if (!autoLoad || initialRelayStations) return;
+    let active = true;
+    void api
+      .listRelayStations()
+      .then((res) => {
+        if (active) setRelayStations(res.stations);
+      })
+      .catch(() => {
+        /* Manual STT URL/key fallback remains usable if relay listing fails. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, initialRelayStations]);
+
+  const audioStations = relayStations.filter(
+    (station) => !station.scopes || station.scopes.includes('audio'),
+  );
+  const linkedAccountId = draft.providerAccountId ?? '';
+
   const handleSave = async (event?: React.FormEvent) => {
     event?.preventDefault();
     setSaving(true);
@@ -68,8 +95,9 @@ export function VoiceSettingsPanel({
         language: draft.language,
         apiBaseUrl: draft.apiBaseUrl,
         apiModel: draft.apiModel,
-        apiKey: apiKeyInput.trim() || undefined,
-        clearApiKey: clearApiKey || undefined,
+        providerAccountId: draft.providerAccountId ?? null,
+        apiKey: !draft.providerAccountId && apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
+        clearApiKey: !draft.providerAccountId && clearApiKey ? true : undefined,
         localCliPath: draft.localCliPath,
         localModelPath: draft.localModelPath,
         localExtraArgs: draft.localExtraArgs,
@@ -189,6 +217,37 @@ export function VoiceSettingsPanel({
 
         {draft.backend === 'api' ? (
           <>
+            <label className="voice-settings-field">
+              <span>{t('settings.voice.providerAccountLabel')}</span>
+              <select
+                aria-label={t('settings.voice.providerAccountLabel')}
+                data-voice-provider-account-select="true"
+                value={linkedAccountId}
+                onChange={(e) => {
+                  const accountId = e.target.value;
+                  if (!accountId) {
+                    setDraft((prev) => ({ ...prev, providerAccountId: null }));
+                    return;
+                  }
+                  const station = audioStations.find((item) => item.id === accountId);
+                  setApiKeyInput('');
+                  setClearApiKey(false);
+                  setDraft((prev) => ({
+                    ...prev,
+                    providerAccountId: accountId,
+                    apiBaseUrl: station ? station.codexUrl : prev.apiBaseUrl,
+                  }));
+                }}
+              >
+                <option value="">{t('settings.voice.providerAccountManual')}</option>
+                {audioStations.map((station) => (
+                  <option key={station.id} value={station.id}>
+                    {station.name} ({station.maskedApiKey})
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="voice-settings-grid">
               <label className="voice-settings-field">
                 <span>{t('settings.voice.apiBaseUrl')}</span>
@@ -210,38 +269,44 @@ export function VoiceSettingsPanel({
               </label>
             </div>
 
-            <label className="voice-settings-field">
-              <span>{t('settings.voice.apiKeyLabel')}</span>
-              <div className="voice-settings-key-row">
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={apiKeyInput}
-                  placeholder={
-                    draft.apiKeyConfigured && !clearApiKey
-                      ? t('settings.voice.apiKeyConfiguredPlaceholder')
-                      : t('settings.voice.apiKeyEmptyPlaceholder')
-                  }
-                  onChange={(e) => {
-                    setApiKeyInput(e.target.value);
-                    setClearApiKey(false);
-                  }}
-                />
-                {draft.apiKeyConfigured && !clearApiKey ? (
-                  <button
-                    type="button"
-                    className="button button--ghost button--small"
-                    onClick={() => {
-                      setClearApiKey(true);
-                      setApiKeyInput('');
+            {linkedAccountId ? (
+              <p className="voice-settings-note">
+                {t('settings.voice.providerAccountLinkedNote')}
+              </p>
+            ) : (
+              <label className="voice-settings-field">
+                <span>{t('settings.voice.apiKeyLabel')}</span>
+                <div className="voice-settings-key-row">
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={apiKeyInput}
+                    placeholder={
+                      draft.apiKeyConfigured && !clearApiKey
+                        ? t('settings.voice.apiKeyConfiguredPlaceholder')
+                        : t('settings.voice.apiKeyEmptyPlaceholder')
+                    }
+                    onChange={(e) => {
+                      setApiKeyInput(e.target.value);
+                      setClearApiKey(false);
                     }}
-                  >
-                    <Trash2 size={12} aria-hidden="true" />
-                    <span>{t('settings.voice.clearApiKey')}</span>
-                  </button>
-                ) : null}
-              </div>
-            </label>
+                  />
+                  {draft.apiKeyConfigured && !clearApiKey ? (
+                    <button
+                      type="button"
+                      className="button button--ghost button--small"
+                      onClick={() => {
+                        setClearApiKey(true);
+                        setApiKeyInput('');
+                      }}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>{t('settings.voice.clearApiKey')}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </label>
+            )}
           </>
         ) : null}
 
@@ -333,6 +398,7 @@ export function VoiceSettingsPanel({
 
       <VoiceDuplexSettingsSection
         initialSettings={initialDuplexSettings}
+        initialRelayStations={initialRelayStations ?? relayStations}
         autoLoad={autoLoad}
       />
     </section>

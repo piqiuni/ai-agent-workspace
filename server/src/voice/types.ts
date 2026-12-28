@@ -49,6 +49,7 @@ export interface VoiceDuplexSettingsPublic {
   ttsFormat: VoiceTtsFormat;
   ttsSpeed: number;
   ttsFallbackToBrowser: boolean;
+  ttsProviderAccountId: string | null;
   ttsApiKeyConfigured: boolean;
   ttsApiKeyHint: string | null;
   /** Hard invariant: voice input may NEVER auto-approve writes, tools, or merges. */
@@ -87,6 +88,7 @@ export const DEFAULT_VOICE_DUPLEX_SETTINGS: VoiceDuplexSettingsPublic = Object.f
   ttsFormat: "mp3",
   ttsSpeed: 1.0,
   ttsFallbackToBrowser: true,
+  ttsProviderAccountId: null,
   ttsApiKeyConfigured: false,
   ttsApiKeyHint: null,
   voiceAutoApproveAllowed: false,

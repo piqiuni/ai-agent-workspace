@@ -11,7 +11,7 @@ const homeDir = path.join(tmpRoot, "home");
 fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(homeDir, { recursive: true });
 process.env.CODEX_HUB_DATA = dataDir;
-process.env.CODEX_HUB_SECRET = "issue-362-363-test-secret";
+process.env.CODEX_HUB_SECRET = "issue-362-363-test-secret-0123456789abcdef";
 
 const dbMod = await import("../src/db.js");
 const {
@@ -118,7 +118,11 @@ test("relay monitor stores an owner-only key, masks it, validates URLs, and pars
       `${monitor.id}.json`,
     );
     assert.equal(fs.existsSync(secretPath), true);
-    assert.match(fs.readFileSync(secretPath, "utf8"), /sk-fixture-secret-1234/);
+    const rawSecretFile = fs.readFileSync(secretPath, "utf8");
+    assert.equal(rawSecretFile.includes("sk-fixture-secret-1234"), false);
+    const parsedSecret = JSON.parse(rawSecretFile) as { version?: number; apiKeyEnc?: string };
+    assert.equal(parsedSecret.version, 2);
+    assert.match(String(parsedSecret.apiKeyEnc ?? ""), /^v1\./);
 
     const refreshed = await refreshRelayQuota(userId, monitor.id);
     assert.equal(refreshed.status, "ok");
