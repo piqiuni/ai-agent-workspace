@@ -255,4 +255,7 @@ export const composer = {
   'composer.mentionPalette.searchAria': '搜索工作区文件、文件夹或会话',
   'composer.mentionPalette.provider.directModel': '直连模型',
   'composer.mentionPalette.empty': '没有匹配的文件、文件夹、技能、MCP 或历史会话',
+  'composer.btw.trigger': '/btw',
+  'composer.btw.aria': '打开原地 /btw 临时侧聊（Alt+B）',
+  'composer.btw.title': '原地临时侧聊（/btw · Alt+B）',
 } as const;

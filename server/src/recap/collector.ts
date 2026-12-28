@@ -262,6 +262,10 @@ export async function collectRecapWindow(
         breakdown.excludedRecapSelf += 1;
         continue;
       }
+      if (classified.sourceKind === "side_chat" && scope.excludeSideChats) {
+        breakdown.excludedSideChats += 1;
+        continue;
+      }
       if (summary.updatedAt !== null && summary.updatedAt < window.windowStartMs) continue;
       let raw;
       try {

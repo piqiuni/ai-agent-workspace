@@ -6,7 +6,7 @@ import { loadShortcutPrefs, shouldSendComposerMessage, subscribeShortcutPrefs } 
 import { desktopBridge } from '../lib/desktop';
 import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
 import { shortId } from '../lib/format';
-import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
+import { isNativeSlashCommandCandidate, parseBtwSlashCommand } from '../lib/inputSemantics';
 import { mentionSendError } from '../lib/mentions';
 import { beginOptimisticSend, cancelOptimisticSend, markOptimisticSendStreaming } from '../lib/optimisticSend';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
@@ -47,6 +47,7 @@ export interface ComposerProps {
   onNativeTerminalHandoff?: (draft: string) => void;
   onExternalBusy?: (message: string) => void;
   onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
+  onTriggerBtw?: (initialQuestion: string) => void;
   promptTemplates?: readonly ContributedPromptTemplate[];
 }
 
@@ -56,7 +57,7 @@ export function Composer(props: ComposerProps) {
 
 function ScopedComposer({
   userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, usage = null, cwd,
-  provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, promptTemplates,
+  provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, onTriggerBtw, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
   const [text, setText] = useState(() => hostId && sessionId
@@ -131,7 +132,9 @@ function ScopedComposer({
     sendBlockReason,
     t,
   });
-  const slashWarning = rawSlashWarning && isNativeSlashCommandCandidate(text) ? rawSlashWarning : '';
+  const btwQuestion = parseBtwSlashCommand(text);
+  const isBtwDraft = btwQuestion !== null;
+  const slashWarning = rawSlashWarning && isNativeSlashCommandCandidate(text) && !isBtwDraft ? rawSlashWarning : '';
 
   const persistText = (next: string) => {
     textRef.current = next;
@@ -157,7 +160,7 @@ function ScopedComposer({
     onCloseMenus: () => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }, t,
   });
 
-  const hideNativeHandoff = pickers.suppressNativeHandoff?.(text) ?? false;
+  const hideNativeHandoff = isBtwDraft || (pickers.suppressNativeHandoff?.(text) ?? false);
 
   const voice = useComposerVoicePtt({
     disabled,
@@ -240,7 +243,19 @@ function ScopedComposer({
     });
   };
 
+  const triggerBtwIfMatched = (raw: string): boolean => {
+    if (!onTriggerBtw || !hasSession) return false;
+    const question = parseBtwSlashCommand(raw);
+    if (question === null) return false;
+    persistText('');
+    pickers.clearFilePicker();
+    setError('');
+    onTriggerBtw(question);
+    return true;
+  };
+
   const queue = () => {
+    if (triggerBtwIfMatched(text)) return;
     if (attachmentsBlockReason) { setError(attachmentsBlockReason); return; }
     if (!text.trim() || disabled || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
@@ -259,6 +274,7 @@ function ScopedComposer({
   };
 
   const send = async () => {
+    if (triggerBtwIfMatched(text)) return;
     if (attachmentsBlockReason) { setError(attachmentsBlockReason); return; }
     if (disabled || !text.trim() || sendingBlocked) return;
     if (citationSendError) { setError(citationSendError); return; }
@@ -368,7 +384,11 @@ function ScopedComposer({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Escape' && voice.active) { event.preventDefault(); voice.abort(); return; }
     if (pickers.handleTextareaKeyDown(event) || markdownEditing.handleKeyDown(event)) return;
-    if (shouldSendComposerMessage(event, sendKeyMode)) { event.preventDefault(); void send(); }
+    if (shouldSendComposerMessage(event, sendKeyMode)) {
+      event.preventDefault();
+      if (triggerBtwIfMatched(text)) return;
+      void send();
+    }
   };
 
   return (
@@ -567,6 +587,19 @@ function ScopedComposer({
           <InputReuseTrigger open={reuseOpen} disabled={disabled} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen(false); setReuseOpen((v) => !v); }} />
           <ComposerVoiceTrigger state={voice.state} disabled={disabled} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
           <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
+          {onTriggerBtw ? (
+            <button
+              type="button"
+              className="composer-btw-btn"
+              data-testid="composer-btw-trigger"
+              disabled={!hasSession}
+              aria-label={t('composer.btw.aria')}
+              title={t('composer.btw.title')}
+              onClick={() => onTriggerBtw('')}
+            >
+              {t('composer.btw.trigger')}
+            </button>
+          ) : null}
           </div>
           <span className="composer-actions">
             <ComposerContextIndicator usage={isCrossAgentHandoff ? null : usage} model={menus.resolvedModelId} provider={targetProvider} />
@@ -584,7 +617,7 @@ function ScopedComposer({
                     icon={Send}
                     label={t('composer.aria.waitTurn')}
                     variant="accent"
-                    disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
+                    disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
                     onClick={() => void send()}
                   />
                 ) : (
@@ -592,7 +625,7 @@ function ScopedComposer({
                     icon={Send}
                     label={t('composer.aria.queueMessage')}
                     variant="accent"
-                    disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
+                    disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
                     onClick={queue}
                   />
                 )}
@@ -602,7 +635,7 @@ function ScopedComposer({
                 icon={Send}
                 label={t('composer.aria.sendMessage')}
                 variant="accent"
-                disabled={disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason)}
+                disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
                 onClick={() => void send()}
               />
             )}

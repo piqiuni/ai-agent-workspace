@@ -1,9 +1,12 @@
-import type {
-  ConversationSideChat,
-  ConversationSideChatBoundary,
-  SideChatPermission,
-  SideChatStatus,
-  SideChatStorage,
+import {
+  SIDE_CHAT_EXECUTION_MODES,
+  type ConversationSideChat,
+  type ConversationSideChatBoundary,
+  type SideChatDirectModelSelection,
+  type SideChatExecutionMode,
+  type SideChatPermission,
+  type SideChatStatus,
+  type SideChatStorage,
 } from "../sideChatContract.js";
 import type { ProviderId } from "../contracts.js";
 import { db } from "./core.js";
@@ -12,27 +15,70 @@ export interface ConversationSideChatRow extends ConversationSideChat {
   userId: string;
 }
 
+function parseExecutionMode(
+  raw: unknown,
+  forkKind: "native" | "context",
+): SideChatExecutionMode {
+  if (
+    typeof raw === "string" &&
+    (SIDE_CHAT_EXECUTION_MODES as readonly string[]).includes(raw)
+  ) {
+    return raw as SideChatExecutionMode;
+  }
+  return forkKind === "context" ? "context_direct_model" : "native";
+}
+
+function parseDirectModel(raw: unknown): SideChatDirectModelSelection | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as Record<string, unknown>;
+  const endpointId =
+    typeof candidate.endpointId === "string" ? candidate.endpointId.trim() : "";
+  const modelId =
+    typeof candidate.modelId === "string" ? candidate.modelId.trim() : "";
+  if (!endpointId || !modelId) return null;
+  return { endpointId: endpointId.slice(0, 160), modelId: modelId.slice(0, 160) };
+}
+
 function rowToSideChat(row: Record<string, unknown>): ConversationSideChatRow {
+  const forkKind: "native" | "context" =
+    String(row.fork_kind) === "context" ? "context" : "native";
   let boundary: ConversationSideChatBoundary = {
     at: Number(row.created_at ?? 0),
     sourceTurnId: null,
     sourceItems: 0,
     digest: "",
+    executionMode: parseExecutionMode(undefined, forkKind),
+    fallbackReason: null,
   };
   try {
     const parsed = JSON.parse(String(row.boundary_json ?? "{}")) as Partial<
       ConversationSideChatBoundary
     >;
+    const executionMode = parseExecutionMode(parsed.executionMode, forkKind);
+    const directModel = parseDirectModel(parsed.directModel);
     boundary = {
       at: Number(parsed.at ?? row.created_at ?? 0),
       sourceTurnId:
         typeof parsed.sourceTurnId === "string" ? parsed.sourceTurnId : null,
       sourceItems: Math.max(0, Math.trunc(Number(parsed.sourceItems ?? 0))),
       digest: String(parsed.digest ?? "").slice(0, 128),
+      executionMode,
+      fallbackReason:
+        typeof parsed.fallbackReason === "string" && parsed.fallbackReason.trim()
+          ? parsed.fallbackReason.slice(0, 240)
+          : null,
+      ...(typeof parsed.parentProvider === "string" && parsed.parentProvider
+        ? { parentProvider: parsed.parentProvider.slice(0, 48) }
+        : {}),
+      ...(directModel ? { directModel } : {}),
+      ...(typeof parsed.contextTurns === "number" && Number.isFinite(parsed.contextTurns)
+        ? { contextTurns: Math.max(0, Math.trunc(parsed.contextTurns)) }
+        : {}),
     };
   } catch {
     /* malformed legacy metadata remains visible with an empty digest */
   }
+  const storage = String(row.storage) as SideChatStorage;
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -42,8 +88,11 @@ function rowToSideChat(row: Record<string, unknown>): ConversationSideChatRow {
     providerId: String(row.provider) as ProviderId,
     hostId: String(row.host_id),
     workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
-    forkKind: String(row.fork_kind) === "context" ? "context" : "native",
-    storage: String(row.storage) as SideChatStorage,
+    forkKind,
+    executionMode: boundary.executionMode,
+    fallbackReason: boundary.fallbackReason ?? null,
+    canKeepPersistent: storage === "persistent" && forkKind === "native",
+    storage,
     requestedStorage: String(row.requested_storage) as SideChatStorage,
     storageDowngraded: Number(row.storage_downgraded ?? 0) === 1,
     boundary,
@@ -125,6 +174,8 @@ export function updateConversationSideChat(
     Pick<
       ConversationSideChatRow,
       | "childConversationId"
+      | "forkKind"
+      | "boundary"
       | "storage"
       | "storageDowngraded"
       | "status"
@@ -135,14 +186,31 @@ export function updateConversationSideChat(
 ): ConversationSideChatRow | null {
   const current = getConversationSideChat(userId, id);
   if (!current) return null;
-  const next = { ...current, ...patch, updatedAt: Date.now() };
+  const next = {
+    ...current,
+    ...patch,
+    executionMode:
+      patch.boundary?.executionMode ??
+      (patch.forkKind ? parseExecutionMode(undefined, patch.forkKind) : current.executionMode),
+    fallbackReason:
+      patch.boundary !== undefined
+        ? (patch.boundary.fallbackReason ?? null)
+        : current.fallbackReason,
+    canKeepPersistent:
+      (patch.storage ?? current.storage) === "persistent" &&
+      (patch.forkKind ?? current.forkKind) === "native",
+    updatedAt: Date.now(),
+  };
   db.prepare(
     `UPDATE conversation_side_chats
-     SET child_conversation_id = ?, storage = ?, storage_downgraded = ?,
-         status = ?, error = ?, closed_at = ?, updated_at = ?
+     SET child_conversation_id = ?, fork_kind = ?, boundary_json = ?,
+         storage = ?, storage_downgraded = ?, status = ?, error = ?,
+         closed_at = ?, updated_at = ?
      WHERE user_id = ? AND id = ?`,
   ).run(
     next.childConversationId,
+    next.forkKind,
+    JSON.stringify(next.boundary),
     next.storage,
     next.storageDowngraded ? 1 : 0,
     next.status,

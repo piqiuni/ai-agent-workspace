@@ -2,6 +2,8 @@ import { KeyRound, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import { parseBtwSlashCommand } from '../../lib/inputSemantics';
+import { useBtwSideChat } from '../console/useBtwSideChat';
 import { ModelAssistantSection } from './ModelAssistantSection';
 import { ModelChatSection } from './ModelChatSection';
 import { ModelEndpointSection } from './ModelEndpointSection';
@@ -56,6 +58,12 @@ export function ModelGatewayView() {
   const activeAttempt =
     snapshot?.attempts.find((attempt) => attempt.state === 'queued' || attempt.state === 'in_flight') ??
     null;
+  const btw = useBtwSideChat({
+    parentConversationId: selectedChatId ? `direct-model:${selectedChatId}` : null,
+    parentTitle: snapshot?.chat.title ?? t('models.title'),
+    hostId: 'direct-model',
+    enabled: Boolean(tab === 'chat' && selectedChatId),
+  });
 
   const closeStream = () => {
     streamRef.current?.close();
@@ -291,6 +299,13 @@ export function ModelGatewayView() {
   async function handleSend(event: FormEvent) {
     event.preventDefault();
     if (!selectedChatId || !snapshot || !input.trim()) return;
+    const btwQuestion = parseBtwSlashCommand(input);
+    if (btwQuestion !== null) {
+      setInput('');
+      btw.trigger(btwQuestion);
+      return;
+    }
+    if (activeAttempt) return;
     const choice = choices.find((item) => item.value === selectedModel);
     if (!choice) return;
     setSending(true);
@@ -447,6 +462,8 @@ export function ModelGatewayView() {
           onSend={(event) => void handleSend(event)}
           onStop={() => void handleStop()}
           onInputChange={setInput}
+          onTriggerBtw={btw.trigger}
+          btwPanelSlot={btw.panel}
         />
       ) : null}
     </div>

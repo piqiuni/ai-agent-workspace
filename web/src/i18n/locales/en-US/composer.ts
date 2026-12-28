@@ -255,4 +255,7 @@ export const composer = {
   'composer.mentionPalette.searchAria': 'Search workspace files, folders, or conversations',
   'composer.mentionPalette.provider.directModel': 'Direct Model',
   'composer.mentionPalette.empty': 'No matching files, folders, skills, MCP servers, or sessions',
+  'composer.btw.trigger': '/btw',
+  'composer.btw.aria': 'Open in-place /btw temporary side chat (Alt+B)',
+  'composer.btw.title': 'In-place temporary side chat (/btw · Alt+B)',
 } as const;

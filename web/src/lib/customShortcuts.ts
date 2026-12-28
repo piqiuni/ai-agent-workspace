@@ -15,6 +15,7 @@ export type CustomShortcutId =
   | 'toggle-unread'
   | 'manage-tags'
   | 'fork'
+  | 'btw-side-chat'
   | 'toggle-archive'
   | 'interrupt-turn'
   | 'switch-tab'
@@ -131,6 +132,14 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     labelKey: 'settings.shortcuts.item.fork',
     descKey: 'settings.shortcuts.desc.fork',
     defaultCombo: 'Ctrl+Shift+B',
+    customizable: true,
+  },
+  {
+    id: 'btw-side-chat',
+    category: 'conversation',
+    labelKey: 'dialog.btw.shortcutLabel',
+    descKey: 'dialog.btw.shortcutDesc',
+    defaultCombo: 'Alt+B',
     customizable: true,
   },
   {

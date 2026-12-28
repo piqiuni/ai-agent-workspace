@@ -21,6 +21,7 @@ import type {
   NewSessionResult,
   ProviderId,
   RequestsResponse,
+  SafeDirectModelExecutor,
   SendMessageInput,
   SendMessageResult,
   SessionActivityResponse,
@@ -31,6 +32,7 @@ import type {
   SessionStatus,
   SessionSummary,
   SessionsResponse,
+  SideChatDirectModelSelection,
   Turn,
   UserInputRequestsResponse,
   UserInputResponse,
@@ -50,6 +52,13 @@ export function messageAttachments(images: MediaRef[] | undefined): unknown[] {
         }
       : { type: 'image', url: image.url },
   );
+}
+
+export function sideChatStreamPath(
+  parentConversationId: string,
+  relationId: string,
+): string {
+  return `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/stream`;
 }
 
 export const sessionsApi = {
@@ -342,6 +351,37 @@ export const sessionsApi = {
   ): Promise<{ sideChat: ConversationSideChatRecord }> {
     return request<{ sideChat: ConversationSideChatRecord }>(
       `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/save`,
+      jsonBody({}),
+    );
+  },
+
+  async sideChatExecutors(): Promise<{ endpoints: SafeDirectModelExecutor[] }> {
+    return request<{ endpoints: SafeDirectModelExecutor[] }>(
+      '/conversations/side/executors',
+    );
+  },
+
+  async sendSideChatMessage(
+    parentConversationId: string,
+    relationId: string,
+    text: string,
+    options?: { directModel?: SideChatDirectModelSelection | null },
+  ): Promise<{ ok: boolean; messageId: string; sideChat: ConversationSideChatRecord }> {
+    return request<{ ok: boolean; messageId: string; sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/messages`,
+      jsonBody({
+        text,
+        ...(options?.directModel ? { directModel: options.directModel } : {}),
+      }),
+    );
+  },
+
+  async interruptSideChat(
+    parentConversationId: string,
+    relationId: string,
+  ): Promise<{ ok: boolean; sideChat: ConversationSideChatRecord }> {
+    return request<{ ok: boolean; sideChat: ConversationSideChatRecord }>(
+      `/conversations/${encodeURIComponent(parentConversationId)}/side/${encodeURIComponent(relationId)}/interrupt`,
       jsonBody({}),
     );
   },

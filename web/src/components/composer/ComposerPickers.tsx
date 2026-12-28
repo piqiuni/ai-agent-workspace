@@ -29,6 +29,7 @@ import {
   type WorkspaceMentionDraft,
 } from './ComposerMentionChipBar';
 import { basename, formatBytes } from '../../lib/format';
+import { parseBtwSlashCommand } from '../../lib/inputSemantics';
 import { mentionChipView } from '../../lib/mentions';
 import { tNow, useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
@@ -504,7 +505,9 @@ export function useComposerPickers({
     insertedMentionsRef.current.clear();
   };
 
-  const suppressSlashBlock = (draft: string) => isKnownSlashDraft(draft, slashCatalog?.commands ?? []);
+  const suppressSlashBlock = (draft: string) =>
+    parseBtwSlashCommand(draft) !== null ||
+    isKnownSlashDraft(draft, slashCatalog?.commands ?? []);
   const suppressNativeHandoff = (draft: string) => {
     const trimmed = draft.trimStart();
     const hasSlash = trimmed.startsWith('/');

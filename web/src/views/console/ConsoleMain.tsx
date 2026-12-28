@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { Folder, FolderInput, History, Monitor } from 'lucide-react';
+import { Folder, FolderInput, Monitor } from 'lucide-react';
 import {
   api,
   type AcpConfigOption,
@@ -33,7 +33,7 @@ import { Composer } from '../../components/Composer';
 import { DraftSessionView } from '../../components/DraftSessionView';
 import { TurnLinkChainBar, useTurnLinkChain } from '../../components/HandoffProviderBar';
 import { LazyPanel } from '../../components/LazyPanel';
-import { SessionUsageMetrics } from '../../components/SessionUsageMetrics';
+import { ConsoleUsageBar } from './ConsoleUsageBar';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
@@ -138,6 +138,7 @@ export interface ConsoleMainProps {
   missingTabNotice?: { tabId: string; sessionId: string; hostId: string } | null;
   onDismissMissingTab?: (tabId: string) => void;
   onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
+  onTriggerBtw?: (initialQuestion: string) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -163,7 +164,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onContinueReadonlyInSovrel, draftSession = null, workspaces = [],
     onChangeDraft, onDraftSessionCreated, onOpenHostTerminal,
     onSessionRechecked, onForkConversation, missingTabNotice = null,
-    onDismissMissingTab, onHandoffComplete,
+    onDismissMissingTab, onHandoffComplete, onTriggerBtw,
   } = props;
 
   const handleApprovalDecision = useCallback(
@@ -620,77 +621,19 @@ export function ConsoleMain(props: ConsoleMainProps) {
         />
       ) : null}
 
-      {hasUsageBar || showCheckpointTrigger ? (
-        <div
-          className="acp-usage"
-          role="status"
-          aria-label={
-            effectiveProvider === 'agy'
-              ? t('console.acp.status')
-              : effectiveProvider === 'claude-code'
-                ? t('console.acp.claudeStatus')
-                : t('console.acp.codexStatus')
-          }
-        >
-          <div className="acp-usage__inner">
-            {hasUsageBar ? (
-              <SessionUsageMetrics
-                usage={acpUsage}
-                turns={structure}
-                liveSpeed={liveSpeed}
-                running={running}
-              />
-            ) : null}
-            {acpUsage?.cost ? (
-              <span className="acp-usage__metric">
-                {t('console.acp.cost', {
-                  amount: acpUsage.cost.amount,
-                  currency: acpUsage.cost.currency,
-                })}
-              </span>
-            ) : null}
-            {effectiveProvider === 'agy'
-              ? acpConfigOptions
-                  .filter(
-                    (option) =>
-                      option.type === 'select' &&
-                      ['thought_level', 'model', 'speed', 'model_config'].includes(
-                        option.category ?? '',
-                      ),
-                  )
-                  .map((option) => (
-                    <label className="acp-usage__config" key={option.id}>
-                      <span>{option.name}</span>
-                      <select
-                        value={String(option.currentValue)}
-                        disabled={acpConfigBusy}
-                        onChange={(event) =>
-                          void updateAcpConfig(option.id, event.target.value)
-                        }
-                      >
-                        {(option.options ?? []).map((entry) => (
-                          <option value={entry.value} key={entry.value}>
-                            {entry.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))
-              : null}
-            {showCheckpointTrigger ? (
-              <button
-                type="button"
-                className="checkpoint-trigger"
-                data-testid="checkpoint-trigger"
-                onClick={() => setCheckpointsOpen(true)}
-              >
-                <History size={13} aria-hidden="true" />
-                <span>{t('checkpoints.action.open')}</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      <ConsoleUsageBar
+        effectiveProvider={effectiveProvider}
+        hasUsageBar={hasUsageBar}
+        showCheckpointTrigger={showCheckpointTrigger}
+        acpUsage={acpUsage}
+        structure={structure}
+        liveSpeed={liveSpeed}
+        running={running}
+        acpConfigOptions={acpConfigOptions}
+        acpConfigBusy={acpConfigBusy}
+        updateAcpConfig={updateAcpConfig}
+        onOpenCheckpoints={() => setCheckpointsOpen(true)}
+      />
 
       {checkpointsOpen && selectedHostId && selectedSessionId ? (
         <LazyPanel
@@ -778,6 +721,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
           usage={acpUsage}
           cwd={effectiveSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
+          onTriggerBtw={onTriggerBtw}
           onHandoffComplete={(result) => {
             handoffChain.applyLinks(result.links, result.groupId);
             if (onHandoffComplete) {
