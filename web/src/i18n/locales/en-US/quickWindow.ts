@@ -148,4 +148,6 @@ export const quickWindow = {
   'quickWindow.bootstrap.restarting': 'Background service is restarting and usually recovers within seconds.',
   'quickWindow.bootstrap.showDetails': 'Show details',
   'quickWindow.composer.disconnectedPlaceholder': 'Reconnect to send',
+  'quickWindow.composer.autoDisconnectedHint': 'No host available yet; one will be selected automatically once reconnected.',
+  'quickWindow.search.someHostsUnavailableNamed': 'Some hosts could not be searched: {hosts}',
 } as const;

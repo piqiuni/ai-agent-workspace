@@ -376,15 +376,6 @@ export function ImageStudioComposer({
       {needsKeyWarning ? (
         <div className="image-studio-hint" role="note">
           <span>{t('imageStudio.composer.keyMissingHint')}</span>
-          {onOpenSettings ? (
-            <button
-              type="button"
-              className="button button--ghost button--small"
-              onClick={onOpenSettings}
-            >
-              {t('imageStudio.settings.open')}
-            </button>
-          ) : null}
         </div>
       ) : null}
 
@@ -403,71 +394,44 @@ export function ImageStudioComposer({
         />
       </label>
 
-      <div className="image-studio-row">
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.size')}</span>
-          <select
-            value={
-              (IMAGE_SIZE_PRESETS as readonly string[]).includes(draft.size)
-                ? draft.size
-                : 'custom'
-            }
-            onChange={(e) => {
-              if (e.target.value !== 'custom') {
-                onChange({ ...draft, size: e.target.value });
-              }
-            }}
-          >
-            {IMAGE_SIZE_PRESETS.map((preset) => (
-              <option key={preset} value={preset}>
-                {preset}
-              </option>
-            ))}
-            <option value="custom">{t('imageStudio.composer.sizeCustom')}</option>
-          </select>
-        </label>
-
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.aspectRatio')}</span>
-          <select
-            value={draft.aspectRatio}
-            onChange={(e) => {
-              const nextRatio = e.target.value;
-              const ratioToSize: Record<string, string> = {
-                '1:1': '1024x1024',
-                '16:9': '1792x1024',
-                '9:16': '1024x1792',
-                '3:2': '1536x1024',
-                '2:3': '1024x1536',
-              };
-              const linkedSize = ratioToSize[nextRatio];
-              onChange({
-                ...draft,
-                aspectRatio: nextRatio,
-                ...(linkedSize ? { size: linkedSize } : {}),
-              });
-            }}
-          >
-            {IMAGE_ASPECT_RATIO_PRESETS.map((ratio) => (
+      <label className="image-studio-field">
+        <span>{t('imageStudio.composer.aspectRatio')}</span>
+        <select
+          value={draft.aspectRatio}
+          onChange={(e) => {
+            const nextRatio = e.target.value;
+            const ratioToSize: Record<string, string> = {
+              '1:1': '1024x1024',
+              '16:9': '1792x1024',
+              '9:16': '1024x1792',
+              '3:2': '1536x1024',
+              '2:3': '1024x1536',
+            };
+            const linkedSize = ratioToSize[nextRatio];
+            onChange({
+              ...draft,
+              aspectRatio: nextRatio,
+              ...(linkedSize ? { size: linkedSize } : {}),
+            });
+          }}
+        >
+          {IMAGE_ASPECT_RATIO_PRESETS.map((ratio) => {
+            const ratioToSize: Record<string, string> = {
+              '1:1': '1024x1024',
+              '16:9': '1792x1024',
+              '9:16': '1024x1792',
+              '3:2': '1536x1024',
+              '2:3': '1024x1536',
+            };
+            const paired = ratioToSize[ratio];
+            return (
               <option key={ratio} value={ratio}>
-                {ratio}
+                {paired ? `${ratio} (${paired})` : ratio}
               </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      {!(IMAGE_SIZE_PRESETS as readonly string[]).includes(draft.size) ? (
-        <label className="image-studio-field">
-          <span>{t('imageStudio.composer.sizeCustom')}</span>
-          <input
-            type="text"
-            value={draft.size}
-            placeholder="1024x1024"
-            onChange={(e) => onChange({ ...draft, size: e.target.value })}
-          />
-        </label>
-      ) : null}
+            );
+          })}
+        </select>
+      </label>
 
       <details className="image-studio-advanced-details" data-image-studio-advanced="true">
         <summary className="image-studio-advanced-summary">
@@ -479,6 +443,41 @@ export function ImageStudioComposer({
           <p className="image-studio-panel-subtitle">
             {t('imageStudio.composer.headingHint')}
           </p>
+
+          <label className="image-studio-field">
+            <span>{t('imageStudio.composer.size')}</span>
+            <select
+              value={
+                (IMAGE_SIZE_PRESETS as readonly string[]).includes(draft.size)
+                  ? draft.size
+                  : 'custom'
+              }
+              onChange={(e) => {
+                if (e.target.value !== 'custom') {
+                  onChange({ ...draft, size: e.target.value });
+                }
+              }}
+            >
+              {IMAGE_SIZE_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {preset}
+                </option>
+              ))}
+              <option value="custom">{t('imageStudio.composer.sizeCustom')}</option>
+            </select>
+          </label>
+
+          {!(IMAGE_SIZE_PRESETS as readonly string[]).includes(draft.size) ? (
+            <label className="image-studio-field">
+              <span>{t('imageStudio.composer.sizeCustom')}</span>
+              <input
+                type="text"
+                value={draft.size}
+                placeholder="1024x1024"
+                onChange={(e) => onChange({ ...draft, size: e.target.value })}
+              />
+            </label>
+          ) : null}
 
           <label className="image-studio-field">
             <span>{t('imageStudio.composer.negativePrompt')}</span>

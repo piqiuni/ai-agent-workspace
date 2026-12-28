@@ -93,6 +93,9 @@ export function ProjectFirstWorkspaceTree({
                   title={t('rail.project.workspacesCount', {
                     count: project.workspaces.length,
                   })}
+                  aria-label={t('rail.project.workspacesCount', {
+                    count: project.workspaces.length,
+                  })}
                 >
                   {project.workspaces.length}
                 </span>
@@ -238,7 +241,17 @@ export function ProjectFirstWorkspaceCards({
                 )}
                 <FolderKanban size={12} aria-hidden="true" />
                 <span className="paseo-project__name">{project.name}</span>
-                <span className="paseo-project__count">{project.workspaces.length}</span>
+                <span
+                  className="paseo-project__count"
+                  title={t('rail.project.workspacesCount', {
+                    count: project.workspaces.length,
+                  })}
+                  aria-label={t('rail.project.workspacesCount', {
+                    count: project.workspaces.length,
+                  })}
+                >
+                  {project.workspaces.length}
+                </span>
               </button>
             </div>
             {!collapsed ? (

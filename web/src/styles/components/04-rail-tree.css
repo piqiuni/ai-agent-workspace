@@ -127,6 +127,7 @@
   flex-wrap: wrap;
   min-height: 36px;
   row-gap: 4px;
+  column-gap: 10px;
   padding-block: 5px;
 }
 

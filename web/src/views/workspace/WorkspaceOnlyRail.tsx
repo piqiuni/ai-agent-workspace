@@ -567,7 +567,13 @@ export function WorkspaceOnlyRail({
           <FolderKanban size={14} aria-hidden="true" />
           <span>{t('workspace.mode.railTitle')}</span>
           {totalWorkspaces > 0 ? (
-            <span className="rail-title-count">{totalWorkspaces}</span>
+            <span
+              className="rail-title-count"
+              title={t('rail.project.workspacesCount', { count: totalWorkspaces })}
+              aria-label={t('rail.project.workspacesCount', { count: totalWorkspaces })}
+            >
+              {totalWorkspaces}
+            </span>
           ) : null}
         </div>
         {totalWorkspaces > 0 ? (

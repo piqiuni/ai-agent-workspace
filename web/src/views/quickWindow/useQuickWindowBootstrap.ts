@@ -101,6 +101,8 @@ export function useQuickWindowBootstrap({
 
   const settingsAppliedRef = useRef(false);
   const mountedRef = useRef(true);
+  const hostsRef = useRef<Host[]>([]);
+  hostsRef.current = hosts;
   const onApplySettingsRef = useRef(onApplySettings);
   onApplySettingsRef.current = onApplySettings;
   const onUserHydratedRef = useRef(onUserHydrated);
@@ -172,7 +174,19 @@ export function useQuickWindowBootstrap({
           if (!active) return;
           setProjectSessions(result.sessions);
           setProjectSessionsTotal(result.total ?? result.sessions.length);
-          setGlobalWarning(result.warnings.length > 0 ? t('dialog.quick.someHostsUnavailable') : '');
+          if (result.warnings.length > 0) {
+            const uniqueIds = [...new Set(result.warnings.map((w) => w.hostId).filter(Boolean))];
+            const names = uniqueIds.map(
+              (id) => hostsRef.current.find((h) => h.id === id)?.name?.trim() || id,
+            );
+            setGlobalWarning(
+              names.length > 0
+                ? t('quickWindow.search.someHostsUnavailableNamed', { hosts: names.join(', ') })
+                : t('dialog.quick.someHostsUnavailable'),
+            );
+          } else {
+            setGlobalWarning('');
+          }
         })
         .catch((cause) => {
           if (active) {

@@ -139,4 +139,6 @@ export const quickWindow = {
   'quickWindow.bootstrap.restarting': '后台服务正在重启，通常几秒内恢复。',
   'quickWindow.bootstrap.showDetails': '查看详情',
   'quickWindow.composer.disconnectedPlaceholder': '连接恢复后可发送',
+  'quickWindow.composer.autoDisconnectedHint': '暂无可用主机，服务恢复连接后会自动重新选择。',
+  'quickWindow.search.someHostsUnavailableNamed': '部分主机暂时无法搜索：{hosts}',
 } as const;

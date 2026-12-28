@@ -311,7 +311,7 @@ export function VoiceSettingsPanel({
             <button
               type="button"
               className="button button--ghost button--small"
-              disabled={probing}
+              disabled={probing || !draft.enabled}
               data-voice-probe-btn="true"
               onClick={() => void handleProbe()}
             >
@@ -322,7 +322,7 @@ export function VoiceSettingsPanel({
           <button
             type="submit"
             className="button button--accent button--small"
-            disabled={saving}
+            disabled={saving || !draft.enabled}
             data-voice-save-btn="true"
           >
             {saving ? <Spinner size={12} /> : null}

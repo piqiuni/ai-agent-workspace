@@ -255,9 +255,9 @@ export const settings = {
   'settings.security.pairingScope': '配对范围',
   'settings.security.pairingScopeRequired': '请至少选择一个 Host 或 Provider。',
   'settings.security.pairingScopeSelected': '已选择 {count} 个对象',
-  'settings.security.pairingHosts': 'Host',
-  'settings.security.pairingProviders': 'Provider',
-  'settings.security.pairingProfiles': 'Profile',
+  'settings.security.pairingHosts': '主机',
+  'settings.security.pairingProviders': '模型与 CLI',
+  'settings.security.pairingProfiles': '运行配置',
   'settings.security.pairingNoHosts': '没有可用的 Host，仍可选择 Provider。',
   'settings.security.pairingCodeUnavailable':
     '配对码仅在创建时显示一次，之后无法再次获取。',

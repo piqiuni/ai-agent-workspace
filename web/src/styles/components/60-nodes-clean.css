@@ -245,6 +245,19 @@
   min-width: 0;
 }
 
+.nodes-host-card__metrics.is-stale {
+  opacity: 0.56;
+}
+
+.nodes-host-card__metrics.is-stale .nodes-metric__fill {
+  background: var(--muted);
+}
+
+.nodes-host-offline-empty__meta {
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
 .nodes-host-card--clean .nodes-clean-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
