@@ -79,14 +79,14 @@ export function ReadonlySessionBanner({
           {t('console.readonly.originPaseoBadge')}
         </span>
       ) : null}
-      {meta ? <span className="readonly-session-banner__meta">{meta}</span> : null}
+      {meta && !isLiveExternal ? <span className="readonly-session-banner__meta">{meta}</span> : null}
       <span className="readonly-session-banner__hint">{hintLabel}</span>
     </div>
   );
 }
 
 export function ExternalBusyFooter({
-  session,
+  session: _session,
   notice,
   rechecking = false,
   onRecheck,
@@ -99,7 +99,6 @@ export function ExternalBusyFooter({
   onBranchToNewConversation?: () => void;
 }) {
   const { t } = useT();
-  const identity = sessionProviderModelIdentity(session);
 
   return (
     <div
@@ -108,18 +107,9 @@ export function ExternalBusyFooter({
       data-readonly-footer="external-busy"
     >
       <div className="readonly-session-footer__copy">
-        <span className="composer-readonly-headline">
-          <Radio size={12} aria-hidden="true" className="readonly-session-banner__pulse" />
-          <span>{t('console.readonly.externalBusyBadge')}</span>
-        </span>
         <span className="composer-readonly-detail">
           {notice || t('console.readonly.externalBusyDetail')}
         </span>
-        {identity ? (
-          <span className="composer-readonly-detail readonly-session-footer__identity">
-            {identity}
-          </span>
-        ) : null}
         <span className="composer-readonly-detail readonly-session-footer__context-disclosure">
           {t('console.readonly.branchContextHint')}
         </span>

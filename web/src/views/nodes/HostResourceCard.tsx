@@ -45,6 +45,13 @@ import { IconButton, Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { HostCardMetrics } from './HostCardMetrics';
+import {
+  formatSampledFreshnessLabel,
+  hostStatusBadgeToneClass,
+  isHostTelemetryStale,
+  providerChipTone,
+  resolveProbeLineState,
+} from './hostResourceStatus';
 import { humanizeTelemetryFailure } from './telemetryError';
 
 function useElapsedSeconds(startedAt: number | null | undefined): number | null {
@@ -57,14 +64,6 @@ function useElapsedSeconds(startedAt: number | null | undefined): number | null 
   }, [startedAt]);
   if (!startedAt) return null;
   return Math.max(0, Math.floor((now - startedAt) / 1_000));
-}
-
-function providerChipTone(row: HostProviderAuthProvider): string {
-  const badge = providerAuthBadge(row);
-  if (badge.tone === 'ok') return ' canvas-chip--ok';
-  if (badge.tone === 'error') return ' canvas-chip--danger';
-  if (badge.tone === 'warn') return ' canvas-chip--warn';
-  return '';
 }
 
 interface CliProviderRowProps {
@@ -247,7 +246,8 @@ export function HostResourceCard({
   const { t } = useT();
   const enabled = host.enabled !== false;
   const hostStatus = effectiveHostStatus(host, sample);
-  const telemetryStatus = effectiveTelemetryStatus(sample, Date.now(), telemetryGraceMs);
+  const nowMs = Date.now();
+  const telemetryStatus = effectiveTelemetryStatus(sample, nowMs, telemetryGraceMs);
   const trouble = hostTrouble(host, t, sample);
   const assistIssue = detectHostAssistIssue({ host, hostStatus, probe, cliGroup });
   const telemetryPhase =
@@ -280,6 +280,13 @@ export function HostResourceCard({
   const telemetryLastSuccess = telemetryState?.lastSuccessAt ?? sample?.sampledAt ?? null;
   const probeLastSuccess = probeState?.lastSuccessAt ?? null;
 
+  const telemetryStale = isHostTelemetryStale({
+    enabled,
+    paused,
+    sample,
+    telemetryStatus,
+    telemetryPhase,
+  });
   let freshnessTitle: string | null = null;
   let freshnessLabel = telemetryPhase === 'disabled'
     ? t('settings.hosts.disabled')
@@ -287,9 +294,11 @@ export function HostResourceCard({
       ? t('shell.nodes.telemetry.paused')
       : telemetryStatus
         ? sample?.sampledAt
-          ? t('shell.nodes.telemetry.sampledSummary', {
-              status: telemetryStatusLabel(telemetryStatus, t),
-              time: formatRelative(sample.sampledAt),
+          ? formatSampledFreshnessLabel({
+              telemetryStatus,
+              sampledAt: sample.sampledAt,
+              nowMs,
+              t,
             })
           : telemetryStatusLabel(telemetryStatus, t)
         : sampling
@@ -351,52 +360,24 @@ export function HostResourceCard({
   const probeFailure =
     probePhase === 'timeout' || probePhase === 'error' || probePhase === 'skipped';
 
-  let probeText = t('shell.nodes.hosts.probeNotRun');
-  let probeTextTitle = probeText;
-  let probeTone = 'muted';
-  if (probePhase === 'loading') {
-    probeText = t('shell.nodes.hosts.probingDetail', { elapsed: probeElapsed });
-    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
-    probeTone = 'warn';
-  } else if (probePhase === 'disabled') {
-    probeText = t('settings.hosts.probeDisabled');
-    probeTextTitle = probeText;
-    probeTone = 'muted';
-  } else if (probePhase === 'timeout') {
-    probeText = probeState?.error || t('shell.nodes.hosts.probeTimedOut');
-    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
-    probeTone = 'danger';
-  } else if (probePhase === 'error') {
-    probeText = probeState?.error || t('shell.nodes.hosts.probeFailed');
-    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
-    probeTone = 'danger';
-  } else if (probePhase === 'skipped') {
-    probeText = t('shell.nodes.hosts.probeSkipped');
-    probeTextTitle = [probeText, probeLastSuccessLabel].filter(Boolean).join(' · ');
-    probeTone = 'muted';
-  } else if (toggleError) {
-    probeText = toggleError;
-    probeTextTitle = toggleError;
-    probeTone = 'danger';
-  } else if (probeInfo) {
-    probeText = [probeInfo.label, probeInfo.detail].filter(Boolean).join(' · ');
-    probeTextTitle = probeText;
-    probeTone = probeInfo.tone === 'ok' ? 'ok' : probeInfo.tone === 'warn' ? 'warn' : 'danger';
-  } else if (enabled && probePhase === 'idle') {
-    const hasValidTelemetry =
-      Boolean(sample?.sampledAt) &&
-      sample?.status !== 'offline' &&
-      sample?.status !== 'error';
-    if (host.kind === 'local' && hostStatus === 'online') {
-      probeText = t('shell.nodes.hosts.probeLocalConnected');
-      probeTextTitle = probeText;
-      probeTone = 'ok';
-    } else if (hostStatus === 'online' && hasValidTelemetry) {
-      probeText = t('shell.nodes.hosts.probeTelemetryReachable');
-      probeTextTitle = probeText;
-      probeTone = 'ok';
-    }
-  }
+  const {
+    text: probeText,
+    title: probeTextTitle,
+    tone: probeTone,
+  } = resolveProbeLineState({
+    host,
+    hostStatus,
+    enabled,
+    sample,
+    telemetryStale,
+    probePhase,
+    probeElapsed,
+    probeState,
+    probeInfo,
+    probeLastSuccessLabel,
+    toggleError,
+    t,
+  });
 
   const cliMatrixPhase =
     cliState?.phase === 'idle' && !cliGroup
@@ -456,13 +437,11 @@ export function HostResourceCard({
 
         <div className="nodes-host-card__status-row">
           <span
-            className={`canvas-chip nodes-host-card__status-badge${
-              hostStatus === 'online'
-                ? ' canvas-chip--ok'
-                : hostStatus === 'degraded' || !enabled
-                  ? ' canvas-chip--warn'
-                  : ''
-            }`}
+            className={`canvas-chip nodes-host-card__status-badge${hostStatusBadgeToneClass({
+              enabled,
+              hostStatus,
+              telemetryStale,
+            })}`}
             data-nodes-host-status={host.id}
             title={hostStatusLabel(hostStatus, t)}
           >
@@ -563,11 +542,19 @@ export function HostResourceCard({
       </div>
       )}
 
-      <div className="nodes-host-card__metrics" aria-label={t('shell.nodes.hosts.resourceSection')}>
+      <div
+        className={`nodes-host-card__metrics${telemetryStale ? ' is-stale' : ''}`}
+        aria-label={t('shell.nodes.hosts.resourceSection')}
+      >
         {isHostOffline && !sample ? (
           <div className="nodes-host-offline-empty" data-nodes-offline-empty={host.id}>
             <CircleSlash size={18} aria-hidden="true" />
-            <span>{trouble ? trouble.detail : t('settings.hosts.statusOffline')}</span>
+            <span>{trouble?.detail || t('settings.hosts.statusOffline')}</span>
+            {host.lastSeenAt ? (
+              <span className="nodes-host-offline-empty__meta">
+                {t('shell.nodes.hosts.lastSeen', { time: formatRelative(host.lastSeenAt) })}
+              </span>
+            ) : null}
           </div>
         ) : (
           <HostCardMetrics sample={sample} metrics={metrics} />

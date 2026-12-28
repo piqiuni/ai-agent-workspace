@@ -116,7 +116,10 @@ export function AccountPanel({
                   {admin ? t('account.profile.roleAdmin') : t('account.profile.roleMember')}
                 </span>
                 <span className="muted">
-                  {t('account.profile.userId')}: {shortId(snapshot.user.id, 10)}
+                  {t('account.profile.userId')}:{' '}
+                  {snapshot.user.id.length > 6
+                    ? `•••${snapshot.user.id.slice(-4)}`
+                    : shortId(snapshot.user.id, 10)}
                 </span>
               </div>
             </div>

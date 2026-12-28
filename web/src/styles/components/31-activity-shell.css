@@ -99,7 +99,7 @@
   position: relative; z-index: 2; -webkit-app-region: no-drag;
 }
 .global-top-bar__window-controls:empty { display: none; }
-.global-top-bar .window-controls { margin-left: 2px; margin-right: 0; }
+.global-top-bar .window-controls { margin-left: 2px; margin-right: 0; height: 100%; min-height: 0; }
 
 /* Hide redundant desktop canvas header on views that render their own full page header */
 @media (min-width: 768px) {

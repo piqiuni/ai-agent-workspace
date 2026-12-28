@@ -347,7 +347,13 @@ export function Rail({
           <MessageSquare size={13} aria-hidden="true" />
           <span>{t('shell.activity.sessions')}</span>
           {totalVisibleSessions > 0 ? (
-            <span className="rail-title-count">{totalVisibleSessions}</span>
+            <span
+              className="rail-title-count"
+              title={t('rail.workspace.sessionsCount', { count: totalVisibleSessions })}
+              aria-label={t('rail.workspace.sessionsCount', { count: totalVisibleSessions })}
+            >
+              {totalVisibleSessions}
+            </span>
           ) : null}
         </div>
         <IconButton

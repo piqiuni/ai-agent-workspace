@@ -371,6 +371,11 @@ export function QuickWindowComposerBar({
         rows={expanded ? 3 : 2}
       />
 
+      {!bootstrapLoading && !targetHostId ? (
+        <div className="quick-compose__notice" data-qw-disconnected-hint="true">
+          {t('quickWindow.composer.autoDisconnectedHint')}
+        </div>
+      ) : null}
       {warning && !historyOpen ? <div className="quick-compose__notice">{warning}</div> : null}
       {targetHostId && capabilitySettledHost === targetHostId && !capabilityLoading && !canSend ? (
         <div className="quick-compose__notice">{t('dialog.quick.sendUnavailable')}</div>

@@ -139,7 +139,7 @@ export const settingsExtras = {
   'settings.voice.duplex.safetyNote': '安全保障：语音不会自动批准文件写入、工具执行、权限请求或代码合并；小窗失焦或隐藏时会立即停止采集。',
   'settings.voice.duplex.autoSendLabel': '识别完成后自动作为普通消息发送（仍绝不自动审批）',
   'settings.voice.duplex.autoSendToggle': '切换语音回合自动发送',
-  'settings.voice.duplex.bargeInLabel': '开口说话时打断当前 TTS 播报（Barge-In）',
+  'settings.voice.duplex.bargeInLabel': '开口说话时打断当前语音播报',
   'settings.voice.duplex.bargeInToggle': '切换语音打断播报',
   'settings.voice.duplex.vadSilenceMs': '停顿自动提交静音时长 (ms)',
   'settings.voice.duplex.vadThreshold': '语音检测灵敏度阈值',

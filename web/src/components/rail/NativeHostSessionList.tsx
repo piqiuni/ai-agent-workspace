@@ -340,7 +340,13 @@ export function NativeHostSessionList({
                 )}
                 <HostStatusDot status={host.status} hostName={host.name} />
                 <span className="paseo-host__name">{host.name}</span>
-                <span className="paseo-host__count">{sessions.length}</span>
+                <span
+                  className="paseo-host__count"
+                  title={t('rail.workspace.sessionsCount', { count: sessions.length })}
+                  aria-label={t('rail.workspace.sessionsCount', { count: sessions.length })}
+                >
+                  {sessions.length}
+                </span>
               </button>
               {hostWarning ? (
                 <HostWarningPopover

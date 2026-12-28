@@ -26,9 +26,7 @@ function tabDisplayLabel(
     const project = logicalProjects.find((p) => p.id === tab.project?.logicalProjectId);
     if (project?.name) return project.name;
   }
-  return tab.mode === 'temporary'
-    ? t('quickWindow.mode.temporaryBadge')
-    : t('quickWindow.tabs.untitled');
+  return t('quickWindow.tabs.untitled');
 }
 
 export function QuickWindowTabBar({

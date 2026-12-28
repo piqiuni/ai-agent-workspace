@@ -1,3 +1,14 @@
+.image-studio-composer-actions::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--rail));
+}
+
 @media (max-width: 1120px) {
   .image-studio-body {
     grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
@@ -30,6 +41,10 @@
 
   .image-studio-submit {
     position: static;
+  }
+
+  .image-studio-composer-actions::before {
+    display: none;
   }
 
   .image-studio-gallery {

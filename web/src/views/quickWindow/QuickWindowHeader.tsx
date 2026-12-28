@@ -57,7 +57,6 @@ export function QuickWindowHeader({
   const providerLabel = effectiveProvider
     ? QUICK_WINDOW_PROVIDER_LABELS[effectiveProvider]
     : '';
-  const contextParts = [hostName?.trim(), modeLabel].filter(Boolean);
   const badgeTitle = [hostName?.trim(), modeLabel, providerLabel].filter(Boolean).join(' · ');
 
   return (

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Calendar, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import {
   useRecapRollupT,
   type RecapRollupMessageKey,
@@ -58,6 +58,7 @@ export function RecapPeriodTabsView({
   t: (key: RecapRollupMessageKey, vars?: Record<string, string | number>) => string;
 }) {
   const [draftInput, setDraftInput] = useState(selectedKey);
+  const dailyInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     setDraftInput(selectedKey);
   }, [selectedKey, activeKind]);
@@ -133,9 +134,41 @@ export function RecapPeriodTabsView({
               onChange={(e) => handleInputChange(e.target.value)}
               onBlur={handleInputBlur}
             />
+          ) : activeKind === 'daily' ? (
+            <div
+              className="recap-scope-input recap-period-input recap-period-date-wrap"
+              onClick={(event) => {
+                const input = dailyInputRef.current;
+                if (!input || event.target === input) return;
+                if (typeof input.showPicker === 'function') {
+                  try {
+                    input.showPicker();
+                  } catch {
+                    input.focus();
+                  }
+                } else {
+                  input.focus();
+                }
+              }}
+            >
+              <span className="recap-period-date-value" data-recap-period-display="daily">
+                {selectedKey}
+              </span>
+              <Calendar size={13} aria-hidden="true" />
+              <input
+                ref={dailyInputRef}
+                type="date"
+                className="recap-period-date-native"
+                data-recap-period-input="daily"
+                aria-label={t(inputAriaKey(activeKind))}
+                value={draftInput}
+                onChange={(e) => handleInputChange(e.target.value)}
+                onBlur={handleInputBlur}
+              />
+            </div>
           ) : (
             <input
-              type={activeKind === 'daily' ? 'date' : activeKind === 'weekly' ? 'week' : 'month'}
+              type={activeKind === 'weekly' ? 'week' : 'month'}
               className="recap-scope-input recap-period-input"
               data-recap-period-input={activeKind}
               aria-label={t(inputAriaKey(activeKind))}
