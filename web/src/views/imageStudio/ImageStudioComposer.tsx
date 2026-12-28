@@ -283,6 +283,7 @@ export function ImageStudioComposer({
     Boolean(settings) &&
     !activeProviderCfg?.apiKeyConfigured &&
     !activeProviderCfg?.modelEndpointId &&
+    !activeProviderCfg?.providerAccountId &&
     !isLoopbackBaseUrl(activeProviderCfg?.apiBaseUrl);
 
   const attachReferenceFiles = async (files: readonly File[]) => {

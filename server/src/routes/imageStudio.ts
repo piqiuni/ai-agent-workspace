@@ -14,6 +14,12 @@ import {
   type ImageStudioGenerateDeps,
 } from "../imageStudio/service.js";
 import { analyzeImageStyle, type StyleAnalysisDeps } from "../imageStudio/styleAnalysis.js";
+import {
+  discoverImageStudioModels,
+  testImageStudioProtocol,
+  type ImageStudioDiscoveryDeps,
+} from "../imageStudio/protocolDiscovery.js";
+import { isDirectLoopbackRequest } from "./modelGateway.js";
 import { listSafeDirectModelEndpoints } from "../recap/directModelConfig.js";
 import { ImageStudioError } from "../imageStudio/types.js";
 
@@ -42,7 +48,7 @@ function safeDownloadFilename(name: string): string {
 }
 
 export function createImageStudioRouter(
-  deps: ImageStudioGenerateDeps & StyleAnalysisDeps = {},
+  deps: ImageStudioGenerateDeps & StyleAnalysisDeps & ImageStudioDiscoveryDeps = {},
 ): express.Router {
   const router = express.Router();
   router.use(requireUser);
@@ -85,6 +91,32 @@ export function createImageStudioRouter(
     try {
       const result = await analyzeImageStyle(userIdOf(req), req.body, deps);
       res.json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/discover-models", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const result = await discoverImageStudioModels(userIdOf(req), req.body, {
+        ...deps,
+        isDirectLoopback: deps.isDirectLoopback ?? isDirectLoopbackRequest(req),
+      });
+      res.json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/test-protocol", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const { status, result } = await testImageStudioProtocol(userIdOf(req), req.body, {
+        ...deps,
+        isDirectLoopback: deps.isDirectLoopback ?? isDirectLoopbackRequest(req),
+      });
+      res.status(status).json(result);
     } catch (error) {
       sendError(res, error);
     }

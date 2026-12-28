@@ -227,7 +227,7 @@ const EXPECTED_METHODS = [
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'claudeModeSettings', 'updateClaudeModeSettings', 'slashCommands', 'sshConfigHosts',
   'toolPolicies', 'saveToolPolicies', 'evaluateToolPolicy', 'hostMetadataInstructions', 'saveHostMetadataInstructions', 'deleteHostMetadataInstructions',
   'imageStudioSettings', 'updateImageStudioSettings', 'generateImages', 'analyzeImageStyle', 'listGeneratedImages',
-  'downloadGeneratedImagesArchive', 'deleteGeneratedImage',
+  'downloadGeneratedImagesArchive', 'deleteGeneratedImage', 'discoverImageStudioModels', 'testImageStudioProtocol',
   'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
   'listMcpTokens', 'createMcpToken', 'updateMcpToken', 'revokeMcpToken', 'deleteMcpToken',
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
