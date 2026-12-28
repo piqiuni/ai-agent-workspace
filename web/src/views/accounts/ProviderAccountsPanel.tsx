@@ -4,11 +4,13 @@ import {
   ApiError,
   type AgyAccountSummary,
   type CodexAccountSummary,
+  type LocalCliCandidateDto,
   type ProviderAccountsSnapshot,
 } from '../../lib/api';
 import { FieldError, Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import '../../i18n/providerDiscoveryCatalogs';
 import { AgyAccountsSection } from './AgyAccountsSection';
 import { CodexAccountsSection } from './CodexAccountsSection';
 import { ClaudeAccountsSection } from './ClaudeAccountsSection';
@@ -36,6 +38,10 @@ export function ProviderAccountsPanel({
   const [loading, setLoading] = useState(initialSnapshot === null);
   const [busy, setBusy] = useState(false);
   const [testingStationId, setTestingStationId] = useState<string | null>(null);
+  const [discoveryCandidates, setDiscoveryCandidates] = useState<LocalCliCandidateDto[] | null>(null);
+  const [discoveryScanning, setDiscoveryScanning] = useState(false);
+  const [discoveryErrorCode, setDiscoveryErrorCode] = useState<string | null>(null);
+  const [discoveryErrorMessage, setDiscoveryErrorMessage] = useState<string | null>(null);
   const [restartRunning, setRestartRunning] = useState(true);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -57,6 +63,22 @@ export function ProviderAccountsPanel({
       void loadSnapshot();
     }
   }, [initialSnapshot, loadSnapshot]);
+
+  const refreshDiscovery = async () => {
+    setDiscoveryScanning(true);
+    setDiscoveryErrorCode(null);
+    setDiscoveryErrorMessage(null);
+    try {
+      const res = await api.discoverLocalCliProviders();
+      setDiscoveryCandidates(res.candidates);
+    } catch (cause) {
+      const code = cause instanceof ApiError ? cause.code ?? null : null;
+      setDiscoveryErrorCode(code);
+      setDiscoveryErrorMessage(errorMessage(cause, 'Scan failed'));
+    } finally {
+      setDiscoveryScanning(false);
+    }
+  };
 
   const runAction = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -142,6 +164,35 @@ export function ProviderAccountsPanel({
           }
           busy={busy}
           testingStationId={testingStationId}
+          discoveryCandidates={discoveryCandidates}
+          discoveryScanning={discoveryScanning}
+          discoveryErrorCode={discoveryErrorCode}
+          discoveryErrorMessage={discoveryErrorMessage}
+          onScanLocalCli={() => void refreshDiscovery()}
+          onImportLocalCli={(candidateId) =>
+            void runAction(async () => {
+              const res = await api.importLocalCliProvider(candidateId);
+              setSnapshot((prev) =>
+                prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev,
+              );
+              setFeedback(
+                t('settings.accounts.discovery.importedFeedback', { name: res.station.name }),
+              );
+              await refreshDiscovery();
+            })
+          }
+          onResyncLocalCli={(stationId) =>
+            void runAction(async () => {
+              const res = await api.resyncLocalCliProvider(stationId);
+              setSnapshot((prev) =>
+                prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev,
+              );
+              setFeedback(
+                t('settings.accounts.discovery.resyncedFeedback', { name: res.station.name }),
+              );
+              await refreshDiscovery();
+            })
+          }
           onCreate={(input) =>
             void runAction(async () => {
               const res = await api.createRelayStation(input);

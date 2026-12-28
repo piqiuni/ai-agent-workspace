@@ -11,6 +11,7 @@ export type MessageKey = keyof typeof zhCN
   | keyof typeof import('./locales/zh-CN/projectExtensions').projectExtensions
   | keyof typeof import('./timeViewCatalogs').timeViews
   | keyof typeof import('./agentCatalogs').agentZh
+  | keyof typeof import('./providerDiscoveryCatalogs').providerDiscoveryZh
   | keyof typeof import('./locales/zh-CN/milestones').milestones;
 
 /** Every locale catalog must contain exactly the zh-CN keys. */
@@ -25,6 +26,7 @@ export type Catalog = Record<keyof typeof zhCN, string>
   & Partial<Record<keyof typeof import('./locales/zh-CN/projectExtensions').projectExtensions, string>>
   & Partial<Record<keyof typeof import('./timeViewCatalogs').timeViews, string>>
   & Partial<Record<keyof typeof import('./agentCatalogs').agentZh, string>>
+  & Partial<Record<keyof typeof import('./providerDiscoveryCatalogs').providerDiscoveryZh, string>>
   & Partial<Record<keyof typeof import('./locales/zh-CN/milestones').milestones, string>>;
 
 export type Locale = 'zh-CN' | 'en-US';

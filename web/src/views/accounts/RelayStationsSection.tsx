@@ -1,16 +1,32 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Globe, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Zap } from 'lucide-react';
+import {
+  CheckCircle2,
+  Globe,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import type {
   AgyRelayStatus,
   ClaudeAuthEnvField,
   CodexWireApi,
   CreateRelayStationInput,
+  LocalCliCandidateDto,
+  RelayScopeId,
+  RelayStationAdapter,
+  RelayStationKind,
   RelayStationSummary,
   RelayTargetId,
   UpdateRelayStationInput,
 } from '../../lib/api/providerAccounts';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import '../../i18n/providerDiscoveryCatalogs';
+import { LocalCliDiscoveryCard } from './LocalCliDiscoveryCard';
 
 function normalizeRootPreview(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -19,22 +35,27 @@ function normalizeRootPreview(raw: string): string {
 }
 
 const TARGET_ORDER: RelayTargetId[] = ['codex', 'claude-code', 'agy'];
+const SCOPE_ORDER: RelayScopeId[] = ['cli', 'chat', 'image', 'audio', 'usage-read'];
+const DEFAULT_SCOPES: RelayScopeId[] = [...SCOPE_ORDER];
 
 export interface RelayStationsSectionProps {
   stations: RelayStationSummary[];
   agyRelay: AgyRelayStatus;
   busy: boolean;
   testingStationId?: string | null;
+  discoveryCandidates?: LocalCliCandidateDto[] | null;
+  discoveryScanning?: boolean;
+  discoveryErrorCode?: string | null;
+  discoveryErrorMessage?: string | null;
+  onScanLocalCli?: () => void;
+  onImportLocalCli?: (candidateId: string) => void;
+  onResyncLocalCli?: (stationId: string) => void;
   onCreate: (input: CreateRelayStationInput) => void;
   onUpdate: (id: string, input: UpdateRelayStationInput) => void;
   onDelete: (id: string) => void;
   onApply: (
     id: string,
-    input: {
-      targets: RelayTargetId[];
-      syncModelGateway: boolean;
-      syncRelayQuota: boolean;
-    },
+    input: { targets: RelayTargetId[]; syncModelGateway: boolean; syncRelayQuota: boolean },
   ) => void;
   onDiscoverModels: (id: string) => void;
   onDisableAgyRelay: () => void;
@@ -45,6 +66,13 @@ export function RelayStationsSection({
   agyRelay,
   busy,
   testingStationId = null,
+  discoveryCandidates = null,
+  discoveryScanning = false,
+  discoveryErrorCode = null,
+  discoveryErrorMessage = null,
+  onScanLocalCli = () => {},
+  onImportLocalCli = () => {},
+  onResyncLocalCli = () => {},
   onCreate,
   onUpdate,
   onDelete,
@@ -61,6 +89,9 @@ export function RelayStationsSection({
   const [wireApi, setWireApi] = useState<CodexWireApi>('responses');
   const [claudeAuthField, setClaudeAuthField] =
     useState<ClaudeAuthEnvField>('ANTHROPIC_AUTH_TOKEN');
+  const [kind, setKind] = useState<RelayStationKind>('relay');
+  const [adapter, setAdapter] = useState<RelayStationAdapter>('generic');
+  const [scopes, setScopes] = useState<RelayScopeId[]>(DEFAULT_SCOPES);
   const [targets, setTargets] = useState<RelayTargetId[]>(['codex', 'claude-code', 'agy']);
   const [syncModelGateway, setSyncModelGateway] = useState(true);
   const [syncRelayQuota, setSyncRelayQuota] = useState(false);
@@ -74,14 +105,48 @@ export function RelayStationsSection({
     return [...out].sort((a, b) => a.localeCompare(b));
   }, [stations]);
 
-  const targetLabel = (id: RelayTargetId): string => {
-    if (id === 'codex') return t('settings.accounts.relayTargetCodex');
-    if (id === 'claude-code') return t('settings.accounts.relayTargetClaude');
-    return t('settings.accounts.relayTargetAgy');
-  };
+  const targetLabel = (id: RelayTargetId): string =>
+    id === 'codex'
+      ? t('settings.accounts.relayTargetCodex')
+      : id === 'claude-code'
+        ? t('settings.accounts.relayTargetClaude')
+        : t('settings.accounts.relayTargetAgy');
+
+  const kindLabel = (value: RelayStationKind | undefined): string =>
+    value === 'official'
+      ? t('settings.accounts.meta.kindOfficial')
+      : value === 'local'
+        ? t('settings.accounts.meta.kindLocal')
+        : t('settings.accounts.meta.kindRelay');
+
+  const adapterLabel = (value: RelayStationAdapter | undefined): string =>
+    value === 'newapi'
+      ? t('settings.accounts.meta.adapterNewapi')
+      : value === 'sub2api'
+        ? t('settings.accounts.meta.adapterSub2api')
+        : value === 'litellm'
+          ? t('settings.accounts.meta.adapterLitellm')
+          : t('settings.accounts.meta.adapterGeneric');
+
+  const scopeLabel = (value: RelayScopeId): string =>
+    value === 'cli'
+      ? t('settings.accounts.meta.scopeCli')
+      : value === 'chat'
+        ? t('settings.accounts.meta.scopeChat')
+        : value === 'image'
+          ? t('settings.accounts.meta.scopeImage')
+          : value === 'audio'
+            ? t('settings.accounts.meta.scopeAudio')
+            : t('settings.accounts.meta.scopeUsageRead');
 
   const toggleTarget = (id: RelayTargetId) => {
     setTargets((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  };
+
+  const toggleScope = (id: RelayScopeId) => {
+    setScopes((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
   };
@@ -94,6 +159,9 @@ export function RelayStationsSection({
     setDefaultModel('');
     setWireApi('responses');
     setClaudeAuthField('ANTHROPIC_AUTH_TOKEN');
+    setKind('relay');
+    setAdapter('generic');
+    setScopes(DEFAULT_SCOPES);
     setTargets(['codex', 'claude-code', 'agy']);
   };
 
@@ -105,12 +173,16 @@ export function RelayStationsSection({
     setDefaultModel(station.defaultModel ?? '');
     setWireApi(station.wireApi);
     setClaudeAuthField(station.claudeAuthField);
+    setKind(station.kind ?? 'relay');
+    setAdapter(station.adapter ?? 'generic');
+    setScopes(station.scopes && station.scopes.length > 0 ? station.scopes : DEFAULT_SCOPES);
     setTargets(station.targets.length > 0 ? station.targets : ['codex', 'claude-code', 'agy']);
   };
 
   const submitForm = () => {
     const trimmedUrl = baseUrl.trim();
     if (!trimmedUrl) return;
+    const chosenScopes = scopes.length > 0 ? scopes : DEFAULT_SCOPES;
     if (editingId) {
       onUpdate(editingId, {
         name: name.trim() || undefined,
@@ -119,6 +191,9 @@ export function RelayStationsSection({
         defaultModel: defaultModel.trim() || null,
         wireApi,
         claudeAuthField,
+        kind,
+        adapter,
+        scopes: chosenScopes,
         targets,
       });
       resetForm();
@@ -132,6 +207,9 @@ export function RelayStationsSection({
       defaultModel: defaultModel.trim() || null,
       wireApi,
       claudeAuthField,
+      kind,
+      adapter,
+      scopes: chosenScopes,
       targets,
     });
     resetForm();
@@ -149,6 +227,17 @@ export function RelayStationsSection({
 
       <p className="accounts-note">{t('settings.accounts.relayDesc')}</p>
 
+      <LocalCliDiscoveryCard
+        candidates={discoveryCandidates}
+        scanning={discoveryScanning}
+        busy={busy}
+        errorCode={discoveryErrorCode}
+        errorMessage={discoveryErrorMessage}
+        onScan={onScanLocalCli}
+        onImport={onImportLocalCli}
+        onResync={onResyncLocalCli}
+      />
+
       {agyRelay.enabled ? (
         <div className="accounts-drift-banner" role="status" data-testid="agy-relay-active-banner">
           <CheckCircle2 size={14} aria-hidden="true" />
@@ -158,9 +247,7 @@ export function RelayStationsSection({
                 name: agyRelay.label ?? agyRelay.baseUrl ?? 'Relay',
               })}
             </strong>{' '}
-            {t('settings.accounts.relayAgyActiveDesc', {
-              url: agyRelay.baseUrl ?? '',
-            })}
+            {t('settings.accounts.relayAgyActiveDesc', { url: agyRelay.baseUrl ?? '' })}
           </span>
           <button
             type="button"
@@ -181,8 +268,8 @@ export function RelayStationsSection({
         <div className="accounts-grid">
           {stations.map((station) => {
             const isTesting = testingStationId === station.id;
-            const applyTargets =
-              station.targets.length > 0 ? station.targets : targets;
+            const applyTargets = station.targets.length > 0 ? station.targets : targets;
+            const stationScopes = station.scopes ?? [];
             return (
               <article
                 key={station.id}
@@ -195,13 +282,35 @@ export function RelayStationsSection({
                     <span className="account-card__sub">{station.maskedApiKey}</span>
                   </div>
                   <div className="account-card__badges">
+                    <span className="chip" data-relay-kind-badge={station.kind ?? 'relay'}>
+                      {kindLabel(station.kind)}
+                    </span>
+                    <span className="chip" data-relay-adapter-badge={station.adapter ?? 'generic'}>
+                      {adapterLabel(station.adapter)}
+                    </span>
+                    <span
+                      className={`chip${station.encryptedAtRest === false ? ' chip--warn' : ' chip--ok'}`}
+                      data-relay-encrypted-badge={station.encryptedAtRest === false ? 'false' : 'true'}
+                    >
+                      <ShieldCheck size={10} aria-hidden="true" />
+                      <span>
+                        {station.encryptedAtRest === false
+                          ? t('settings.accounts.meta.plaintextBadge')
+                          : t('settings.accounts.meta.encryptedBadge')}
+                      </span>
+                    </span>
+                    {station.importSource ? (
+                      <span className="chip" data-relay-import-source={station.importSource.originLabel}>
+                        {t('settings.accounts.meta.importSourceBadge', {
+                          origin: station.importSource.originLabel,
+                        })}
+                      </span>
+                    ) : null}
                     {station.appliedTargets.map((target) => (
                       <span key={target} className="chip chip--ok">
                         <CheckCircle2 size={10} aria-hidden="true" />
                         <span>
-                          {t('settings.accounts.relayAppliedBadge', {
-                            target: targetLabel(target),
-                          })}
+                          {t('settings.accounts.relayAppliedBadge', { target: targetLabel(target) })}
                         </span>
                       </span>
                     ))}
@@ -240,11 +349,26 @@ export function RelayStationsSection({
                   ) : null}
                 </div>
 
+                {stationScopes.length > 0 ? (
+                  <div className="account-relay-scopes" data-relay-scopes={station.id}>
+                    {stationScopes.map((scope) => (
+                      <span key={scope} className="chip">
+                        {scopeLabel(scope)}
+                      </span>
+                    ))}
+                    {station.credentialRevision ? (
+                      <span className="account-card__sub">
+                        {t('settings.accounts.meta.revisionBadge', {
+                          rev: station.credentialRevision,
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {station.lastTestOk === true ? (
                   <p className="accounts-note">
-                    {t('settings.accounts.relayTestOk', {
-                      count: station.discoveredModels.length,
-                    })}
+                    {t('settings.accounts.relayTestOk', { count: station.discoveredModels.length })}
                   </p>
                 ) : station.lastTestOk === false ? (
                   <p className="accounts-note">
@@ -270,6 +394,18 @@ export function RelayStationsSection({
                           : t('settings.accounts.relayTestModelsBtn')}
                       </span>
                     </button>
+                    {station.importSource ? (
+                      <button
+                        type="button"
+                        className="button button--small button--ghost"
+                        disabled={busy}
+                        data-relay-resync-btn={station.id}
+                        onClick={() => onResyncLocalCli(station.id)}
+                      >
+                        <RefreshCw size={11} aria-hidden="true" />
+                        <span>{t('settings.accounts.discovery.resyncBtn')}</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="button button--small button--primary"
@@ -322,11 +458,7 @@ export function RelayStationsSection({
               : t('settings.accounts.relayFormAddTitle')}
           </span>
           {editingId ? (
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              onClick={resetForm}
-            >
+            <button type="button" className="button button--small button--ghost" onClick={resetForm}>
               {t('settings.accounts.cancel')}
             </button>
           ) : null}
@@ -377,6 +509,29 @@ export function RelayStationsSection({
           </datalist>
           <select
             className="settings-select"
+            value={kind}
+            aria-label={t('settings.accounts.meta.kindLabel')}
+            data-testid="relay-kind-select"
+            onChange={(e) => setKind(e.target.value as RelayStationKind)}
+          >
+            <option value="relay">{t('settings.accounts.meta.kindRelay')}</option>
+            <option value="official">{t('settings.accounts.meta.kindOfficial')}</option>
+            <option value="local">{t('settings.accounts.meta.kindLocal')}</option>
+          </select>
+          <select
+            className="settings-select"
+            value={adapter}
+            aria-label={t('settings.accounts.meta.adapterLabel')}
+            data-testid="relay-adapter-select"
+            onChange={(e) => setAdapter(e.target.value as RelayStationAdapter)}
+          >
+            <option value="generic">{t('settings.accounts.meta.adapterGeneric')}</option>
+            <option value="newapi">{t('settings.accounts.meta.adapterNewapi')}</option>
+            <option value="sub2api">{t('settings.accounts.meta.adapterSub2api')}</option>
+            <option value="litellm">{t('settings.accounts.meta.adapterLitellm')}</option>
+          </select>
+          <select
+            className="settings-select"
             value={wireApi}
             aria-label={t('settings.accounts.relayWireApi')}
             onChange={(e) => setWireApi(e.target.value as CodexWireApi)}
@@ -408,6 +563,21 @@ export function RelayStationsSection({
             </code>
           </div>
         ) : null}
+
+        <div className="accounts-sync-checks" data-testid="relay-scopes-checks">
+          <span>{t('settings.accounts.meta.scopesLabel')}</span>
+          {SCOPE_ORDER.map((scope) => (
+            <label key={scope} className="accounts-inline-check">
+              <input
+                type="checkbox"
+                checked={scopes.includes(scope)}
+                data-relay-scope-check={scope}
+                onChange={() => toggleScope(scope)}
+              />
+              <span>{scopeLabel(scope)}</span>
+            </label>
+          ))}
+        </div>
 
         <div className="accounts-sync-checks">
           <span>{t('settings.accounts.relayTargetsLabel')}</span>
@@ -441,11 +611,7 @@ export function RelayStationsSection({
           <button
             type="button"
             className="button button--small button--primary"
-            disabled={
-              busy ||
-              !baseUrl.trim() ||
-              (!editingId && apiKey.trim().length < 8)
-            }
+            disabled={busy || !baseUrl.trim() || (!editingId && apiKey.trim().length < 8)}
             data-testid="relay-station-submit-btn"
             onClick={submitForm}
           >

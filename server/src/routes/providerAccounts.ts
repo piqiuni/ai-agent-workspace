@@ -56,12 +56,19 @@ import {
   setAgyRelayEnabled,
   updateRelayStation,
   type AgyRelayStatus,
+  type RelayScopeId,
+  type RelayStationAdapter,
+  type RelayStationKind,
   type RelayStationsOptions,
   type RelayStationSummary,
   type RelayTargetId,
 } from "../accounts/relayStations.js";
+import type { LocalCliDiscoveryOptions } from "../accounts/localCliDiscovery.js";
+import { validateAndClassifyRelayUrl } from "../accounts/relayUrlGuard.js";
 import { ProviderAccountError, type ProviderAccountsSnapshot } from "../accounts/types.js";
 import { responseAbortSignal } from "../httpAbort.js";
+import { isDirectLoopbackRequest } from "./modelGateway.js";
+import { createProviderAccountsDiscoveryRouter } from "./providerAccountsDiscovery.js";
 
 export interface ExtendedProviderAccountsSnapshot extends Omit<ProviderAccountsSnapshot, "codex"> {
   codex: ExtendedCodexAccountsOverview;
@@ -75,6 +82,7 @@ export interface ProviderAccountsRouterDeps {
   codexOptions?: CodexAccountsOptions;
   claudeOptions?: ClaudeAccountsOptions;
   relayOptions?: RelayStationsOptions;
+  discoveryOptions?: LocalCliDiscoveryOptions;
   autoSwitchOptions?: AutoSwitchOptions;
 }
 
@@ -176,9 +184,51 @@ function sendError(res: Response, error: unknown): void {
   });
 }
 
+function userRelayOpts(deps: ProviderAccountsRouterDeps, req: Request): RelayStationsOptions {
+  return {
+    ...deps.relayOptions,
+    codexOptions: deps.codexOptions,
+    claudeOptions: deps.claudeOptions,
+    ownerUserId: (req as AuthenticatedRequest).user!.id,
+  };
+}
+
+function parseNetworkClassInput(raw: unknown): ModelNetworkClass | undefined {
+  return raw === "loopback" || raw === "owner-private" || raw === "public-https" ? raw : undefined;
+}
+
+function parseRelayKind(raw: unknown): RelayStationKind | undefined {
+  return raw === "relay" || raw === "official" || raw === "local" ? raw : undefined;
+}
+
+function parseRelayAdapter(raw: unknown): RelayStationAdapter | undefined {
+  return raw === "generic" || raw === "newapi" || raw === "sub2api" || raw === "litellm" ? raw : undefined;
+}
+
+function assertLoopbackForPrivateTarget(
+  req: Request,
+  res: Response,
+  rawUrl: string,
+  explicitNetworkClass?: ModelNetworkClass,
+): boolean {
+  const canonical = validateAndClassifyRelayUrl(rawUrl, explicitNetworkClass);
+  if (
+    (canonical.networkClass === "loopback" || canonical.networkClass === "owner-private") &&
+    !isDirectLoopbackRequest(req)
+  ) {
+    res.status(403).json({
+      error: "Loopback and owner-private relay stations require a direct loopback request",
+      code: "loopback_required",
+    });
+    return false;
+  }
+  return true;
+}
+
 async function buildSnapshot(
   deps: ProviderAccountsRouterDeps,
   signal?: AbortSignal,
+  userId?: string,
 ): Promise<ExtendedProviderAccountsSnapshot> {
   const autoOpts: AutoSwitchOptions = {
     ...deps.agyOptions,
@@ -188,6 +238,7 @@ async function buildSnapshot(
     ...deps.relayOptions,
     codexOptions: deps.codexOptions,
     claudeOptions: deps.claudeOptions,
+    ...(userId ? { ownerUserId: userId } : {}),
   };
   const relayState = listRelayStations(relayOpts);
   return {
@@ -212,10 +263,10 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     next();
   });
 
-  router.get("/", async (_req: Request, res: Response) => {
+  router.get("/", async (req: Request, res: Response) => {
     const signal = responseAbortSignal(res);
     try {
-      res.json(await buildSnapshot(deps, signal));
+      res.json(await buildSnapshot(deps, signal, (req as AuthenticatedRequest).user!.id));
     } catch (error) {
       if (!signal.aborted) sendError(res, error);
     }
@@ -552,15 +603,22 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     }
   });
 
-  const relayOpts: RelayStationsOptions = {
+  const baseRelayOpts: RelayStationsOptions = {
     ...deps.relayOptions,
     codexOptions: deps.codexOptions,
     claudeOptions: deps.claudeOptions,
   };
 
-  router.get("/relays", (_req: Request, res: Response) => {
+  router.use(
+    createProviderAccountsDiscoveryRouter({
+      relayOptions: baseRelayOpts,
+      discoveryOptions: deps.discoveryOptions,
+    }),
+  );
+
+  router.get("/relays", (req: Request, res: Response) => {
     try {
-      res.json(listRelayStations(relayOpts));
+      res.json(listRelayStations(userRelayOpts(deps, req)));
     } catch (error) {
       sendError(res, error);
     }
@@ -569,10 +627,13 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
   router.post("/relays", (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
+      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
+      const networkClass = parseNetworkClassInput(body.networkClass);
+      if (!assertLoopbackForPrivateTarget(req, res, baseUrl, networkClass)) return;
       const result = createRelayStation(
         {
           name: typeof body.name === "string" ? body.name : undefined,
-          baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+          baseUrl,
           apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
           defaultModel: typeof body.defaultModel === "string" ? body.defaultModel : null,
           wireApi: body.wireApi === "chat" ? "chat" : "responses",
@@ -581,8 +642,12 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
               ? "ANTHROPIC_API_KEY"
               : "ANTHROPIC_AUTH_TOKEN",
           targets: Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : [],
+          kind: parseRelayKind(body.kind),
+          adapter: parseRelayAdapter(body.adapter),
+          networkClass,
+          scopes: Array.isArray(body.scopes) ? (body.scopes as RelayScopeId[]) : undefined,
         },
-        relayOpts,
+        userRelayOpts(deps, req),
       );
       res.status(201).json(result);
     } catch (error) {
@@ -590,10 +655,11 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     }
   });
 
-  router.post("/relays/agy/disable", (_req: Request, res: Response) => {
+  router.post("/relays/agy/disable", (req: Request, res: Response) => {
     try {
-      setAgyRelayEnabled(false, relayOpts);
-      res.json({ ok: true, ...listRelayStations(relayOpts) });
+      const opts = userRelayOpts(deps, req);
+      setAgyRelayEnabled(false, opts);
+      res.json({ ok: true, ...listRelayStations(opts) });
     } catch (error) {
       sendError(res, error);
     }
@@ -602,8 +668,19 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
   router.put("/relays/:id", (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     try {
+      const opts = userRelayOpts(deps, req);
+      const stationId = String(req.params.id);
+      const networkClass = parseNetworkClassInput(body.networkClass);
+      if (body.baseUrl !== undefined || networkClass !== undefined) {
+        const existing = listRelayStations(opts).stations.find((s) => s.id === stationId);
+        const targetUrl =
+          typeof body.baseUrl === "string" ? body.baseUrl : existing?.baseUrl;
+        if (targetUrl && !assertLoopbackForPrivateTarget(req, res, targetUrl, networkClass)) {
+          return;
+        }
+      }
       const result = updateRelayStation(
-        String(req.params.id),
+        stationId,
         {
           name: typeof body.name === "string" ? body.name : undefined,
           baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
@@ -622,8 +699,12 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
               ? body.claudeAuthField
               : undefined,
           targets: Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : undefined,
+          kind: parseRelayKind(body.kind),
+          adapter: parseRelayAdapter(body.adapter),
+          networkClass,
+          scopes: Array.isArray(body.scopes) ? (body.scopes as RelayScopeId[]) : undefined,
         },
-        relayOpts,
+        opts,
       );
       res.json(result);
     } catch (error) {
@@ -633,7 +714,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
 
   router.delete("/relays/:id", (req: Request, res: Response) => {
     try {
-      const result = deleteRelayStation(String(req.params.id), relayOpts);
+      const result = deleteRelayStation(String(req.params.id), userRelayOpts(deps, req));
       res.json({ ok: true, ...result });
     } catch (error) {
       sendError(res, error);
@@ -647,6 +728,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     const targets = Array.isArray(body.targets) ? (body.targets as RelayTargetId[]) : [];
     const syncModelGateway = body.syncModelGateway === true;
     const syncRelayQuota = body.syncRelayQuota === true;
+    const relayOpts = userRelayOpts(deps, req);
     try {
       const applied = applyRelayStation(stationId, targets, relayOpts);
       const warnings = [...applied.warnings];
@@ -685,7 +767,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
         appliedTargets: applied.appliedTargets,
         warnings,
         ...listRelayStations(relayOpts),
-        snapshot: await buildSnapshot(deps, responseAbortSignal(res)),
+        snapshot: await buildSnapshot(deps, responseAbortSignal(res), userId),
       });
     } catch (error) {
       sendError(res, error);
@@ -694,7 +776,7 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
 
   router.post("/relays/:id/discover-models", async (req: Request, res: Response) => {
     try {
-      const result = await discoverRelayModels(String(req.params.id), relayOpts);
+      const result = await discoverRelayModels(String(req.params.id), userRelayOpts(deps, req));
       res.json(result);
     } catch (error) {
       sendError(res, error);
