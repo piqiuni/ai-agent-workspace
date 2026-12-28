@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import * as React from 'react';
 import { createElement } from 'react';
@@ -41,6 +43,7 @@ const { NoProjectWorkspaceGroup } = await import('../src/components/rail/NoProje
 const { PaseoHostTree } = await import('../src/components/rail/PaseoHostTree');
 const { TurnNavRail } = await import('../src/components/TurnNavRail');
 const { renderMarkdown } = await import('../src/lib/markdown');
+const { buildWorkspaceVisitSignature } = await import('../src/views/console/usePaseoUxSuite');
 
 function makeNode(id: string, overrides: Partial<PaseoWorkspaceNode> = {}): PaseoWorkspaceNode {
   return {
@@ -353,4 +356,52 @@ test('80-paseo-ux-suite.css uses zero literal colors, zero blur, and zero static
   assert.doesNotMatch(raw, /\b(?:rgb|rgba|hsl|hsla)\s*\(/i, '80-paseo-ux-suite.css must not contain rgb/hsl literals');
   assert.doesNotMatch(raw, /backdrop-filter\s*:\s*blur\(/i, '80-paseo-ux-suite.css must not use backdrop-filter blur');
   assert.doesNotMatch(raw, /transition\s*:[^;]*(?:background|color|border-color)/i, '80-paseo-ux-suite.css must not transition static colors');
+});
+
+test('buildWorkspaceVisitSignature deduplicates identical metadata and tracks scalar changes', () => {
+  const base = {
+    workspaceKey: 'h1::/repo',
+    hostId: 'h1',
+    label: 'repo',
+    hostName: 'Local',
+    cwd: '/repo',
+    kind: 'checkout' as const,
+  };
+  const sig = buildWorkspaceVisitSignature(base);
+  assert.equal(buildWorkspaceVisitSignature({ ...base }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, workspaceKey: 'h1::/other' }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, hostId: 'h2' }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, label: 'other' }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, hostName: 'Remote' }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, cwd: '/other' }), sig);
+  assert.notEqual(buildWorkspaceVisitSignature({ ...base, kind: 'worktree' }), sig);
+});
+
+test('ConsoleView memoizes visibleHosts and usePaseoUxSuite guards MRU visit writes', () => {
+  const consoleSrc = readFileSync(
+    join(import.meta.dirname, '..', 'src', 'views', 'ConsoleView.tsx'),
+    'utf8',
+  );
+  assert.match(
+    consoleSrc,
+    /const\s+visibleHosts\s*=\s*useMemo\(\s*\(\)\s*=>\s*hosts\.filter\(/,
+    'ConsoleView must memoize visibleHosts to avoid invalidating downstream hooks every render',
+  );
+
+  const suiteSrc = readFileSync(
+    join(import.meta.dirname, '..', 'src', 'views', 'console', 'usePaseoUxSuite.ts'),
+    'utf8',
+  );
+  assert.match(
+    suiteSrc,
+    /if\s*\(lastVisitSignatureRef\.current\s*===\s*signature\)\s*return;/,
+    'usePaseoUxSuite must skip repeated recordWorkspaceVisit writes for identical workspace metadata',
+  );
+  const effectMatch = suiteSrc.match(/lastVisitSignatureRef\.current\s*=\s*signature;[\s\S]*?\]\);/);
+  assert.ok(effectMatch, 'MRU visit useEffect dependency array must be present');
+  assert.doesNotMatch(
+    effectMatch[0],
+    /\bhostNames\b/,
+    'MRU visit useEffect must depend on primitive activeHostName instead of the hostNames Map',
+  );
 });

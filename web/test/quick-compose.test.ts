@@ -14,6 +14,15 @@ import { QuickComposeView } from '../src/views/QuickComposeView';
 import { QuickWindowHeader } from '../src/views/quickWindow/QuickWindowHeader';
 import { QuickWindowHistoryDrawer } from '../src/views/quickWindow/QuickWindowHistoryDrawer';
 import {
+  QUICK_WINDOW_MAX_VISIBLE_TURNS,
+  QuickWindowTranscript,
+} from '../src/views/quickWindow/QuickWindowTranscript';
+import {
+  createQuickWindowTab,
+  trimInactiveQuickWindowStores,
+} from '../src/views/quickWindow/useQuickWindowTabs';
+import { TranscriptStore } from '../src/lib/transcriptStore';
+import {
   QuickWindowBootstrapErrorCard,
   QuickWindowLoadingSkeleton,
 } from '../src/views/quickWindow/QuickWindowBootstrapCard';
@@ -416,4 +425,72 @@ test('#588 shared speed stream deduplicates concurrent subscribers and releases 
       (globalThis as { window?: unknown }).window = originalWindow;
     }
   }
+});
+
+test('trimInactiveQuickWindowStores clears idle inactive stores and orphans while preserving active and sending tabs', () => {
+  const defaults = { mode: 'temporary' as const, project: null, provider: 'auto' as const };
+  const activeTab = createQuickWindowTab(defaults, { id: 'tab-active', sending: false });
+  const idleTab = createQuickWindowTab(defaults, { id: 'tab-idle', sending: false });
+  const sendingTab = createQuickWindowTab(defaults, { id: 'tab-sending', sending: true });
+
+  const makePopulatedStore = (prefix: string) => {
+    const store = new TranscriptStore();
+    store.applyTurn({
+      id: `${prefix}-t1`,
+      status: 'completed',
+      startedAt: 1,
+      completedAt: 2,
+      items: [{ id: `${prefix}-i1`, type: 'user_message', text: 'hello' }],
+    });
+    return store;
+  };
+
+  const stores = new Map<string, TranscriptStore>([
+    ['tab-active', makePopulatedStore('a')],
+    ['tab-idle', makePopulatedStore('i')],
+    ['tab-sending', makePopulatedStore('s')],
+    ['tab-orphan', makePopulatedStore('o')],
+  ]);
+
+  const trimmed = trimInactiveQuickWindowStores(
+    stores,
+    [activeTab, idleTab, sendingTab],
+    'tab-active',
+  );
+
+  assert.equal(trimmed, 2);
+  assert.equal(stores.has('tab-orphan'), false);
+  assert.equal(stores.get('tab-idle')?.getStructure().length, 0);
+  assert.equal(stores.get('tab-active')?.getStructure().length, 1);
+  assert.equal(stores.get('tab-sending')?.getStructure().length, 1);
+});
+
+test('QuickWindowTranscript renders at most QUICK_WINDOW_MAX_VISIBLE_TURNS newest turns', () => {
+  setLocale('en-US');
+  const store = new TranscriptStore();
+  const total = QUICK_WINDOW_MAX_VISIBLE_TURNS + 15;
+  const turns = Array.from({ length: total }, (_, idx) => ({
+    id: `qw-turn-${idx}`,
+    status: 'completed' as const,
+    startedAt: idx,
+    completedAt: idx + 1,
+    items: [{ id: `qw-item-${idx}`, type: 'user_message', text: `MSG_MARKER_${idx}` }],
+  }));
+  store.reset(turns);
+
+  const html = renderToStaticMarkup(
+    React.createElement(QuickWindowTranscript, {
+      expanded: true,
+      hidden: false,
+      session: null,
+      store,
+      structure: store.getStructure(),
+      onInterrupt: () => undefined,
+    }),
+  );
+
+  assert.equal(html.includes('MSG_MARKER_0'), false);
+  assert.equal(html.includes('MSG_MARKER_14'), false);
+  assert.equal(html.includes('MSG_MARKER_15'), true);
+  assert.equal(html.includes(`MSG_MARKER_${total - 1}`), true);
 });

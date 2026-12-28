@@ -72,6 +72,8 @@ function QuickWindowItemRow({ store, itemId }: { store: TranscriptStore; itemId:
   return null;
 }
 
+export const QUICK_WINDOW_MAX_VISIBLE_TURNS = 40;
+
 export interface QuickWindowTranscriptProps {
   expanded: boolean;
   hidden?: boolean;
@@ -95,6 +97,16 @@ export function QuickWindowTranscript({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [streamingStatus, setStreamingStatus] = useState<string>(session?.status ?? 'idle');
   const [loadingTranscript, setLoadingTranscript] = useState(false);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== 'undefined' && document.hidden,
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => setDocHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
 
   const sessionHostId = session?.hostId ?? null;
   const sessionId = session?.id ?? null;
@@ -109,7 +121,7 @@ export function QuickWindowTranscript({
   }, [session?.status, sessionId]);
 
   useEffect(() => {
-    if (!expanded || !sessionHostId || !sessionId || typeof window === 'undefined') return;
+    if (!expanded || hidden || docHidden || !sessionHostId || !sessionId || typeof window === 'undefined') return;
     let active = true;
     let streamed = false;
     let handle: StreamHandle | null = null;
@@ -206,7 +218,7 @@ export function QuickWindowTranscript({
       clearFallback();
       handle?.close();
     };
-  }, [expanded, sessionHostId, sessionId, sessionProvider, agyConversationId, store]);
+  }, [expanded, hidden, docHidden, sessionHostId, sessionId, sessionProvider, agyConversationId, store]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -219,6 +231,11 @@ export function QuickWindowTranscript({
   const isRunning =
     streamingStatus === 'running' ||
     structure.some((turn) => turn.status === 'running');
+
+  const visibleTurns =
+    structure.length > QUICK_WINDOW_MAX_VISIBLE_TURNS
+      ? structure.slice(-QUICK_WINDOW_MAX_VISIBLE_TURNS)
+      : structure;
 
   return (
     <section
@@ -254,7 +271,7 @@ export function QuickWindowTranscript({
           ) : null}
         </div>
       ) : (
-        structure.map((turn) => (
+        visibleTurns.map((turn) => (
           <div className="quick-window__turn" key={turn.id}>
             {turn.itemIds.map((itemId) => (
               <QuickWindowItemRow key={itemId} store={store} itemId={itemId} />

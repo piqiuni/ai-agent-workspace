@@ -6,10 +6,14 @@ use crate::quick_window_config::{
     compute_resized_position, load_persisted_config, normalize_and_validate_hotkey,
     persist_config, should_hide_on_blur,
 };
+use crate::webview_memory::{
+    HiddenSuspendState, QUICK_SUSPEND_DELAY, on_quick_window_hidden, on_quick_window_showing,
+    resolved_webview2_browser_args, set_webview_memory_target,
+};
 use crate::window_chrome::{self, MAIN_WINDOW_LABEL, QUICK_COMPOSE_WINDOW_LABEL};
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -40,6 +44,7 @@ pub struct QuickWindowManager {
     inner: Mutex<QuickWindowInner>,
     window_op_lock: Mutex<()>,
     persist_seq: AtomicU64,
+    suspend_state: Arc<HiddenSuspendState>,
 }
 
 impl Default for QuickWindowManager {
@@ -48,6 +53,7 @@ impl Default for QuickWindowManager {
             inner: Mutex::new(QuickWindowInner::default()),
             window_op_lock: Mutex::new(()),
             persist_seq: AtomicU64::new(0),
+            suspend_state: Arc::new(HiddenSuspendState::default()),
         }
     }
 }
@@ -318,33 +324,11 @@ fn build_quick_window_url<R: Runtime>(
     Ok(url)
 }
 
-/// Ask WebView2 to keep a hidden quick window's memory low (best effort; Windows only).
-#[cfg(target_os = "windows")]
-fn set_quick_memory_target<R: Runtime>(win: &WebviewWindow<R>, low: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2_19,
-    };
-    use windows_core::Interface;
-    let level = if low {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-    } else {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-    };
-    let result = win.with_webview(move |wv| unsafe {
-        if let Ok(core) = wv.controller().CoreWebView2() {
-            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                let _ = core19.SetMemoryUsageTargetLevel(level);
-            }
-        }
-    });
-    if let Err(error) = result {
-        log::warn!("Quick Window memory target not applied: {error}");
+pub fn notify_quick_window_hidden<R: Runtime>(app: &AppHandle<R>, mgr: &QuickWindowManager) {
+    if let Some(win) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
+        on_quick_window_hidden(app, &win, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
     }
 }
-
-#[cfg(not(target_os = "windows"))]
-fn set_quick_memory_target<R: Runtime>(_win: &WebviewWindow<R>, _low: bool) {}
 
 fn build_quick_window_hidden<R: Runtime>(
     app: &AppHandle<R>,
@@ -374,6 +358,7 @@ fn build_quick_window_hidden<R: Runtime>(
             .visible(false)
             .focused(false)
             .background_color(window_chrome::shell_background_color())
+            .additional_browser_args(&resolved_webview2_browser_args(app))
             .decorations(false)
             .shadow(true)
             .resizable(true)
@@ -407,7 +392,7 @@ pub fn prewarm_quick_window<R: Runtime>(
         return;
     }
     match build_quick_window_hidden(app, &cfg, &status, quick, true) {
-        Ok(win) => set_quick_memory_target(&win, true),
+        Ok(win) => on_quick_window_hidden(app, &win, &quick.suspend_state, QUICK_SUSPEND_DELAY),
         Err(error) => log::warn!("Could not pre-warm Quick Window: {error}"),
     }
 }
@@ -425,14 +410,17 @@ pub fn toggle_quick_window(
 
     if let Some(window) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
         if window.is_visible().unwrap_or(false) {
-            set_quick_memory_target(&window, true);
-            return window.hide().map_err(|e| e.to_string());
+            let res = window.hide().map_err(|e| e.to_string());
+            if res.is_ok() {
+                on_quick_window_hidden(app, &window, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
+            }
+            return res;
         }
         let _ = window.unminimize();
         let _ = window.set_always_on_top(cfg.always_on_top);
         window_chrome::apply_frameless_chrome(&window);
         mgr.suppress_blur(350);
-        set_quick_memory_target(&window, false);
+        on_quick_window_showing(&window, &mgr.suspend_state);
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
     }
@@ -451,6 +439,7 @@ pub fn toggle_quick_window(
     mgr.suppress_blur(450);
     let window = build_quick_window_hidden(app, &cfg, &status, mgr, true)?;
     window_chrome::apply_frameless_chrome(&window);
+    on_quick_window_showing(&window, &mgr.suspend_state);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
@@ -460,8 +449,15 @@ pub fn hide_quick_window(app: &AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window(QUICK_COMPOSE_WINDOW_LABEL)
         .ok_or_else(|| "Quick Window is unavailable".to_string())?;
-    set_quick_memory_target(&window, true);
-    window.hide().map_err(|e| e.to_string())
+    let res = window.hide().map_err(|e| e.to_string());
+    if res.is_ok() {
+        if let Some(mgr) = app.try_state::<QuickWindowManager>() {
+            on_quick_window_hidden(app, &window, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
+        } else {
+            set_webview_memory_target(&window, true);
+        }
+    }
+    res
 }
 
 pub fn handle_quick_window_blur(app: &AppHandle, mgr: &QuickWindowManager) {
@@ -472,8 +468,8 @@ pub fn handle_quick_window_blur(app: &AppHandle, mgr: &QuickWindowManager) {
         mgr.is_blur_suppressed(),
     ) {
         if let Some(win) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
-            set_quick_memory_target(&win, true);
             let _ = win.hide();
+            on_quick_window_hidden(app, &win, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
         }
     }
 }

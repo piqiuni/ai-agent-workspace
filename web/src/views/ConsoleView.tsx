@@ -271,7 +271,10 @@ export function ConsoleView({
     selectedClaude, selectedHost, workspaces, setWorkspaces, setClaudeSetup,
   });
 
-  const visibleHosts = hosts.filter((host) => host.enabled !== false);
+  const visibleHosts = useMemo(
+    () => hosts.filter((host) => host.enabled !== false),
+    [hosts],
+  );
   const scopeHostName =
     hostFilter === 'all'
       ? t('console.title.allHosts')

@@ -107,6 +107,7 @@ pub fn open_session_window(
 
     WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(clean_title)
+        .additional_browser_args(&crate::webview_memory::resolved_webview2_browser_args(app))
         .inner_size(1120.0, 780.0)
         .min_inner_size(680.0, 480.0)
         .resizable(true)

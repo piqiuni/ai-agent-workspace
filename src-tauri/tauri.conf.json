@@ -21,7 +21,8 @@
         "fullscreen": false,
         "decorations": false,
         "shadow": true,
-        "visible": false
+        "visible": false,
+        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-default-apps --disable-domain-reliability --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,AcceptCHFrame,AutofillServerCommunication,HeavyAdIntervention --autoplay-policy=no-user-gesture-required --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=6 --js-flags=--max-old-space-size=512"
       }
     ],
     "security": {

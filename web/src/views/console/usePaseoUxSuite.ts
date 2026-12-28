@@ -52,6 +52,24 @@ export interface UsePaseoUxSuiteOptions {
   setError: (message: string) => void;
 }
 
+export function buildWorkspaceVisitSignature(input: {
+  workspaceKey: string;
+  hostId: string;
+  label: string;
+  hostName: string | null;
+  cwd: string | null;
+  kind: RecentWorkspaceEntry['kind'];
+}): string {
+  return [
+    input.workspaceKey,
+    input.hostId,
+    input.label,
+    input.hostName ?? '',
+    input.cwd ?? '',
+    input.kind ?? '',
+  ].join('\0');
+}
+
 export function usePaseoUxSuite({
   hosts,
   workspaces,
@@ -89,16 +107,31 @@ export function usePaseoUxSuite({
   const [preflightError, setPreflightError] = useState('');
 
   const hostNames = useMemo(() => new Map(hosts.map((h) => [h.id, h.name])), [hosts]);
+  const activeHostName = activeWorkspaceHostId ? (hostNames.get(activeWorkspaceHostId) ?? null) : null;
+  const lastVisitSignatureRef = useRef<string | null>(null);
 
-  // Track MRU workspace visits per device.
+  // Track MRU workspace visits per device without looping on host array identity.
   useEffect(() => {
-    if (!activeWorkspaceKey || !activeWorkspaceHostId) return;
+    if (!activeWorkspaceKey || !activeWorkspaceHostId) {
+      lastVisitSignatureRef.current = null;
+      return;
+    }
     const label = activeWorkspaceName || activeWorkspaceKey;
+    const signature = buildWorkspaceVisitSignature({
+      workspaceKey: activeWorkspaceKey,
+      hostId: activeWorkspaceHostId,
+      label,
+      hostName: activeHostName,
+      cwd: activeWorkspaceCwd,
+      kind: activeWorkspaceKind,
+    });
+    if (lastVisitSignatureRef.current === signature) return;
+    lastVisitSignatureRef.current = signature;
     const updated = recordWorkspaceVisit({
       workspaceKey: activeWorkspaceKey,
       hostId: activeWorkspaceHostId,
       label,
-      hostName: hostNames.get(activeWorkspaceHostId) ?? null,
+      hostName: activeHostName,
       cwd: activeWorkspaceCwd,
       kind: activeWorkspaceKind,
     });
@@ -109,7 +142,7 @@ export function usePaseoUxSuite({
     activeWorkspaceName,
     activeWorkspaceCwd,
     activeWorkspaceKind,
-    hostNames,
+    activeHostName,
   ]);
 
   const availableDescriptors = useMemo<AvailableWorkspaceDescriptor[]>(() => {
