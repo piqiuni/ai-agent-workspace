@@ -1,6 +1,6 @@
 # ADR 0046: Unified Provider & Relay Accounts, Encrypted Secret Store, and Local CLI Discovery
 
-- Status: Accepted (Phase 0 frozen; Phase 1 implemented on `feat/issue-578-unified-provider-accounts`)
+- Status: Accepted (Phases 0–3 implemented; #578 complete)
 - Date: 2026-12-28
 - Issues: #578
 - Numbering note: The original Issue #578 draft referenced ADR `0045`, which was assigned to Cross-Host Mentions and Recap (`#569`). This ADR is numbered `0046`.
@@ -87,8 +87,8 @@ Station reads, updates, deletes, applies, discoveries, and re-syncs enforce `own
 
 - **Phase 0 (Frozen here)**: ADR 0046 taxonomy, crypto domain, URL guard, and discovery contract.
 - **Phase 1 (Implemented here)**: Encrypted v2 store + legacy migration, SSRF/DNS guard, read-only local CLI discovery & Copy-on-Import/Re-sync, per-user isolation, Settings UI card/badges/form controls, and targeted unit/SSR/security tests.
-- **Phase 2 (Next)**: Link `Direct Model Gateway`, `Image Studio`, `Voice`, and `Relay Quota` to unified provider accounts via `resolveRelayStationCredential(...)` and optional management-token (`keyRole: "management_token"`) balance adapters.
-- **Phase 3 (Planned)**: Optional health/latency dashboards, explicit key-rotation workflows, and capability verification probes without violating ADR 0028 honesty rules.
+- **Phase 2 (Implemented)**: Linked `Image Studio` (with shared `ProviderAccountPicker`, Stage A zero-cost model discovery + protocol recommendation, Stage B explicit protocol test), `Direct Model Gateway`, `Voice STT/TTS`, `Meetings Diarization`, and `Usage Relay Quota` (including transparent migration of legacy plaintext `relay-quota-secrets/` to v2 AES-256-GCM) via `resolveRelayStationCredential(...)`.
+- **Phase 3 (Implemented)**: Added NewAPI/OneAPI dual-credential management adapter (`management_token` in `<id>.management.json`, overview/fallback balance, pricing, redacted token listing & server-side bind) and safe loopback-gated local CLI config writeback (redacted diff preview, Codex OAuth overwrite warning, CAS revision check, max-5 timestamped backups, auto-rollback & explicit rollback).
 
 ## Consequences
 
