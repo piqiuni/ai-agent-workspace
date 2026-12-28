@@ -36,6 +36,8 @@ export const PROBE_UNKNOWN_LOGIN_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const LOGIN_SHELL_PROBE_TIMEOUT_MS = 4_000;
 const PROBE_OVERALL_TIMEOUT_MS = 15_000;
+export const WINDOWS_SSH_PROBE_TIMEOUT_MS = 18_000;
+export const WINDOWS_SSH_PROBE_OVERALL_TIMEOUT_MS = 22_000;
 const PROBE_TIMEOUT_CACHE_MS = 60_000;
 const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
 const REMOTE_LOGIN_SHELLS: readonly string[] = ["bash", "sh"];
@@ -372,14 +374,17 @@ async function probeUncached(
   const winProbe = async () => {
     const rem = deadlineAt - Date.now();
     if (rem <= 0) return { provider, availability: "unknown" as const, version: null, loginStatus: null, error: "provider probe timed out", errorKind: "timeout" as const, probedAt: now, expiresAt };
-    const winRunner = runner === defaultRunner ? undefined : (c: HostConfig, cmd: string[], t?: number, _ct?: number, sig?: AbortSignal) => runner(c, cmd, t ?? PROBE_TIMEOUT_MS, sig);
-    const out = await runWindowsSshProviderProbe(config, provider, binary, Math.min(PROBE_TIMEOUT_MS, rem), signal, winRunner);
+    const winRunner = runner === defaultRunner ? undefined : (c: HostConfig, cmd: string[], t?: number, _ct?: number, sig?: AbortSignal) => runner(c, cmd, t ?? WINDOWS_SSH_PROBE_TIMEOUT_MS, sig);
+    const out = await runWindowsSshProviderProbe(config, provider, binary, Math.min(WINDOWS_SSH_PROBE_TIMEOUT_MS, rem), signal, winRunner);
     if (out.availability === "available" || out.availability === "missing") setCachedSshShellPlatform(config, "win32");
     return { provider, ...out, probedAt: now, expiresAt };
   };
   if (config.kind === "ssh" && getCachedSshShellPlatform(config) === "win32") return winProbe();
   let result = await runCommand([binary, "--version"], PROBE_TIMEOUT_MS);
-  if (config.kind === "ssh" && looksLikeWindowsShellFailure(result)) return winProbe();
+  if (config.kind === "ssh" && looksLikeWindowsShellFailure(result)) {
+    setCachedSshShellPlatform(config, "win32");
+    return winProbe();
+  }
   let classified = classifyProbe(result, config);
   if (classified.availability === "missing" && config.kind === "ssh") {
     const loginShellBinary = await resolveSshBinaryFromLoginShell(config, binary, runCommand);
@@ -569,7 +574,11 @@ export async function probeProvider(
   const now = options.now ?? Date.now();
   const runner = options.runner ?? defaultRunner;
   const envMap = options.envMap ?? process.env;
-  const overallTimeoutMs = options.overallTimeoutMs ?? PROBE_OVERALL_TIMEOUT_MS;
+  const defaultOverallTimeoutMs =
+    host.config.kind === "ssh" && getCachedSshShellPlatform(host.config) !== "posix"
+      ? WINDOWS_SSH_PROBE_OVERALL_TIMEOUT_MS
+      : PROBE_OVERALL_TIMEOUT_MS;
+  const overallTimeoutMs = options.overallTimeoutMs ?? defaultOverallTimeoutMs;
 
   if (!options.force) {
     const cached = hydrateProbeFromDb(userId, host.id, provider);
