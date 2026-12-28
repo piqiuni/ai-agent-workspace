@@ -14,6 +14,7 @@ import {
 import {
   api,
   ApiError,
+  type RelayQuotaAvailableAccount,
   type RelayQuotaListResponse,
   type RelayQuotaMonitorConfig,
   type RelayQuotaSnapshot,
@@ -35,6 +36,7 @@ interface RelayDraft {
   baseUrl: string;
   refreshIntervalSec: number;
   enabled: boolean;
+  providerAccountId: string;
   apiKey: string;
   secretConfigured: boolean;
 }
@@ -45,6 +47,7 @@ function emptyDraft(): RelayDraft {
     baseUrl: '',
     refreshIntervalSec: 300,
     enabled: true,
+    providerAccountId: '',
     apiKey: '',
     secretConfigured: false,
   };
@@ -57,6 +60,7 @@ function draftOf(monitor: RelayQuotaMonitorConfig): RelayDraft {
     baseUrl: monitor.baseUrl,
     refreshIntervalSec: monitor.refreshIntervalSec,
     enabled: monitor.enabled,
+    providerAccountId: monitor.providerAccountId ?? '',
     apiKey: '',
     secretConfigured: monitor.secretConfigured,
   };
@@ -164,6 +168,7 @@ export function RelayQuotaSettings({
         baseUrl: monitor.baseUrl,
         refreshIntervalSec: monitor.refreshIntervalSec,
         enabled: !monitor.enabled,
+        providerAccountId: monitor.providerAccountId ?? null,
       });
       setData(next);
       setNotice(
@@ -192,6 +197,28 @@ export function RelayQuotaSettings({
     }
   };
 
+  const linkAccount = async (account: RelayQuotaAvailableAccount) => {
+    setBusyId(account.id);
+    setError('');
+    setNotice('');
+    try {
+      const next = await api.updateRelayQuota({
+        name: account.name,
+        adapter: 'sub2api',
+        baseUrl: account.baseUrl,
+        refreshIntervalSec: 300,
+        enabled: true,
+        providerAccountId: account.id,
+      });
+      setData(next);
+      setNotice(t('usage.relay.linked', { name: account.name }));
+    } catch (cause) {
+      setError(errorText(cause, t('usage.relay.error.save')));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const save = async () => {
     if (!draft) return;
     setSaving(true);
@@ -205,7 +232,10 @@ export function RelayQuotaSettings({
         baseUrl: draft.baseUrl.trim(),
         refreshIntervalSec: draft.refreshIntervalSec,
         enabled: draft.enabled,
-        ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        providerAccountId: draft.providerAccountId || null,
+        ...(!draft.providerAccountId && draft.apiKey.trim()
+          ? { apiKey: draft.apiKey.trim() }
+          : {}),
       });
       setData(next);
       setDraft(null);
@@ -218,6 +248,13 @@ export function RelayQuotaSettings({
   };
 
   const monitors = data?.monitors ?? [];
+  const availableAccounts = data?.availableAccounts ?? [];
+  const linkedAccountIds = new Set(
+    monitors.map((monitor) => monitor.providerAccountId).filter(Boolean),
+  );
+  const unlinkedAccounts = availableAccounts.filter(
+    (account) => !linkedAccountIds.has(account.id),
+  );
 
   return (
     <section className="usage-settings-block" data-testid="relay-quota-settings">
@@ -239,6 +276,34 @@ export function RelayQuotaSettings({
 
       {error ? <div className="usage-banner usage-banner--danger">{error}</div> : null}
       {notice ? <div className="usage-banner usage-banner--ok">{notice}</div> : null}
+
+      {unlinkedAccounts.length > 0 ? (
+        <div className="usage-relay-list" data-relay-available-accounts="true">
+          <p className="usage-relay-subtitle">{t('usage.relay.availableTitle')}</p>
+          {unlinkedAccounts.map((account) => (
+            <div key={account.id} className="usage-relay-card" data-available-account={account.id}>
+              <div className="usage-relay-card__head">
+                <div className="usage-relay-card__title">
+                  <span className="canvas-chip">{account.adapter}</span>
+                  <strong>{account.name}</strong>
+                  <span className="usage-relay-card__url">{account.baseUrl}</span>
+                  <span className="usage-relay-secret">{account.maskedApiKey}</span>
+                </div>
+                <button
+                  type="button"
+                  className="button button--small button--accent"
+                  disabled={busyId === account.id}
+                  data-link-account-btn={account.id}
+                  onClick={() => void linkAccount(account)}
+                >
+                  {busyId === account.id ? <Spinner size={12} /> : <Plus size={12} aria-hidden="true" />}
+                  <span>{t('usage.relay.linkAccount')}</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {monitors.length === 0 && !draft ? (
         <div className="usage-relay-empty">
@@ -318,11 +383,21 @@ export function RelayQuotaSettings({
                 </header>
 
                 <div className="usage-relay-card__meta">
+                  {monitor.providerAccountId ? (
+                    <span
+                      className="canvas-chip"
+                      data-relay-linked-account={monitor.providerAccountId}
+                    >
+                      {t('usage.relay.linkedBadge')}
+                    </span>
+                  ) : null}
                   <span className="usage-relay-secret">
                     <KeyRound size={11} aria-hidden="true" />
                     {monitor.secretConfigured
                       ? monitor.maskedSecret ?? t('usage.relay.secretConfigured')
-                      : t('usage.relay.secretMissing')}
+                      : monitor.providerAccountId
+                        ? t('usage.relay.accountMissing')
+                        : t('usage.relay.secretMissing')}
                   </span>
                   <span>
                     {t('usage.relay.refreshEvery', {
@@ -448,20 +523,52 @@ export function RelayQuotaSettings({
               />
             </label>
             <label>
-              <span>{t('usage.relay.apiKey')}</span>
-              <input
-                className="usage-input"
-                type="password"
-                autoComplete="new-password"
-                value={draft.apiKey}
-                placeholder={
-                  draft.secretConfigured
-                    ? t('usage.relay.apiKeyKeep')
-                    : t('usage.relay.apiKeyPlaceholder')
-                }
-                onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-              />
+              <span>{t('usage.relay.providerAccount')}</span>
+              <select
+                className="usage-select"
+                data-relay-provider-account-select="true"
+                value={draft.providerAccountId}
+                onChange={(e) => {
+                  const accountId = e.target.value;
+                  if (!accountId) {
+                    setDraft({ ...draft, providerAccountId: '' });
+                    return;
+                  }
+                  const account = availableAccounts.find((item) => item.id === accountId);
+                  setDraft({
+                    ...draft,
+                    providerAccountId: accountId,
+                    name: draft.name.trim() ? draft.name : (account?.name ?? ''),
+                    baseUrl: draft.baseUrl.trim() ? draft.baseUrl : (account?.baseUrl ?? ''),
+                    apiKey: '',
+                  });
+                }}
+              >
+                <option value="">{t('usage.relay.providerAccountManual')}</option>
+                {availableAccounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name} ({account.maskedApiKey})
+                  </option>
+                ))}
+              </select>
             </label>
+            {draft.providerAccountId ? null : (
+              <label>
+                <span>{t('usage.relay.apiKey')}</span>
+                <input
+                  className="usage-input"
+                  type="password"
+                  autoComplete="new-password"
+                  value={draft.apiKey}
+                  placeholder={
+                    draft.secretConfigured
+                      ? t('usage.relay.apiKeyKeep')
+                      : t('usage.relay.apiKeyPlaceholder')
+                  }
+                  onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                />
+              </label>
+            )}
             <label>
               <span>{t('usage.relay.interval')}</span>
               <input

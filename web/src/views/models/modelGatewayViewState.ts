@@ -16,6 +16,7 @@ export interface EndpointFormState {
   networkClass: ModelNetworkClass;
   authMode: ModelAuthMode;
   credential: string;
+  providerAccountId: string;
   modelId: string;
 }
 
@@ -41,6 +42,7 @@ export const EMPTY_ENDPOINT_FORM: EndpointFormState = {
   networkClass: 'loopback',
   authMode: 'none',
   credential: '',
+  providerAccountId: '',
   modelId: '',
 };
 

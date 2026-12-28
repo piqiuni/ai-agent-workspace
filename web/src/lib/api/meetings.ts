@@ -31,6 +31,7 @@ export interface MeetingProviderSettingsPublic {
   model: string;
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
+  providerAccountId?: string | null;
 }
 
 export interface MeetingsSettingsPublic {
@@ -56,6 +57,7 @@ export interface MeetingsSettingsUpdateInput {
         model?: string;
         apiKey?: string;
         clearApiKey?: boolean;
+        providerAccountId?: string | null;
       }
     >
   >;

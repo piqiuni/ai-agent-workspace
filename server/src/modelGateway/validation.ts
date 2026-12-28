@@ -1,4 +1,4 @@
-import { ModelGatewayError } from "./errors.js";
+import { ModelGatewayError, type ModelGatewayErrorCode } from "./errors.js";
 import {
   CAPABILITY_STATES,
   DEFAULT_MODEL_ENDPOINT_TIMEOUTS,
@@ -30,6 +30,7 @@ const CREATE_KEYS = new Set([
   "networkClass",
   "authMode",
   "credential",
+  "providerAccountId",
   "enabled",
   "models",
   "timeouts",
@@ -41,6 +42,7 @@ const UPDATE_KEYS = new Set([
   "baseUrl",
   "networkClass",
   "authMode",
+  "providerAccountId",
   "enabled",
   "models",
   "timeouts",
@@ -54,6 +56,7 @@ const DESCRIPTOR_KEYS = new Set([
 ]);
 const TIMEOUT_KEYS = new Set(Object.keys(MODEL_TIMEOUT_BOUNDS));
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const PROVIDER_ACCOUNT_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const MAX_MODELS = 200;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -126,6 +129,26 @@ export function normalizeEndpointId(value: unknown): string {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 200 || CONTROL_CHAR_RE.test(trimmed)) {
     throw new ModelGatewayError(400, "invalid_endpoint_id", "Invalid endpoint identity");
+  }
+  return trimmed;
+}
+
+export function normalizeProviderAccountId(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    throw new ModelGatewayError(
+      400,
+      "invalid_provider_account" as ModelGatewayErrorCode,
+      "Provider account ID must be text or null",
+    );
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("..") || !PROVIDER_ACCOUNT_ID_RE.test(trimmed)) {
+    throw new ModelGatewayError(
+      400,
+      "invalid_provider_account" as ModelGatewayErrorCode,
+      "Provider account ID is invalid",
+    );
   }
   return trimmed;
 }
@@ -292,6 +315,9 @@ export function validateCreateEndpointInput(input: unknown): CreateModelEndpoint
     }
     normalized.credential = input.credential;
   }
+  if (input.providerAccountId !== undefined) {
+    normalized.providerAccountId = normalizeProviderAccountId(input.providerAccountId);
+  }
   if (input.enabled !== undefined) {
     normalized.enabled = normalizeBoolean(input.enabled, "enabled");
   }
@@ -331,6 +357,10 @@ export function validateUpdateEndpointInput(input: unknown): UpdateModelEndpoint
   }
   if (input.authMode !== undefined) {
     normalized.authMode = normalizeAuthMode(input.authMode);
+    changed = true;
+  }
+  if (input.providerAccountId !== undefined) {
+    normalized.providerAccountId = normalizeProviderAccountId(input.providerAccountId);
     changed = true;
   }
   if (input.enabled !== undefined) {

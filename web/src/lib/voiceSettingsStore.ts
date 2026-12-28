@@ -8,6 +8,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettingsPublic = Object.freeze({
   apiBaseUrl: 'https://api.openai.com/v1',
   apiModel: 'whisper-1',
   apiKeyConfigured: false,
+  providerAccountId: null,
   localCliPath: '',
   localModelPath: '',
   localExtraArgs: '',

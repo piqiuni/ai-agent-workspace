@@ -2,6 +2,11 @@ import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { classifyIpAddress } from "../modelGateway/urlPolicy.js";
 import { decryptMeetingApiKey, redactMeetingSecret } from "./crypto.js";
 import {
@@ -47,6 +52,8 @@ export interface ParsedDiarizationResult {
 }
 
 export interface DiarizationDeps {
+  userId?: string;
+  relayOptions?: RelayStationsOptions;
   fetchImpl?: typeof fetch;
   lookupFn?: MeetingDnsLookupFn;
   masterSecret?: Buffer;
@@ -482,8 +489,43 @@ export async function runDiarizationAdapter(
   }
 
   const cfg = settings.providers[provider];
-  const baseUrl = await assertResolvedProviderHost(cfg.apiBaseUrl, deps.lookupFn);
-  const apiKey = decryptMeetingApiKey(cfg.apiKeyEnc, deps.masterSecret);
+  let candidateBaseUrl = cfg.apiBaseUrl;
+  let apiKey: string;
+  if (cfg.providerAccountId) {
+    if (!deps.userId) {
+      throw new MeetingError(
+        400,
+        "missing_user_id",
+        "User context is required to resolve linked provider account",
+      );
+    }
+    let resolved;
+    try {
+      resolved = resolveRelayStationCredential(cfg.providerAccountId, {
+        ...deps.relayOptions,
+        userId: deps.userId,
+        requiredScope: "audio",
+      });
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new MeetingError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+    candidateBaseUrl = cfg.apiBaseUrl || resolved.station.codexUrl;
+    const safeCandidate = assertSafeProviderBaseUrl(candidateBaseUrl);
+    if (new URL(safeCandidate).origin !== new URL(resolved.station.baseUrl).origin) {
+      throw new MeetingError(
+        400,
+        "origin_mismatch",
+        "Provider base URL origin does not match linked provider account",
+      );
+    }
+    apiKey = resolved.apiKey;
+  } else {
+    apiKey = decryptMeetingApiKey(cfg.apiKeyEnc, deps.masterSecret);
+  }
+  const baseUrl = await assertResolvedProviderHost(candidateBaseUrl, deps.lookupFn);
   if (!apiKey && !isLoopbackHostname(new URL(baseUrl).hostname)) {
     throw new MeetingError(400, "missing_api_key", `API key is required for ${provider} endpoints`);
   }

@@ -1,10 +1,26 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { atomicWritePrivateFile } from "../accounts/agyAccounts.js";
+import {
+  resolveRelayStationCredential,
+  type RelayStationSummary,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import {
+  validateAndClassifyRelayUrl,
+  type RelayLookupFn,
+} from "../accounts/relayUrlGuard.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { getUserSetting, setUserSetting } from "../db.js";
-import { parseJsonStripBom } from "../jsonBom.js";
-import { env } from "../env.js";
+import {
+  deleteQuotaSecret,
+  hasQuotaSecretFile,
+  isValidQuotaProviderAccountId,
+  listUsageStationsSafe,
+  maskQuotaSecret,
+  readQuotaSecretWithMigration,
+  resolveQuotaCredentialAndCheckHost,
+  toAvailableQuotaAccounts,
+  writeQuotaSecret,
+} from "./relayQuotaSecrets.js";
 import {
   type RelayQuotaAdapterId,
   type RelayQuotaListResponse,
@@ -23,6 +39,12 @@ const MAX_REFRESH_SEC = 3_600;
 const FETCH_TIMEOUT_MS = 8_000;
 const ID_RE = /^relay-[a-z0-9-]{4,64}$/;
 
+export interface RelayQuotaOptions {
+  relayOptions?: RelayStationsOptions;
+  lookupFn?: RelayLookupFn;
+  fetchFn?: typeof fetch;
+}
+
 export class RelayQuotaError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
@@ -37,12 +59,11 @@ interface StoredMonitor {
   baseUrl: string;
   refreshIntervalSec: number;
   enabled: boolean;
+  providerAccountId: string | null;
+  secretRevision: number;
+  maskedSecret: string | null;
   createdAt: number;
   updatedAt: number;
-}
-
-interface StoredSecret {
-  apiKey: string;
 }
 
 const snapshotCache = new Map<string, Map<string, RelayQuotaSnapshot>>();
@@ -77,6 +98,17 @@ function parseStored(raw: string | null): StoredMonitor[] {
     ) {
       continue;
     }
+    const rawAccountId = record.providerAccountId;
+    const providerAccountId =
+      typeof rawAccountId === "string" && isValidQuotaProviderAccountId(rawAccountId.trim())
+        ? rawAccountId.trim()
+        : null;
+    const secretRevision =
+      typeof record.secretRevision === "number" &&
+      Number.isSafeInteger(record.secretRevision) &&
+      record.secretRevision >= 1
+        ? record.secretRevision
+        : 1;
     monitors.push({
       id: record.id,
       name: record.name.trim().slice(0, MAX_NAME),
@@ -87,6 +119,12 @@ function parseStored(raw: string | null): StoredMonitor[] {
         Math.min(MAX_REFRESH_SEC, Math.round(record.refreshIntervalSec)),
       ),
       enabled: record.enabled,
+      providerAccountId,
+      secretRevision,
+      maskedSecret:
+        typeof record.maskedSecret === "string" && record.maskedSecret.trim()
+          ? record.maskedSecret.trim()
+          : null,
       createdAt: Number(record.createdAt) || 0,
       updatedAt: Number(record.updatedAt) || 0,
     });
@@ -102,54 +140,54 @@ function writeMonitors(userId: string, monitors: readonly StoredMonitor[]): void
   setUserSetting(userId, SETTINGS_KEY, JSON.stringify(monitors.slice(0, MAX_MONITORS)));
 }
 
-function safeUserId(userId: string): string {
-  return crypto.createHash("sha256").update(userId).digest("hex").slice(0, 32);
-}
-
-function secretDir(userId: string): string {
-  return path.join(env.dataDir, "relay-quota-secrets", safeUserId(userId));
-}
-
-function secretPath(userId: string, monitorId: string): string {
-  return path.join(secretDir(userId), `${monitorId}.json`);
-}
-
-function readSecret(userId: string, monitorId: string): StoredSecret | null {
-  try {
-    const parsed = parseJsonStripBom(fs.readFileSync(secretPath(userId, monitorId), "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const key = (parsed as Record<string, unknown>).apiKey;
-    return typeof key === "string" && key.trim() ? { apiKey: key.trim() } : null;
-  } catch {
-    return null;
+function publicMonitor(
+  userId: string,
+  monitor: StoredMonitor,
+  stations: readonly RelayStationSummary[],
+  opts: RelayQuotaOptions = {},
+): RelayQuotaMonitorConfig {
+  if (monitor.providerAccountId) {
+    const station = stations.find(
+      (entry) =>
+        entry.id === monitor.providerAccountId &&
+        entry.scopes.includes("usage-read"),
+    );
+    return {
+      id: monitor.id,
+      name: monitor.name,
+      adapter: monitor.adapter,
+      baseUrl: monitor.baseUrl,
+      refreshIntervalSec: monitor.refreshIntervalSec,
+      enabled: monitor.enabled,
+      providerAccountId: monitor.providerAccountId,
+      secretConfigured: Boolean(station),
+      maskedSecret: station?.maskedApiKey ?? null,
+      createdAt: monitor.createdAt,
+      updatedAt: monitor.updatedAt,
+    };
   }
-}
 
-function writeSecret(userId: string, monitorId: string, apiKey: string): void {
-  fs.mkdirSync(secretDir(userId), { recursive: true, mode: 0o700 });
-  atomicWritePrivateFile(
-    secretPath(userId, monitorId),
-    JSON.stringify({ apiKey }, null, 2),
-    0o600,
+  let secretConfigured = hasQuotaSecretFile(
+    userId,
+    monitor.id,
+    opts.relayOptions?.dataDir,
   );
-}
-
-function deleteSecret(userId: string, monitorId: string): void {
-  try {
-    fs.unlinkSync(secretPath(userId, monitorId));
-  } catch {
-    /* already absent */
+  let maskedSecret = monitor.maskedSecret;
+  if (secretConfigured && !maskedSecret) {
+    try {
+      const secret = readQuotaSecretWithMigration(
+        userId,
+        monitor.id,
+        monitor.secretRevision,
+        opts.relayOptions,
+      );
+      secretConfigured = Boolean(secret);
+      maskedSecret = secret ? maskQuotaSecret(secret.apiKey) : null;
+    } catch {
+      /* Surface corrupt/unreadable monitor in list so owner can delete or overwrite key. */
+      maskedSecret = null;
+    }
   }
-}
-
-function maskSecret(apiKey: string): string {
-  const text = apiKey.trim();
-  if (text.length <= 8) return "••••";
-  return `••••${text.slice(-4)}`;
-}
-
-function publicMonitor(userId: string, monitor: StoredMonitor): RelayQuotaMonitorConfig {
-  const secret = readSecret(userId, monitor.id);
   return {
     id: monitor.id,
     name: monitor.name,
@@ -157,11 +195,33 @@ function publicMonitor(userId: string, monitor: StoredMonitor): RelayQuotaMonito
     baseUrl: monitor.baseUrl,
     refreshIntervalSec: monitor.refreshIntervalSec,
     enabled: monitor.enabled,
-    secretConfigured: Boolean(secret),
-    maskedSecret: secret ? maskSecret(secret.apiKey) : null,
+    providerAccountId: null,
+    secretConfigured,
+    maskedSecret,
     createdAt: monitor.createdAt,
     updatedAt: monitor.updatedAt,
   };
+}
+
+function normalizeProviderAccountId(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") {
+    throw new RelayQuotaError(
+      400,
+      "invalid_provider_account",
+      "providerAccountId must be a string or null",
+    );
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!isValidQuotaProviderAccountId(trimmed)) {
+    throw new RelayQuotaError(
+      400,
+      "invalid_provider_account",
+      "providerAccountId is invalid",
+    );
+  }
+  return trimmed;
 }
 
 function validateName(raw: unknown): string {
@@ -198,15 +258,26 @@ function validateRelayBaseUrl(raw: unknown): string {
   if (parsed.search) {
     throw new RelayQuotaError(400, "invalid_url", "Base URL must not contain query parameters");
   }
-  if (parsed.protocol === "https:") return parsed.toString();
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
-  if (parsed.protocol === "http:" && loopback) return parsed.toString();
-  throw new RelayQuotaError(
-    400,
-    "invalid_url",
-    "Base URL must use https:// or loopback http://127.0.0.1 / http://localhost",
-  );
+  try {
+    const canonical = validateAndClassifyRelayUrl(value);
+    return canonical.baseUrl;
+  } catch (error) {
+    if (error instanceof ProviderAccountError) {
+      if (error.code === "network_policy_mismatch") {
+        throw new RelayQuotaError(
+          400,
+          "invalid_url",
+          "Base URL must use https:// or loopback http://127.0.0.1 / http://localhost",
+        );
+      }
+      throw new RelayQuotaError(error.status, "invalid_url", error.message);
+    }
+    throw new RelayQuotaError(
+      400,
+      "invalid_url",
+      "Base URL must use https:// or loopback http://127.0.0.1 / http://localhost",
+    );
+  }
 }
 
 function validateRefresh(raw: unknown, fallback: number): number {
@@ -257,11 +328,17 @@ function snapshotFor(userId: string, monitor: StoredMonitor, now: number): Relay
   return { ...cached, stale };
 }
 
-export function listRelayQuotas(userId: string, now = Date.now()): RelayQuotaListResponse {
+export function listRelayQuotas(
+  userId: string,
+  now = Date.now(),
+  opts: RelayQuotaOptions = {},
+): RelayQuotaListResponse {
   const monitors = readMonitors(userId);
+  const stations = listUsageStationsSafe(userId, opts.relayOptions);
   return {
-    monitors: monitors.map((monitor) => publicMonitor(userId, monitor)),
+    monitors: monitors.map((monitor) => publicMonitor(userId, monitor, stations, opts)),
     snapshots: monitors.map((monitor) => snapshotFor(userId, monitor, now)),
+    availableAccounts: toAvailableQuotaAccounts(stations),
   };
 }
 
@@ -269,6 +346,7 @@ export function updateRelayQuotaMonitor(
   userId: string,
   input: unknown,
   now = Date.now(),
+  opts: RelayQuotaOptions = {},
 ): RelayQuotaMonitorConfig {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new RelayQuotaError(400, "invalid_request", "Relay monitor payload must be an object");
@@ -281,6 +359,7 @@ export function updateRelayQuotaMonitor(
     "baseUrl",
     "refreshIntervalSec",
     "enabled",
+    "providerAccountId",
     "apiKey",
     "clearApiKey",
   ]);
@@ -315,27 +394,95 @@ export function updateRelayQuotaMonitor(
     throw new RelayQuotaError(400, "invalid_clear_key", "clearApiKey must be a boolean");
   }
   const id = existing?.id ?? `relay-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const baseUrl = validateRelayBaseUrl(body.baseUrl);
+  const providerAccountId =
+    body.providerAccountId !== undefined
+      ? normalizeProviderAccountId(body.providerAccountId)
+      : (existing?.providerAccountId ?? null);
+  const apiKey = validateApiKey(body.apiKey);
+
+  if (providerAccountId && apiKey) {
+    throw new RelayQuotaError(
+      400,
+      "invalid_request",
+      "Cannot combine providerAccountId with a manual API key",
+    );
+  }
+
+  let secretRevision = existing?.secretRevision ?? 1;
+  let maskedSecret = existing?.maskedSecret ?? null;
+
+  if (providerAccountId) {
+    let resolved;
+    try {
+      resolved = resolveRelayStationCredential(providerAccountId, {
+        ...opts.relayOptions,
+        ownerUserId: userId,
+        userId,
+        requiredScope: "usage-read",
+      });
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new RelayQuotaError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+    if (new URL(baseUrl).origin !== new URL(resolved.station.baseUrl).origin) {
+      throw new RelayQuotaError(
+        400,
+        "origin_mismatch",
+        "Monitor base URL origin must match the linked provider account origin",
+      );
+    }
+    // Never copy the provider account key into relay-quota-secrets/.
+    deleteQuotaSecret(userId, id, opts.relayOptions?.dataDir);
+    maskedSecret = null;
+  } else {
+    if (body.clearApiKey === true) {
+      deleteQuotaSecret(userId, id, opts.relayOptions?.dataDir);
+      secretRevision = (existing?.secretRevision ?? 0) + 1;
+      maskedSecret = null;
+    }
+    if (apiKey) {
+      secretRevision = (existing?.secretRevision ?? 0) + 1;
+      try {
+        writeQuotaSecret(userId, id, apiKey, secretRevision, opts.relayOptions);
+      } catch (error) {
+        if (error instanceof ProviderAccountError) {
+          throw new RelayQuotaError(error.status, error.code, error.message);
+        }
+        throw error;
+      }
+      maskedSecret = maskQuotaSecret(apiKey);
+    }
+  }
+
   const monitor: StoredMonitor = {
     id,
     name: validateName(body.name),
     adapter: "sub2api",
-    baseUrl: validateRelayBaseUrl(body.baseUrl),
+    baseUrl,
     refreshIntervalSec: validateRefresh(body.refreshIntervalSec, existing?.refreshIntervalSec ?? 300),
     enabled: body.enabled,
+    providerAccountId,
+    secretRevision,
+    maskedSecret,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
-  if (body.clearApiKey === true) deleteSecret(userId, id);
-  const apiKey = validateApiKey(body.apiKey);
-  if (apiKey) writeSecret(userId, id, apiKey);
   const next = existing
     ? monitors.map((entry) => (entry.id === id ? monitor : entry))
     : [...monitors, monitor];
   writeMonitors(userId, next);
-  return publicMonitor(userId, monitor);
+  const stations = listUsageStationsSafe(userId, opts.relayOptions);
+  return publicMonitor(userId, monitor, stations, opts);
 }
 
-export function deleteRelayQuotaMonitor(userId: string, id: string): void {
+export function deleteRelayQuotaMonitor(
+  userId: string,
+  id: string,
+  opts: RelayQuotaOptions = {},
+): void {
   if (!ID_RE.test(id)) {
     throw new RelayQuotaError(400, "invalid_id", "Monitor ID is invalid");
   }
@@ -344,7 +491,7 @@ export function deleteRelayQuotaMonitor(userId: string, id: string): void {
     throw new RelayQuotaError(404, "not_found", "Relay monitor was not found");
   }
   writeMonitors(userId, monitors.filter((entry) => entry.id !== id));
-  deleteSecret(userId, id);
+  deleteQuotaSecret(userId, id, opts.relayOptions?.dataDir);
   snapshotCache.get(cacheKey(userId))?.delete(id);
 }
 
@@ -486,10 +633,14 @@ function errorSnapshot(monitor: StoredMonitor, status: RelayQuotaSnapshot["statu
   };
 }
 
-async function fetchSub2Api(monitor: StoredMonitor, apiKey: string): Promise<RelayQuotaSnapshot> {
+async function fetchSub2Api(
+  monitor: StoredMonitor,
+  apiKey: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<RelayQuotaSnapshot> {
   let response: Response;
   try {
-    response = await fetch(monitor.baseUrl, {
+    response = await fetchFn(monitor.baseUrl, {
       method: "GET",
       headers: {
         Accept: "application/json",
@@ -547,6 +698,7 @@ export async function refreshRelayQuota(
   userId: string,
   id: string,
   now = Date.now(),
+  opts: RelayQuotaOptions = {},
 ): Promise<RelayQuotaSnapshot> {
   if (!ID_RE.test(id)) {
     throw new RelayQuotaError(400, "invalid_id", "Monitor ID is invalid");
@@ -562,13 +714,22 @@ export async function refreshRelayQuota(
   const existing = inFlightRefreshes.get(key);
   if (existing) return existing;
   const task = (async () => {
-    const secret = readSecret(userId, id);
-    let snapshot: RelayQuotaSnapshot;
-    if (!secret) {
-      snapshot = errorSnapshot(monitor, "no_key", "no_key", "No API key is configured", now);
-    } else {
-      snapshot = await fetchSub2Api(monitor, secret.apiKey);
+    let resolved;
+    try {
+      resolved = await resolveQuotaCredentialAndCheckHost(userId, monitor, opts);
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new RelayQuotaError(error.status, error.code, error.message);
+      }
+      throw error;
     }
+    const snapshot = resolved.ok
+      ? await fetchSub2Api(
+          monitor,
+          resolved.apiKey,
+          opts.fetchFn ?? opts.relayOptions?.fetchFn ?? fetch,
+        )
+      : errorSnapshot(monitor, resolved.status, resolved.code, resolved.message, now);
     const userCache =
       snapshotCache.get(cacheKey(userId)) ?? new Map<string, RelayQuotaSnapshot>();
     userCache.set(id, snapshot);

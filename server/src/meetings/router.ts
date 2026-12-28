@@ -1,5 +1,10 @@
 import fs from "node:fs";
 import express, { type Request, type Response } from "express";
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { env } from "../env.js";
 import {
@@ -32,6 +37,7 @@ import {
   getMeetingsSettingsStored,
   listMeetingSegments,
   listMeetingSummaries,
+  normalizeMeetingProviderAccountId,
   renameMeetingSpeaker,
   resolveMeetingStorageFile,
   saveMeetingAnalysis,
@@ -47,11 +53,13 @@ import {
   MeetingError,
   parseByteRange,
   type MeetingProviderId,
+  type MeetingProviderSettingsStored,
 } from "./types.js";
 
 export interface MeetingsRouterDeps {
   dataDir?: string;
   masterSecret?: Buffer;
+  relayOptions?: RelayStationsOptions;
   fetchImpl?: typeof fetch;
   lookupFn?: MeetingDnsLookupFn;
   envPath?: string;
@@ -82,10 +90,87 @@ function safeDownloadFilename(name: string): string {
   return cleaned || "meeting-audio";
 }
 
+function applyProviderPatch(
+  userId: string,
+  id: MeetingProviderId,
+  currentEntry: MeetingProviderSettingsStored,
+  patch: Record<string, unknown>,
+  deps: MeetingsRouterDeps,
+): MeetingProviderSettingsStored {
+  const nextProviderAccountId =
+    patch.providerAccountId !== undefined
+      ? normalizeMeetingProviderAccountId(patch.providerAccountId)
+      : (currentEntry.providerAccountId ?? null);
+
+  if (id === "local-cli" && nextProviderAccountId) {
+    throw new MeetingError(
+      400,
+      "invalid_provider_account",
+      "Local CLI provider cannot link a cloud provider account",
+    );
+  }
+
+  const hasManualKey = typeof patch.apiKey === "string" && patch.apiKey.trim().length > 0;
+  if (nextProviderAccountId && hasManualKey) {
+    throw new MeetingError(
+      400,
+      "invalid_request",
+      "Cannot combine providerAccountId with a manual API key",
+    );
+  }
+
+  const model =
+    typeof patch.model === "string" ? patch.model.trim().slice(0, 128) : currentEntry.model;
+
+  if (nextProviderAccountId) {
+    let resolved;
+    try {
+      resolved = resolveRelayStationCredential(nextProviderAccountId, {
+        ...deps.relayOptions,
+        userId,
+        requiredScope: "audio",
+      });
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new MeetingError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+    const candidateBaseUrl =
+      patch.apiBaseUrl !== undefined
+        ? assertSafeProviderBaseUrl(String(patch.apiBaseUrl ?? ""))
+        : assertSafeProviderBaseUrl(resolved.station.codexUrl);
+    if (new URL(candidateBaseUrl).origin !== new URL(resolved.station.baseUrl).origin) {
+      throw new MeetingError(
+        400,
+        "origin_mismatch",
+        "apiBaseUrl origin must match the linked provider account origin",
+      );
+    }
+    return {
+      apiBaseUrl: candidateBaseUrl,
+      model,
+      apiKeyEnc: null,
+      apiKeyHint: null,
+      providerAccountId: nextProviderAccountId,
+    };
+  }
+
+  let apiBaseUrl = currentEntry.apiBaseUrl;
+  if (patch.apiBaseUrl !== undefined && id !== "local-cli") {
+    apiBaseUrl = assertSafeProviderBaseUrl(String(patch.apiBaseUrl ?? ""));
+  }
+  return applyMeetingApiKeyUpdate(
+    { ...currentEntry, apiBaseUrl, model, providerAccountId: null },
+    { apiKey: patch.apiKey, clearApiKey: patch.clearApiKey },
+    deps.masterSecret,
+  );
+}
+
 function updateSettingsFromBody(
   userId: string,
   body: unknown,
-  masterSecret?: Buffer,
+  deps: MeetingsRouterDeps,
 ) {
   const obj = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const current = getMeetingsSettingsStored(userId);
@@ -106,33 +191,22 @@ function updateSettingsFromBody(
   for (const id of MEETING_PROVIDERS) {
     const rawEntry = providersPatch[id];
     if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
-    const entry = rawEntry as Record<string, unknown>;
-    let apiBaseUrl = nextProviders[id].apiBaseUrl;
-    if (entry.apiBaseUrl !== undefined && id !== "local-cli") {
-      apiBaseUrl = assertSafeProviderBaseUrl(String(entry.apiBaseUrl ?? ""));
-    }
-    const model =
-      typeof entry.model === "string" ? entry.model.trim().slice(0, 128) : nextProviders[id].model;
-    const updated = applyMeetingApiKeyUpdate(
-      { ...nextProviders[id], apiBaseUrl, model },
-      { apiKey: entry.apiKey, clearApiKey: entry.clearApiKey },
-      masterSecret,
+    nextProviders[id] = applyProviderPatch(
+      userId,
+      id,
+      nextProviders[id],
+      rawEntry as Record<string, unknown>,
+      deps,
     );
-    nextProviders[id] = updated;
   }
 
   if (typeof obj.provider === "string" && isMeetingProviderId(obj.provider)) {
-    const id = obj.provider;
-    let apiBaseUrl = nextProviders[id].apiBaseUrl;
-    if (obj.apiBaseUrl !== undefined && id !== "local-cli") {
-      apiBaseUrl = assertSafeProviderBaseUrl(String(obj.apiBaseUrl ?? ""));
-    }
-    const model =
-      typeof obj.model === "string" ? obj.model.trim().slice(0, 128) : nextProviders[id].model;
-    nextProviders[id] = applyMeetingApiKeyUpdate(
-      { ...nextProviders[id], apiBaseUrl, model },
-      { apiKey: obj.apiKey, clearApiKey: obj.clearApiKey },
-      masterSecret,
+    nextProviders[obj.provider] = applyProviderPatch(
+      userId,
+      obj.provider,
+      nextProviders[obj.provider],
+      obj,
+      deps,
     );
   }
 
@@ -178,7 +252,7 @@ export function createMeetingsRouter(deps: MeetingsRouterDeps = {}): express.Rou
   router.put("/settings", (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     try {
-      const settings = updateSettingsFromBody(userIdOf(req), req.body, deps.masterSecret);
+      const settings = updateSettingsFromBody(userIdOf(req), req.body, deps);
       res.json({ settings });
     } catch (error) {
       sendError(res, error);
@@ -410,6 +484,8 @@ export function createMeetingsRouter(deps: MeetingsRouterDeps = {}): express.Rou
         internal.summary.mimeType,
         language,
         {
+          userId,
+          relayOptions: deps.relayOptions,
           fetchImpl: deps.fetchImpl,
           lookupFn: deps.lookupFn,
           masterSecret: deps.masterSecret,

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { RelayStationsOptions } from "../../accounts/relayStations.js";
 import { SqliteModelEndpointRepository } from "../../db/modelGatewayRepository.js";
 import { ModelEndpointService } from "../service.js";
 import { NativeProtocolModelAdapter } from "../providers/nativeProtocolAdapter.js";
@@ -12,6 +13,7 @@ export interface DirectModelChatFactoryOptions {
   database: DatabaseSync;
   lookup?: AddressLookup;
   getMasterSecret?: () => Buffer;
+  relayOptions?: RelayStationsOptions;
   now?: () => number;
 }
 
@@ -23,11 +25,13 @@ export function createDirectModelChatService(
   const endpointService = new ModelEndpointService({
     repository: endpointRepository,
     getMasterSecret: options.getMasterSecret,
+    relayOptions: options.relayOptions,
     now: options.now,
   });
   const resolver = new VaultEndpointResolver({
     repository: endpointRepository,
     getMasterSecret: options.getMasterSecret,
+    relayOptions: options.relayOptions,
     lookup: options.lookup,
   });
   const adapter = new OpenAICompatibleAdapter({

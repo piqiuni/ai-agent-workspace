@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS model_gateway_endpoints (
   revision INTEGER NOT NULL
     CHECK (revision >= 1),
   credential_revision INTEGER,
+  provider_account_id TEXT,
   models_json TEXT NOT NULL DEFAULT '[]',
   timeouts_json TEXT NOT NULL,
   created_at INTEGER NOT NULL,
@@ -55,4 +56,11 @@ CREATE TABLE IF NOT EXISTS model_gateway_credentials (
     ON DELETE CASCADE
 );
 `);
+
+  const columns = database
+    .prepare("PRAGMA table_info(model_gateway_endpoints)")
+    .all() as Array<{ name?: string }>;
+  if (!columns.some((col) => col.name === "provider_account_id")) {
+    database.exec("ALTER TABLE model_gateway_endpoints ADD COLUMN provider_account_id TEXT;");
+  }
 }

@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { loadSecret } from "../env.js";
 import {
   decryptModelCredential,
@@ -6,7 +11,7 @@ import {
   normalizeModelCredential,
   type ModelCredentialBinding,
 } from "./credentialCrypto.js";
-import { ModelGatewayError } from "./errors.js";
+import { ModelGatewayError, type ModelGatewayErrorCode } from "./errors.js";
 import {
   MODEL_ENDPOINT_PUBLIC_SCHEMA_VERSION,
   MODEL_ENDPOINT_SCHEMA_VERSION,
@@ -75,6 +80,7 @@ function cloneModels(models: readonly ModelDescriptor[]): ModelDescriptor[] {
 }
 
 function ownerView(endpoint: ModelEndpointRecord): ModelEndpointOwnerView {
+  const providerAccountId = endpoint.providerAccountId ?? null;
   return {
     id: endpoint.id,
     schemaVersion: MODEL_ENDPOINT_SCHEMA_VERSION,
@@ -83,9 +89,10 @@ function ownerView(endpoint: ModelEndpointRecord): ModelEndpointOwnerView {
     baseUrl: endpoint.baseUrl,
     networkClass: endpoint.networkClass,
     authMode: endpoint.authMode,
-    credentialConfigured: endpoint.credentialRevision !== null,
+    credentialConfigured: endpoint.credentialRevision !== null || Boolean(providerAccountId),
     credentialHint: endpoint.credentialHint,
     credentialRevision: endpoint.credentialRevision,
+    providerAccountId,
     revision: endpoint.revision,
     enabled: endpoint.enabled,
     models: cloneModels(endpoint.models),
@@ -103,7 +110,9 @@ function publicProjection(endpoint: ModelEndpointRecord): ModelEndpointPublicPro
     protocol: endpoint.protocol,
     available:
       endpoint.enabled &&
-      (endpoint.authMode === "none" || endpoint.credentialRevision !== null),
+      (endpoint.authMode === "none" ||
+        endpoint.credentialRevision !== null ||
+        Boolean(endpoint.providerAccountId)),
     models: cloneModels(endpoint.models),
   };
 }
@@ -115,6 +124,7 @@ function defaultEndpointId(): string {
 export class ModelEndpointService {
   private readonly repository: ModelEndpointRepository;
   private readonly getMasterSecret: () => Buffer;
+  private readonly relayOptions?: RelayStationsOptions;
   private readonly now: () => number;
   private readonly newEndpointId: () => string;
 
@@ -124,6 +134,7 @@ export class ModelEndpointService {
     }
     this.repository = options.repository;
     this.getMasterSecret = options.getMasterSecret ?? (() => loadSecret());
+    this.relayOptions = options.relayOptions;
     this.now = options.now ?? (() => Date.now());
     this.newEndpointId = options.newEndpointId ?? defaultEndpointId;
   }
@@ -173,6 +184,21 @@ export class ModelEndpointService {
     }
     const createdAt = this.timestamp();
     const hasCredential = normalized.credential !== undefined;
+    const providerAccountId = normalized.providerAccountId ?? null;
+    if (providerAccountId && hasCredential) {
+      throw new ModelGatewayError(
+        400,
+        "credential_present",
+        "Cannot combine providerAccountId with a manual credential",
+      );
+    }
+    if (providerAccountId && normalized.authMode === "none") {
+      throw new ModelGatewayError(
+        400,
+        "protocol_auth_mismatch",
+        "A linked provider account cannot use unauthenticated mode",
+      );
+    }
     if (normalized.authMode === "none" && hasCredential) {
       throw new ModelGatewayError(
         400,
@@ -180,8 +206,13 @@ export class ModelEndpointService {
         "An unauthenticated endpoint cannot store a credential",
       );
     }
-    const enabled = normalized.enabled ?? (normalized.authMode === "none" || hasCredential);
-    if (enabled && normalized.authMode !== "none" && !hasCredential) {
+    if (providerAccountId) {
+      this.resolveLinkedProviderAccount(normalizedUser, providerAccountId, canonical.baseUrl);
+    }
+    const enabled =
+      normalized.enabled ??
+      (normalized.authMode === "none" || hasCredential || Boolean(providerAccountId));
+    if (enabled && normalized.authMode !== "none" && !hasCredential && !providerAccountId) {
       throw new ModelGatewayError(
         409,
         "credential_required",
@@ -223,6 +254,7 @@ export class ModelEndpointService {
       revision: 1,
       credentialRevision: credential?.revision ?? null,
       credentialHint: credential?.hint ?? null,
+      providerAccountId,
       models: normalizeModelDescriptors(normalized.models),
       timeouts: normalizeTimeouts(normalized.timeouts),
       createdAt,
@@ -254,6 +286,23 @@ export class ModelEndpointService {
       const canonical = canonicalizeModelBaseUrl(nextBaseUrl, nextNetworkClass);
       assertProtocolAuthCompatibility(nextProtocol, nextAuthMode, nextNetworkClass);
       const hasCredential = current.credentialRevision !== null;
+      const currentProviderAccountId = current.providerAccountId ?? null;
+      const nextProviderAccountId =
+        patch.providerAccountId !== undefined ? patch.providerAccountId : currentProviderAccountId;
+      if (nextProviderAccountId && hasCredential) {
+        throw new ModelGatewayError(
+          409,
+          "credential_present",
+          "Clear the stored credential before linking a provider account",
+        );
+      }
+      if (nextProviderAccountId && nextAuthMode === "none") {
+        throw new ModelGatewayError(
+          409,
+          "protocol_auth_mismatch",
+          "Unlink the provider account before selecting unauthenticated mode",
+        );
+      }
       if (hasCredential && nextAuthMode === "none") {
         throw new ModelGatewayError(
           409,
@@ -271,8 +320,25 @@ export class ModelEndpointService {
           "Clear and replace the credential before changing protocol or authentication",
         );
       }
-      const nextEnabled = patch.enabled ?? current.enabled;
-      if (nextEnabled && nextAuthMode !== "none" && !hasCredential) {
+      if (
+        nextProviderAccountId &&
+        (patch.providerAccountId !== undefined ||
+          patch.baseUrl !== undefined ||
+          patch.networkClass !== undefined)
+      ) {
+        this.resolveLinkedProviderAccount(
+          normalizedUser,
+          nextProviderAccountId,
+          canonical.baseUrl,
+        );
+      }
+      const unlinking = Boolean(currentProviderAccountId) && patch.providerAccountId === null;
+      let nextEnabled = patch.enabled ?? current.enabled;
+      if (unlinking && patch.enabled === undefined && nextAuthMode !== "none" && !hasCredential) {
+        nextEnabled = false;
+      }
+      const hasAnyCredential = hasCredential || Boolean(nextProviderAccountId);
+      if (nextEnabled && nextAuthMode !== "none" && !hasAnyCredential) {
         throw new ModelGatewayError(
           409,
           "credential_required",
@@ -287,6 +353,7 @@ export class ModelEndpointService {
         networkClass: canonical.networkClass,
         authMode: nextAuthMode,
         enabled: nextEnabled,
+        providerAccountId: nextProviderAccountId,
         revision: current.revision + 1,
         models:
           patch.models !== undefined ? normalizeModelDescriptors(patch.models) : cloneModels(current.models),
@@ -311,6 +378,13 @@ export class ModelEndpointService {
     return this.repository.transaction(() => {
       const current = this.repository.getEndpoint(normalizedUser, normalizedEndpoint);
       if (!current) endpointNotFound();
+      if (current.providerAccountId) {
+        throw new ModelGatewayError(
+          409,
+          "provider_account_linked" as ModelGatewayErrorCode,
+          "Unlink the provider account before setting a manual credential",
+        );
+      }
       if (current.authMode === "none") {
         throw new ModelGatewayError(
           400,
@@ -442,6 +516,19 @@ export class ModelEndpointService {
     if (!endpoint) endpointNotFound();
     if (!endpoint.enabled) unavailable("Model endpoint is disabled");
     if (endpoint.authMode === "none") unavailable("Model endpoint does not use a credential");
+    if (endpoint.providerAccountId) {
+      const resolved = this.resolveLinkedProviderAccount(
+        normalizedUser,
+        endpoint.providerAccountId,
+        endpoint.baseUrl,
+      );
+      const plaintext = Buffer.from(resolved.apiKey, "utf8");
+      try {
+        return await operation(plaintext, ownerView(endpoint));
+      } finally {
+        plaintext.fill(0);
+      }
+    }
     const credential = this.repository.getCredential(normalizedUser, normalizedEndpoint);
     if (!credential || endpoint.credentialRevision === null) unavailable();
     if (credential.revision !== endpoint.credentialRevision) {
@@ -461,6 +548,38 @@ export class ModelEndpointService {
       plaintext?.fill(0);
       masterSecret.fill(0);
     }
+  }
+
+  private resolveLinkedProviderAccount(
+    userId: string,
+    providerAccountId: string,
+    canonicalBaseUrl: string,
+  ) {
+    let resolved;
+    try {
+      resolved = resolveRelayStationCredential(providerAccountId, {
+        ...this.relayOptions,
+        userId,
+        requiredScope: "chat",
+      });
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new ModelGatewayError(
+          error.status,
+          error.code as ModelGatewayErrorCode,
+          error.message,
+        );
+      }
+      throw error;
+    }
+    if (new URL(canonicalBaseUrl).origin !== new URL(resolved.station.baseUrl).origin) {
+      throw new ModelGatewayError(
+        400,
+        "network_policy_mismatch",
+        "Endpoint base URL origin must match the linked provider account origin",
+      );
+    }
+    return resolved;
   }
 
   private timestamp(): number {

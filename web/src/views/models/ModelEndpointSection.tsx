@@ -1,7 +1,8 @@
-import { Bot, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Bot, KeyRound, Plus, RefreshCw, Trash2, Unlink } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import type { RelayStationSummary } from '../../lib/api';
 import {
   modelGatewayApi,
   type ModelAuthMode,
@@ -29,8 +30,15 @@ function authKey(mode: ModelAuthMode): MessageKey {
   return 'models.endpoint.authNone';
 }
 
+function stationUrlForProtocol(station: RelayStationSummary, protocol: ModelProtocol): string {
+  if (protocol === 'anthropic-messages') return station.claudeUrl;
+  if (protocol === 'gemini-generate-content') return station.agyUrl;
+  return station.codexUrl;
+}
+
 interface ModelEndpointSectionProps {
   endpoints: ModelEndpoint[];
+  relayStations?: RelayStationSummary[];
   form: EndpointFormState;
   credentialDrafts: Record<string, string>;
   onFormChange: (next: EndpointFormState) => void;
@@ -42,6 +50,7 @@ interface ModelEndpointSectionProps {
 
 export function ModelEndpointSection({
   endpoints,
+  relayStations = [],
   form,
   credentialDrafts,
   onFormChange,
@@ -51,6 +60,10 @@ export function ModelEndpointSection({
   onNoticeKeyChange,
 }: ModelEndpointSectionProps) {
   const { t } = useT();
+  const chatStations = relayStations.filter(
+    (station) => !station.scopes || station.scopes.includes('chat'),
+  );
+  const stationById = new Map(relayStations.map((station) => [station.id, station]));
 
   return (
     <section className="models-view__panel">
@@ -61,6 +74,40 @@ export function ModelEndpointSection({
         </div>
         <p className="mg-muted">{t('models.endpoint.description')}</p>
         <div className="mg-form__grid">
+          <label>
+            <span>{t('models.endpoint.credentialSource')}</span>
+            <select
+              value={form.providerAccountId}
+              data-model-provider-account-select="true"
+              onChange={(event) => {
+                const accountId = event.target.value;
+                if (!accountId) {
+                  onFormChange({ ...form, providerAccountId: '' });
+                  return;
+                }
+                const station = stationById.get(accountId);
+                if (!station) return;
+                onFormChange({
+                  ...form,
+                  providerAccountId: station.id,
+                  displayName: form.displayName || station.name,
+                  baseUrl: stationUrlForProtocol(station, form.protocol),
+                  networkClass: station.networkClass ?? 'public-https',
+                  authMode: requiredAuthForProtocol(form.protocol),
+                  credential: '',
+                  modelId:
+                    form.modelId || station.defaultModel || station.discoveredModels[0] || '',
+                });
+              }}
+            >
+              <option value="">{t('models.endpoint.sourceManual')}</option>
+              {chatStations.map((station) => (
+                <option key={station.id} value={station.id}>
+                  {station.name} ({station.maskedApiKey})
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             <span>{t('models.endpoint.name')}</span>
             <input
@@ -87,11 +134,19 @@ export function ModelEndpointSection({
               onChange={(event) => {
                 const protocol = event.target.value as ModelProtocol;
                 const required = requiredAuthForProtocol(protocol);
+                const linkedStation = form.providerAccountId
+                  ? stationById.get(form.providerAccountId)
+                  : undefined;
                 onFormChange({
                   ...form,
                   protocol,
+                  ...(linkedStation
+                    ? { baseUrl: stationUrlForProtocol(linkedStation, protocol) }
+                    : {}),
                   authMode:
-                    form.authMode === 'none' && form.networkClass !== 'public-https'
+                    !form.providerAccountId &&
+                    form.authMode === 'none' &&
+                    form.networkClass !== 'public-https'
                       ? 'none'
                       : required,
                 });
@@ -136,6 +191,7 @@ export function ModelEndpointSection({
             <span>{t('models.endpoint.auth')}</span>
             <select
               value={form.authMode}
+              disabled={Boolean(form.providerAccountId)}
               onChange={(event) =>
                 onFormChange({
                   ...form,
@@ -143,7 +199,10 @@ export function ModelEndpointSection({
                 })
               }
             >
-              <option value="none" disabled={form.networkClass === 'public-https'}>
+              <option
+                value="none"
+                disabled={form.networkClass === 'public-https' || Boolean(form.providerAccountId)}
+              >
                 {t('models.endpoint.authNone')}
               </option>
               <option value={requiredAuthForProtocol(form.protocol)}>
@@ -161,7 +220,7 @@ export function ModelEndpointSection({
               onChange={(event) => onFormChange({ ...form, modelId: event.target.value })}
             />
           </label>
-          {form.authMode !== 'none' ? (
+          {form.authMode !== 'none' && !form.providerAccountId ? (
             <label>
               <span>{t('models.endpoint.apiKey')}</span>
               <input
@@ -173,6 +232,9 @@ export function ModelEndpointSection({
                 onChange={(event) => onFormChange({ ...form, credential: event.target.value })}
               />
             </label>
+          ) : null}
+          {form.providerAccountId ? (
+            <span className="mg-muted">{t('models.endpoint.linkedFormNote')}</span>
           ) : null}
         </div>
         <div className="mg-form__foot">
@@ -200,14 +262,22 @@ export function ModelEndpointSection({
                 <span>{t(protocolKey(endpoint.protocol))}</span>
                 <span>{t(networkKey(endpoint.networkClass))}</span>
                 <span>{t(authKey(endpoint.authMode))}</span>
-                <span>
-                  {t(
-                    endpoint.credentialConfigured
-                      ? 'models.endpoint.credentialConfigured'
-                      : 'models.endpoint.credentialMissing',
-                  )}
-                  {endpoint.credentialHint ? ` ${endpoint.credentialHint}` : ''}
-                </span>
+                {endpoint.providerAccountId ? (
+                  <span className="mg-badge" data-model-linked-account={endpoint.providerAccountId}>
+                    {t('models.endpoint.linkedAccount', {
+                      name: stationById.get(endpoint.providerAccountId)?.name ?? endpoint.providerAccountId,
+                    })}
+                  </span>
+                ) : (
+                  <span>
+                    {t(
+                      endpoint.credentialConfigured
+                        ? 'models.endpoint.credentialConfigured'
+                        : 'models.endpoint.credentialMissing',
+                    )}
+                    {endpoint.credentialHint ? ` ${endpoint.credentialHint}` : ''}
+                  </span>
+                )}
               </div>
               <div className="mg-models">
                 <strong>{t('models.endpoint.models')}</strong>
@@ -220,50 +290,73 @@ export function ModelEndpointSection({
                 )}
               </div>
               <div className="mg-key-row">
-                {endpoint.authMode !== 'none' ? (
-                  <>
-                    <input
-                      type="password"
-                      value={credentialDrafts[endpoint.id] ?? ''}
-                      placeholder={t('models.endpoint.rotatePlaceholder')}
-                      onChange={(event) => onCredentialChange(endpoint.id, event.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="button"
-                      disabled={!(credentialDrafts[endpoint.id] ?? '').trim()}
-                      onClick={() =>
-                        void onAction(async () => {
-                          await modelGatewayApi.rotateCredential(
-                            endpoint.id,
-                            endpoint.credentialRevision,
-                            credentialDrafts[endpoint.id] ?? '',
-                          );
-                          onCredentialChange(endpoint.id, '');
-                        })
-                      }
-                    >
-                      <KeyRound size={14} aria-hidden="true" />
-                      {t('models.endpoint.rotate')}
-                    </button>
-                  </>
-                ) : null}
-                {endpoint.credentialConfigured && endpoint.credentialRevision ? (
+                {endpoint.providerAccountId ? (
                   <button
                     type="button"
                     className="button"
+                    data-model-unlink-btn={endpoint.id}
                     onClick={() =>
-                      void onAction(() =>
-                        modelGatewayApi.clearCredential(
-                          endpoint.id,
-                          endpoint.credentialRevision!,
-                        ),
+                      void onAction(
+                        () =>
+                          modelGatewayApi.updateEndpoint(endpoint.id, {
+                            expectedRevision: endpoint.revision,
+                            providerAccountId: null,
+                          }),
+                        'models.endpoint.unlinked',
                       )
                     }
                   >
-                    {t('models.endpoint.clearCredential')}
+                    <Unlink size={14} aria-hidden="true" />
+                    {t('models.endpoint.unlink')}
                   </button>
-                ) : null}
+                ) : (
+                  <>
+                    {endpoint.authMode !== 'none' ? (
+                      <>
+                        <input
+                          type="password"
+                          value={credentialDrafts[endpoint.id] ?? ''}
+                          placeholder={t('models.endpoint.rotatePlaceholder')}
+                          onChange={(event) => onCredentialChange(endpoint.id, event.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={!(credentialDrafts[endpoint.id] ?? '').trim()}
+                          onClick={() =>
+                            void onAction(async () => {
+                              await modelGatewayApi.rotateCredential(
+                                endpoint.id,
+                                endpoint.credentialRevision,
+                                credentialDrafts[endpoint.id] ?? '',
+                              );
+                              onCredentialChange(endpoint.id, '');
+                            })
+                          }
+                        >
+                          <KeyRound size={14} aria-hidden="true" />
+                          {t('models.endpoint.rotate')}
+                        </button>
+                      </>
+                    ) : null}
+                    {endpoint.credentialConfigured && endpoint.credentialRevision ? (
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() =>
+                          void onAction(() =>
+                            modelGatewayApi.clearCredential(
+                              endpoint.id,
+                              endpoint.credentialRevision!,
+                            ),
+                          )
+                        }
+                      >
+                        {t('models.endpoint.clearCredential')}
+                      </button>
+                    ) : null}
+                  </>
+                )}
               </div>
               <div className="mg-card__actions">
                 <button

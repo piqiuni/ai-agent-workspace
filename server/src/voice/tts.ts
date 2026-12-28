@@ -1,3 +1,8 @@
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../accounts/relayStations.js";
+import { ProviderAccountError } from "../accounts/types.js";
 import { redactVoiceSecret } from "./crypto.js";
 import { getUserVoiceDuplexSettingsStored } from "./duplexConfig.js";
 import {
@@ -37,6 +42,7 @@ const MIME_BY_FORMAT: Record<VoiceTtsFormat, string> = {
 export interface VoiceTtsDeps {
   fetchImpl?: typeof fetch;
   lookupFn?: TtsDnsLookupFn;
+  relayOptions?: RelayStationsOptions;
   timeoutMs?: number;
   maxAudioBytes?: number;
   signal?: AbortSignal;
@@ -185,8 +191,40 @@ export async function synthesizeVoiceSpeech(
     };
   }
 
+  let targetBaseUrl = settings.ttsApiBaseUrl;
+  let effectiveApiKey = settings.ttsApiKey.trim();
+  if (settings.ttsProviderAccountId) {
+    let resolved;
+    try {
+      resolved = resolveRelayStationCredential(settings.ttsProviderAccountId, {
+        ...deps.relayOptions,
+        userId,
+        requiredScope: "audio",
+      });
+    } catch (error) {
+      if (error instanceof ProviderAccountError) {
+        throw new VoiceError(error.status, error.code, error.message, settings.ttsFallbackToBrowser);
+      }
+      throw error;
+    }
+    const candidate = assertSafeTtsBaseUrl(
+      settings.ttsApiBaseUrl || resolved.station.codexUrl,
+      settings.ttsAllowLoopbackEndpoint,
+    );
+    if (candidate.origin !== new URL(resolved.station.codexUrl).origin) {
+      throw new VoiceError(
+        400,
+        "origin_mismatch",
+        "ttsApiBaseUrl origin does not match the linked provider account origin",
+        false,
+      );
+    }
+    targetBaseUrl = resolved.station.codexUrl;
+    effectiveApiKey = resolved.apiKey.trim();
+  }
+
   const baseUrl = assertSafeTtsBaseUrl(
-    settings.ttsApiBaseUrl,
+    targetBaseUrl,
     settings.ttsAllowLoopbackEndpoint,
   );
   await assertResolvedTtsAddresses(
@@ -196,7 +234,7 @@ export async function synthesizeVoiceSpeech(
   );
 
   const isLoopback = isVoiceLoopbackHostname(baseUrl.hostname);
-  if (!settings.ttsApiKey.trim() && !isLoopback) {
+  if (!effectiveApiKey && !isLoopback) {
     throw new VoiceError(
       400,
       "missing_tts_api_key",
@@ -210,8 +248,8 @@ export async function synthesizeVoiceSpeech(
     "content-type": "application/json",
     accept: MIME_BY_FORMAT[format],
   };
-  if (settings.ttsApiKey.trim()) {
-    headers.authorization = `Bearer ${settings.ttsApiKey.trim()}`;
+  if (effectiveApiKey) {
+    headers.authorization = `Bearer ${effectiveApiKey}`;
   }
 
   const fetchFn = deps.fetchImpl ?? fetch;
@@ -239,7 +277,7 @@ export async function synthesizeVoiceSpeech(
       isAbort ? "tts_timeout" : "tts_upstream_error",
       redactVoiceSecret(
         isAbort ? "TTS upstream request timed out" : (error instanceof Error ? error.message : "TTS request failed"),
-        settings.ttsApiKey,
+        effectiveApiKey,
       ),
       settings.ttsFallbackToBrowser,
     );
@@ -256,7 +294,7 @@ export async function synthesizeVoiceSpeech(
 
   if (!response.ok) {
     const rawDetail = (await response.text().catch(() => "")).slice(0, 300);
-    const safeDetail = redactVoiceSecret(rawDetail || response.statusText, settings.ttsApiKey);
+    const safeDetail = redactVoiceSecret(rawDetail || response.statusText, effectiveApiKey);
     throw new VoiceError(
       502,
       "tts_api_failed",

@@ -70,6 +70,7 @@ export interface MeetingProviderSettingsStored {
   model: string;
   apiKeyEnc: string | null;
   apiKeyHint: string | null;
+  providerAccountId: string | null;
 }
 
 export interface MeetingProviderSettingsPublic {
@@ -78,6 +79,7 @@ export interface MeetingProviderSettingsPublic {
   model: string;
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
+  providerAccountId: string | null;
 }
 
 export interface MeetingsSettingsStored {

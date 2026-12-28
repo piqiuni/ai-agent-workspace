@@ -1,9 +1,14 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import net from "node:net";
+import {
+  resolveRelayStationCredential,
+  type RelayStationsOptions,
+} from "../../accounts/relayStations.js";
+import { ProviderAccountError } from "../../accounts/types.js";
 import { loadSecret } from "../../env.js";
 import type { SqliteModelEndpointRepository } from "../../db/modelGatewayRepository.js";
 import { decryptModelCredential } from "../credentialCrypto.js";
-import { ModelGatewayError } from "../errors.js";
+import { ModelGatewayError, type ModelGatewayErrorCode } from "../errors.js";
 import type { OpenAICompatibleEndpointLease } from "../providers/openaiCompatibleTypes.js";
 import type { ModelNetworkClass } from "../types.js";
 import { assertResolvedAddressesForNetworkClass } from "../urlPolicy.js";
@@ -16,6 +21,7 @@ export type AddressLookup = (
 export interface VaultEndpointResolverOptions {
   repository: SqliteModelEndpointRepository;
   getMasterSecret?: () => Buffer;
+  relayOptions?: RelayStationsOptions;
   lookup?: AddressLookup;
 }
 
@@ -117,11 +123,13 @@ async function lookupWithinBound(
 export class VaultEndpointResolver {
   private readonly repository: SqliteModelEndpointRepository;
   private readonly getMasterSecret: () => Buffer;
+  private readonly relayOptions?: RelayStationsOptions;
   private readonly lookup: AddressLookup;
 
   constructor(options: VaultEndpointResolverOptions) {
     this.repository = options.repository;
     this.getMasterSecret = options.getMasterSecret ?? (() => loadSecret());
+    this.relayOptions = options.relayOptions;
     this.lookup = options.lookup ?? defaultLookup;
   }
 
@@ -146,37 +154,61 @@ export class VaultEndpointResolver {
     let credential: Buffer | null = null;
     let masterSecret: Buffer | null = null;
     if (endpoint.authMode !== "none") {
-      const stored = this.repository.getCredential(request.userId, endpoint.id);
-      if (!stored || endpoint.credentialRevision === null) {
-        unavailable("Model credential is unavailable");
-      }
-      if (stored.revision !== endpoint.credentialRevision) {
-        throw new ModelGatewayError(500, "credential_corrupt", "Model credential is corrupt");
-      }
-      try {
-        masterSecret = Buffer.from(this.getMasterSecret());
-      } catch {
-        unavailable("Model credential storage is unavailable");
-      }
-      if (masterSecret.byteLength < 32) {
-        masterSecret.fill(0);
-        unavailable("Model credential storage is unavailable");
-      }
-      try {
-        credential = decryptModelCredential(
-          stored.envelope,
-          {
+      if (endpoint.providerAccountId) {
+        let resolved;
+        try {
+          resolved = resolveRelayStationCredential(endpoint.providerAccountId, {
+            ...this.relayOptions,
             userId: request.userId,
-            endpointId: endpoint.id,
-            credentialRevision: stored.revision,
-          },
-          masterSecret,
-        );
-      } catch {
-        masterSecret.fill(0);
-        throw new ModelGatewayError(500, "credential_corrupt", "Model credential is corrupt");
-      } finally {
-        masterSecret.fill(0);
+            requiredScope: "chat",
+          });
+        } catch (error) {
+          if (error instanceof ProviderAccountError) {
+            throw new ModelGatewayError(
+              error.status,
+              error.code as ModelGatewayErrorCode,
+              error.message,
+            );
+          }
+          throw error;
+        }
+        if (url.origin !== new URL(resolved.station.baseUrl).origin) {
+          throw policyMismatch();
+        }
+        credential = Buffer.from(resolved.apiKey, "utf8");
+      } else {
+        const stored = this.repository.getCredential(request.userId, endpoint.id);
+        if (!stored || endpoint.credentialRevision === null) {
+          unavailable("Model credential is unavailable");
+        }
+        if (stored.revision !== endpoint.credentialRevision) {
+          throw new ModelGatewayError(500, "credential_corrupt", "Model credential is corrupt");
+        }
+        try {
+          masterSecret = Buffer.from(this.getMasterSecret());
+        } catch {
+          unavailable("Model credential storage is unavailable");
+        }
+        if (masterSecret.byteLength < 32) {
+          masterSecret.fill(0);
+          unavailable("Model credential storage is unavailable");
+        }
+        try {
+          credential = decryptModelCredential(
+            stored.envelope,
+            {
+              userId: request.userId,
+              endpointId: endpoint.id,
+              credentialRevision: stored.revision,
+            },
+            masterSecret,
+          );
+        } catch {
+          masterSecret.fill(0);
+          throw new ModelGatewayError(500, "credential_corrupt", "Model credential is corrupt");
+        } finally {
+          masterSecret.fill(0);
+        }
       }
     }
 
