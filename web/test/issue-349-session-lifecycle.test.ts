@@ -170,7 +170,8 @@ test('#349 external footer branches with disclosed context and bounded failure a
   );
   assert.match(markup, /Branch to new conversation/);
   assert.match(markup, /Copies recent user and assistant text only/);
-  assert.match(markup, /codex · gpt-5/);
+  // #625 deduplicates the repeated provider/model string from ExternalBusyFooter.
+  assert.doesNotMatch(markup, /codex · gpt-5/);
   assert.doesNotMatch(markup, /Copy context/);
 
   const timeoutMarkup = renderToStaticMarkup(

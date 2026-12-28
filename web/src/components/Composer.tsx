@@ -516,11 +516,7 @@ function ScopedComposer({
       </div>
       <ComposerPickers pickers={pickers} cwd={cwd} />
       <InputReusePopover userId={userId ?? null} currentText={textRef.current} open={reuseOpen} onClose={() => setReuseOpen(false)} onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }} />
-      <PromptTemplatesPopover
-        templates={activeTemplates} provider={currentProvider} open={templatesOpen}
-        onClose={() => setTemplatesOpen(false)}
-        onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }}
-      />
+      <PromptTemplatesPopover templates={activeTemplates} provider={currentProvider} open={templatesOpen} onClose={() => setTemplatesOpen(false)} onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }} />
 
       {hasSession ? (
         <HandoffNoticeBanner
@@ -532,20 +528,8 @@ function ScopedComposer({
       ) : null}
 
       <div className="composer">
-        <ComposerImageFileInput
-          inputRef={fileInputRef}
-          accept={composerImageAccept(targetProvider)}
-          disabled={!imageInputAllowed || disabled || sendingBlocked}
-          onChange={(event) => void attach(event.target.files)}
-        />
-        <ComposerMentionChipBar
-          citations={pickers.citations}
-          workspaceMentions={pickers.workspaceMentions ?? []}
-          automationChips={pickers.automationChips ?? []}
-          onRemoveCitation={pickers.removeCitation}
-          onRemoveWorkspaceMention={pickers.removeWorkspaceMention}
-          onRemoveAutomationChip={pickers.removeAutomationChip}
-        />
+        <ComposerImageFileInput inputRef={fileInputRef} accept={composerImageAccept(targetProvider)} disabled={!imageInputAllowed || disabled || sendingBlocked} onChange={(event) => void attach(event.target.files)} />
+        <ComposerMentionChipBar citations={pickers.citations} workspaceMentions={pickers.workspaceMentions ?? []} automationChips={pickers.automationChips ?? []} onRemoveCitation={pickers.removeCitation} onRemoveWorkspaceMention={pickers.removeWorkspaceMention} onRemoveAutomationChip={pickers.removeAutomationChip} />
         <textarea
           ref={inputRef}
           className="composer-input"
@@ -588,69 +572,25 @@ function ScopedComposer({
           <ComposerVoiceTrigger state={voice.state} disabled={disabled} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
           <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
           {onTriggerBtw ? (
-            <button
-              type="button"
-              className="composer-btw-btn"
-              data-testid="composer-btw-trigger"
-              disabled={!hasSession}
-              aria-label={t('composer.btw.aria')}
-              title={t('composer.btw.title')}
-              onClick={() => onTriggerBtw('')}
-            >
-              {t('composer.btw.trigger')}
-            </button>
+            <button type="button" className="composer-btw-btn" data-testid="composer-btw-trigger" disabled={!hasSession} aria-label={t('composer.btw.aria')} title={t('composer.btw.title')} onClick={() => onTriggerBtw('')}>{t('composer.btw.trigger')}</button>
           ) : null}
           </div>
           <span className="composer-actions">
             <ComposerContextIndicator usage={isCrossAgentHandoff ? null : usage} model={menus.resolvedModelId} provider={targetProvider} />
             {running ? (
               <>
-                <IconButton
-                  icon={CircleStop}
-                  label={t('composer.aria.interrupt')}
-                  variant="danger"
-                  disabled={!canInterrupt || busy}
-                  onClick={() => setConfirmInterrupt(true)}
-                />
+                <IconButton icon={CircleStop} label={t('composer.aria.interrupt')} variant="danger" disabled={!canInterrupt || busy} onClick={() => setConfirmInterrupt(true)} />
                 {isAgy || isClaude || isCrossAgentHandoff ? (
-                  <IconButton
-                    icon={Send}
-                    label={t('composer.aria.waitTurn')}
-                    variant="accent"
-                    disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
-                    onClick={() => void send()}
-                  />
+                  <IconButton icon={Send} label={t('composer.aria.waitTurn')} variant="accent" disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))} onClick={() => void send()} />
                 ) : (
-                  <IconButton
-                    icon={Send}
-                    label={t('composer.aria.queueMessage')}
-                    variant="accent"
-                    disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
-                    onClick={queue}
-                  />
+                  <IconButton icon={Send} label={t('composer.aria.queueMessage')} variant="accent" disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))} onClick={queue} />
                 )}
               </>
             ) : (
-              <IconButton
-                icon={Send}
-                label={t('composer.aria.sendMessage')}
-                variant="accent"
-                disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))}
-                onClick={() => void send()}
-              />
+              <IconButton icon={Send} label={t('composer.aria.sendMessage')} variant="accent" disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))} onClick={() => void send()} />
             )}
           </span>
-          <ComposerMenus
-            menus={menus}
-            sessionModel={isCrossAgentHandoff ? null : sessionModel}
-            sessionEffort={isCrossAgentHandoff ? null : sessionEffort}
-            providerGroups={providerGroups}
-            activeProvider={targetProvider}
-            onSelectProviderModel={(nextProvider, entry) => {
-              menus.applyProviderSelection(nextProvider, entry);
-              if (nextProvider !== targetProvider) setTargetProvider(nextProvider);
-            }}
-          />
+          <ComposerMenus menus={menus} sessionModel={isCrossAgentHandoff ? null : sessionModel} sessionEffort={isCrossAgentHandoff ? null : sessionEffort} providerGroups={providerGroups} activeProvider={targetProvider} onSelectProviderModel={(nextProvider, entry) => { menus.applyProviderSelection(nextProvider, entry); if (nextProvider !== targetProvider) setTargetProvider(nextProvider); }} />
         </div>
       </div>
       </div>
