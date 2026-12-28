@@ -160,6 +160,55 @@ export interface ProviderAccountsSnapshot {
 }
 
 export type RelayTargetId = 'codex' | 'claude-code' | 'agy';
+export type RelayStationKind = 'relay' | 'official' | 'local';
+export type RelayStationAdapter = 'generic' | 'newapi' | 'sub2api' | 'litellm';
+export type RelayNetworkClass = 'loopback' | 'owner-private' | 'public-https';
+export type RelayScopeId = 'cli' | 'chat' | 'image' | 'audio' | 'usage-read';
+
+export interface RelayImportSourceSummary {
+  sourceType: string;
+  originLabel: string;
+  candidateId: string;
+  importedAt: number;
+  lastSyncedAt: number | null;
+}
+
+export type LocalCliSourceType =
+  | 'codex-config'
+  | 'codex-auth'
+  | 'codex-oauth'
+  | 'claude-settings'
+  | 'claude-oauth'
+  | 'env';
+
+export type LocalCliNonImportableReason =
+  | 'oauth_cli_only'
+  | 'missing_api_key'
+  | 'missing_base_url'
+  | 'invalid_url';
+
+export interface LocalCliCandidateDto {
+  candidateId: string;
+  sourceType: LocalCliSourceType;
+  configOriginLabel: string;
+  label: string;
+  kind: RelayStationKind;
+  baseUrl: string | null;
+  networkClass: RelayNetworkClass | null;
+  wireApi: CodexWireApi;
+  claudeAuthField: ClaudeAuthEnvField;
+  defaultModel: string | null;
+  targets: RelayTargetId[];
+  maskedKeyHint: string | null;
+  importable: boolean;
+  nonImportableReason: LocalCliNonImportableReason | null;
+  alreadyImportedStationId: string | null;
+  keyDriftedFromImported: boolean;
+}
+
+export interface LocalCliDiscoveryResponse {
+  candidates: LocalCliCandidateDto[];
+}
 
 export interface RelayStationSummary {
   id: string;
@@ -180,6 +229,13 @@ export interface RelayStationSummary {
   lastTestError: string | null;
   syncedModelGateway: boolean;
   syncedRelayQuota: boolean;
+  kind?: RelayStationKind;
+  adapter?: RelayStationAdapter;
+  networkClass?: RelayNetworkClass;
+  scopes?: RelayScopeId[];
+  credentialRevision?: number;
+  encryptedAtRest?: boolean;
+  importSource?: RelayImportSourceSummary | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -207,6 +263,10 @@ export interface CreateRelayStationInput {
   wireApi?: CodexWireApi;
   claudeAuthField?: ClaudeAuthEnvField;
   targets?: RelayTargetId[];
+  kind?: RelayStationKind;
+  adapter?: RelayStationAdapter;
+  networkClass?: RelayNetworkClass;
+  scopes?: RelayScopeId[];
 }
 
 export interface UpdateRelayStationInput {
@@ -217,6 +277,10 @@ export interface UpdateRelayStationInput {
   wireApi?: CodexWireApi;
   claudeAuthField?: ClaudeAuthEnvField;
   targets?: RelayTargetId[];
+  kind?: RelayStationKind;
+  adapter?: RelayStationAdapter;
+  networkClass?: RelayNetworkClass;
+  scopes?: RelayScopeId[];
 }
 
 export const providerAccountsApi = {
@@ -386,6 +450,18 @@ export const providerAccountsApi = {
   disableAgyRelay: () =>
     request<{ ok: boolean } & RelayStationsListResponse>(
       '/provider-accounts/relays/agy/disable',
+      jsonBody({}),
+    ),
+  discoverLocalCliProviders: () =>
+    request<LocalCliDiscoveryResponse>('/provider-accounts/relays/discover-local'),
+  importLocalCliProvider: (candidateId: string) =>
+    request<{ station: RelayStationSummary } & RelayStationsListResponse>(
+      '/provider-accounts/relays/import-local',
+      jsonBody({ candidateId }),
+    ),
+  resyncLocalCliProvider: (stationId: string) =>
+    request<{ station: RelayStationSummary } & RelayStationsListResponse>(
+      `/provider-accounts/relays/${encodeURIComponent(stationId)}/resync-local`,
       jsonBody({}),
     ),
 };

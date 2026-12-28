@@ -320,6 +320,80 @@
   color: var(--text-soft);
 }
 
+.accounts-discovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.accounts-discovery-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.accounts-discovery-card__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.accounts-discovery-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.accounts-discovery-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.accounts-discovery-item.is-imported {
+  border-color: var(--ok-border);
+  background: color-mix(in srgb, var(--ok-surface) 35%, var(--surface));
+}
+
+.accounts-discovery-item.is-disabled {
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+}
+
+.accounts-discovery-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.accounts-discovery-item__actions {
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.account-relay-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
 @container accounts (max-width: 750px) {
   .accounts-grid {
     grid-template-columns: minmax(0, 1fr);

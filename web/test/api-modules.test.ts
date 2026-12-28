@@ -277,6 +277,7 @@ const EXPECTED_METHODS = [
   'updateAutoSwitchConfig', 'checkAutoSwitchNow',
   'listRelayStations', 'createRelayStation', 'updateRelayStation', 'deleteRelayStation',
   'applyRelayStation', 'discoverRelayModels', 'disableAgyRelay',
+  'discoverLocalCliProviders', 'importLocalCliProvider', 'resyncLocalCliProvider',
   'schedules', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'runScheduleNow', 'scheduleRuns', 'codexAutomations', 'importCodexAutomations',
   'quickWindowBootstrap', 'quickWindowSettings', 'updateQuickWindowSettings', 'createQuickWindowSession',
   'quickWindowHistory', 'promoteQuickWindowHistory', 'deleteQuickWindowHistory', 'pruneQuickWindowHistory',
