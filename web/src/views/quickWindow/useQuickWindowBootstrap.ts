@@ -160,7 +160,7 @@ export function useQuickWindowBootstrap({
 
   useEffect(() => {
     if (!historyOpen) {
-      setProjectSessions([]);
+      setProjectSessions((prev) => (prev.length === 0 ? prev : []));
       setProjectSessionsTotal(0);
       return;
     }

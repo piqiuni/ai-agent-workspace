@@ -104,12 +104,20 @@ pub(crate) fn set_webview_memory_target<R: Runtime>(win: &WebviewWindow<R>, low:
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn set_webview_memory_target<R: Runtime>(_win: &WebviewWindow<R>, _low: bool) {}
 
-/// Hide the WebView2 controller and request suspension so a hidden Quick Window stops burning RAM/CPU.
+/// Hide the WebView2 controller and request suspension only if the hide sequence is still current
+/// on the UI thread, closing the race with a concurrent hotkey show().
 #[cfg(target_os = "windows")]
-pub(crate) fn try_suspend_webview<R: Runtime>(win: &WebviewWindow<R>) {
+pub(crate) fn try_suspend_webview_if_current<R: Runtime>(
+    win: &WebviewWindow<R>,
+    state: Arc<HiddenSuspendState>,
+    expected_seq: u64,
+) {
     use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
     use windows_core::Interface;
     let result = win.with_webview(move |wv| unsafe {
+        if !state.should_suspend(expected_seq) {
+            return;
+        }
         let controller = wv.controller();
         let _ = controller.SetIsVisible(false);
         if let Ok(core) = controller.CoreWebView2() {
@@ -125,7 +133,11 @@ pub(crate) fn try_suspend_webview<R: Runtime>(win: &WebviewWindow<R>) {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn try_suspend_webview<R: Runtime>(_win: &WebviewWindow<R>) {}
+pub(crate) fn try_suspend_webview_if_current<R: Runtime>(
+    _win: &WebviewWindow<R>,
+    _state: Arc<HiddenSuspendState>,
+    _expected_seq: u64,
+) {}
 
 /// Restore WebView2 visibility and resume rendering before showing a suspended window.
 #[cfg(target_os = "windows")]
@@ -192,7 +204,7 @@ pub(crate) fn on_quick_window_hidden<R: Runtime>(
             return;
         };
         if !target.is_visible().unwrap_or(true) {
-            try_suspend_webview(&target);
+            try_suspend_webview_if_current(&target, state_clone, seq);
         }
     });
 }

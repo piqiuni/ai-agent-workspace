@@ -83,7 +83,6 @@ export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
   const tabsRef = useRef<QuickWindowTab[]>(tabs);
   tabsRef.current = tabs;
   const activeTabIdRef = useRef<string>(activeTabId);
-  activeTabIdRef.current = activeTabId;
   const [structure, setStructure] = useState<TurnView[]>([]);
 
   const getStore = useCallback((tabId: string): TranscriptStore => {
@@ -99,6 +98,7 @@ export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
     tabs.find((tab) => tab.id === activeTabId) ??
     tabs[0] ??
     createQuickWindowTab(initialDefaults);
+  activeTabIdRef.current = activeTab.id;
   const activeStore = getStore(activeTab.id);
 
   useEffect(() => {
