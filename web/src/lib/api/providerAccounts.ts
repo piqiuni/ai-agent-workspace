@@ -1,4 +1,44 @@
 import { jsonBody, request } from './core';
+import {
+  providerRelayOpsApi,
+  type CliWritebackApplyResponse,
+  type CliWritebackBackupFileMeta,
+  type CliWritebackBackupMeta,
+  type CliWritebackDiffFile,
+  type CliWritebackFileKey,
+  type CliWritebackPreviewResponse,
+  type CliWritebackRollbackResponse,
+  type NewApiCredentialTier,
+  type NewApiErrorCode,
+  type NewApiOverviewResponse,
+  type NewApiPricingModel,
+  type NewApiPricingResponse,
+  type NewApiTokensResponse,
+  type NewApiTokenSummary,
+  type NewApiUnitAssumption,
+  type RelayBoundNewApiTokenSummary,
+  type RelayListUpdateResponse,
+} from './providerRelayOps';
+
+export type {
+  CliWritebackApplyResponse,
+  CliWritebackBackupFileMeta,
+  CliWritebackBackupMeta,
+  CliWritebackDiffFile,
+  CliWritebackFileKey,
+  CliWritebackPreviewResponse,
+  CliWritebackRollbackResponse,
+  NewApiCredentialTier,
+  NewApiErrorCode,
+  NewApiOverviewResponse,
+  NewApiPricingModel,
+  NewApiPricingResponse,
+  NewApiTokensResponse,
+  NewApiTokenSummary,
+  NewApiUnitAssumption,
+  RelayBoundNewApiTokenSummary,
+  RelayListUpdateResponse,
+};
 
 export type AgyQuotaGroupId = 'gemini' | 'claude-gpt';
 
@@ -235,6 +275,11 @@ export interface RelayStationSummary {
   scopes?: RelayScopeId[];
   credentialRevision?: number;
   encryptedAtRest?: boolean;
+  managementConfigured?: boolean;
+  managementUserId?: string | null;
+  maskedManagementToken?: string | null;
+  managementCredentialRevision?: number;
+  boundNewApiToken?: RelayBoundNewApiTokenSummary | null;
   importSource?: RelayImportSourceSummary | null;
   createdAt: number;
   updatedAt: number;
@@ -464,4 +509,5 @@ export const providerAccountsApi = {
       `/provider-accounts/relays/${encodeURIComponent(stationId)}/resync-local`,
       jsonBody({}),
     ),
+  ...providerRelayOpsApi,
 };

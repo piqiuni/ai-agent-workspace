@@ -69,6 +69,7 @@ import { ProviderAccountError, type ProviderAccountsSnapshot } from "../accounts
 import { responseAbortSignal } from "../httpAbort.js";
 import { isDirectLoopbackRequest } from "./modelGateway.js";
 import { createProviderAccountsDiscoveryRouter } from "./providerAccountsDiscovery.js";
+import { createProviderAccountsRelayOpsRouter } from "./providerAccountsRelayOps.js";
 
 export interface ExtendedProviderAccountsSnapshot extends Omit<ProviderAccountsSnapshot, "codex"> {
   codex: ExtendedCodexAccountsOverview;
@@ -613,6 +614,13 @@ export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = 
     createProviderAccountsDiscoveryRouter({
       relayOptions: baseRelayOpts,
       discoveryOptions: deps.discoveryOptions,
+    }),
+  );
+  router.use(
+    createProviderAccountsRelayOpsRouter({
+      relayOptions: baseRelayOpts,
+      codexOptions: deps.codexOptions,
+      claudeOptions: deps.claudeOptions,
     }),
   );
 

@@ -57,6 +57,13 @@ export interface RelayImportSourceInternal extends RelayImportSourceSummary {
   keyFingerprint: string;
 }
 
+export interface RelayBoundNewApiTokenSummary {
+  tokenId: string;
+  name: string;
+  group: string | null;
+  boundAt: number;
+}
+
 export interface RelayStationSummary {
   id: string;
   name: string;
@@ -82,6 +89,11 @@ export interface RelayStationSummary {
   scopes: RelayScopeId[];
   credentialRevision: number;
   encryptedAtRest: boolean;
+  managementConfigured: boolean;
+  managementUserId: string | null;
+  maskedManagementToken: string | null;
+  managementCredentialRevision: number;
+  boundNewApiToken: RelayBoundNewApiTokenSummary | null;
   importSource: RelayImportSourceSummary | null;
   createdAt: number;
   updatedAt: number;
@@ -131,6 +143,11 @@ export interface RelayStationIndexEntry {
   scopes?: RelayScopeId[];
   credentialRevision?: number;
   encryptedAtRest?: boolean;
+  managementConfigured?: boolean;
+  managementUserId?: string | null;
+  maskedManagementToken?: string | null;
+  managementCredentialRevision?: number;
+  boundNewApiToken?: RelayBoundNewApiTokenSummary | null;
   importSource?: RelayImportSourceInternal | null;
   createdAt: number;
   updatedAt: number;
@@ -148,6 +165,7 @@ export interface CreateRelayStationInput {
   adapter?: RelayStationAdapter;
   networkClass?: ModelNetworkClass;
   scopes?: RelayScopeId[];
+  boundNewApiToken?: RelayBoundNewApiTokenSummary | null;
   importSource?: RelayImportSourceInternal | null;
 }
 
@@ -162,6 +180,7 @@ interface RelayStationIndex {
 }
 
 const VALID_ID_RE = /^[A-Za-z0-9._-]+$/;
+const VALID_MGMT_USER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const VALID_TARGETS = new Set<RelayTargetId>(["codex", "claude-code", "agy"]);
 const VALID_KINDS = new Set<RelayStationKind>(["relay", "official", "local"]);
 const VALID_ADAPTERS = new Set<RelayStationAdapter>(["generic", "newapi", "sub2api", "litellm"]);
@@ -175,6 +194,10 @@ const entryRevision = (entry: RelayStationIndexEntry): number =>
   typeof entry.credentialRevision === "number" && Number.isSafeInteger(entry.credentialRevision) && entry.credentialRevision >= 1
     ? entry.credentialRevision
     : 1;
+const entryMgmtRevision = (entry: RelayStationIndexEntry): number =>
+  typeof entry.managementCredentialRevision === "number" && Number.isSafeInteger(entry.managementCredentialRevision) && entry.managementCredentialRevision >= 0
+    ? entry.managementCredentialRevision
+    : 0;
 
 function resolveRelayPaths(opts: RelayStationsOptions = {}) {
   const baseDataDir = opts.dataDir ?? env.dataDir;
@@ -184,6 +207,7 @@ function resolveRelayPaths(opts: RelayStationsOptions = {}) {
     relaysDir,
     indexPath: path.join(relaysDir, "stations.json"),
     secretPath: (id: string) => path.join(relaysDir, `${id}.json`),
+    managementSecretPath: (id: string) => path.join(relaysDir, `${id}.management.json`),
     agyRelayDir,
     agyActivePath: path.join(agyRelayDir, "active.json"),
   };
@@ -212,6 +236,22 @@ function validateApiKey(raw: unknown): string {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value || value.length < 8 || value.length > 4_096 || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new ProviderAccountError(400, "invalid_api_key", "Please provide a valid relay API key");
+  }
+  return value;
+}
+
+function validateManagementToken(raw: unknown): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value || value.length < 8 || value.length > 4_096 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new ProviderAccountError(400, "invalid_management_token", "Please provide a valid management access token");
+  }
+  return value;
+}
+
+export function validateManagementUserId(raw: unknown): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value || !VALID_MGMT_USER_ID_RE.test(value)) {
+    throw new ProviderAccountError(400, "invalid_management_user_id", "Management user ID must be 1-64 characters of letters, digits, '.', '_' or '-'");
   }
   return value;
 }
@@ -292,6 +332,18 @@ function toSummary(entry: RelayStationIndexEntry): RelayStationSummary {
     scopes: normalizeScopes(entry.scopes),
     credentialRevision: entryRevision(entry),
     encryptedAtRest: entry.encryptedAtRest !== false,
+    managementConfigured: Boolean(entry.managementConfigured && entry.managementUserId && entryMgmtRevision(entry) >= 1),
+    managementUserId: entry.managementConfigured && typeof entry.managementUserId === "string" ? entry.managementUserId : null,
+    maskedManagementToken: entry.managementConfigured && typeof entry.maskedManagementToken === "string" ? entry.maskedManagementToken : null,
+    managementCredentialRevision: entryMgmtRevision(entry),
+    boundNewApiToken: entry.boundNewApiToken && typeof entry.boundNewApiToken === "object"
+      ? {
+          tokenId: String(entry.boundNewApiToken.tokenId),
+          name: String(entry.boundNewApiToken.name),
+          group: typeof entry.boundNewApiToken.group === "string" ? entry.boundNewApiToken.group : null,
+          boundAt: Number(entry.boundNewApiToken.boundAt) || 0,
+        }
+      : null,
     importSource: src && typeof src === "object"
       ? {
           sourceType: src.sourceType,
@@ -424,6 +476,11 @@ export function createRelayStation(
     scopes: normalizeScopes(input.scopes),
     credentialRevision: 1,
     encryptedAtRest: true,
+    managementConfigured: false,
+    managementUserId: null,
+    maskedManagementToken: null,
+    managementCredentialRevision: 0,
+    boundNewApiToken: input.boundNewApiToken ?? null,
     importSource: input.importSource ?? null,
     createdAt: now,
     updatedAt: now,
@@ -496,6 +553,8 @@ export function deleteRelayStation(
   findOwnedEntry(index, safeId, opts);
   const secretFile = paths.secretPath(safeId);
   if (fs.existsSync(secretFile)) fs.unlinkSync(secretFile);
+  const mgmtSecretFile = paths.managementSecretPath(safeId);
+  if (fs.existsSync(mgmtSecretFile)) fs.unlinkSync(mgmtSecretFile);
 
   const agyActive = readAgyRelayActiveWithMigration(paths.agyActivePath, { masterSecret: opts.masterSecret });
   if (agyActive && agyActive.stationId === safeId) {
@@ -524,6 +583,93 @@ export function resolveRelayStationCredential(
   }
   const apiKey = readStationSecretOrThrow(paths, index, entry, scopedOpts);
   return { station: summary, apiKey, credentialRevision: summary.credentialRevision, networkClass: summary.networkClass };
+}
+
+export function setRelayStationManagementCredential(
+  stationId: string,
+  input: { managementUserId?: string | null; managementToken?: string | null; clear?: boolean },
+  opts: RelayStationsOptions = {},
+): { station: RelayStationSummary; stations: RelayStationSummary[]; agyRelay: AgyRelayStatus } {
+  const safeId = assertValidId(stationId);
+  const paths = resolveRelayPaths(opts);
+  const index = loadIndex(paths.indexPath);
+  const existing = findOwnedEntry(index, safeId, opts);
+  const mgmtPath = paths.managementSecretPath(safeId);
+  const now = opts.now ?? Date.now();
+  if (input.clear === true) {
+    if (fs.existsSync(mgmtPath)) fs.unlinkSync(mgmtPath);
+    const cleared: RelayStationIndexEntry = { ...existing, managementConfigured: false, managementUserId: null, maskedManagementToken: null, updatedAt: now };
+    saveIndex(paths.relaysDir, paths.indexPath, index.stations.map((e) => (e.id === safeId ? cleared : e)));
+    return { station: toSummary(cleared), ...listRelayStations(opts) };
+  }
+  const hasNewToken = typeof input.managementToken === "string" && input.managementToken.trim().length > 0;
+  const nextUserId = input.managementUserId !== undefined && input.managementUserId !== null
+    ? validateManagementUserId(input.managementUserId)
+    : existing.managementUserId ? validateManagementUserId(existing.managementUserId) : null;
+  if (!nextUserId) throw new ProviderAccountError(400, "invalid_management_user_id", "Please provide a valid NewAPI management user ID");
+  let nextMgmtRev = entryMgmtRevision(existing);
+  let nextMasked = existing.managementConfigured ? (existing.maskedManagementToken ?? null) : null;
+  if (hasNewToken) {
+    const token = validateManagementToken(input.managementToken);
+    nextMgmtRev += 1;
+    writeRelaySecretFileV2(mgmtPath, token, { ownerScope: entryOwnerScope(existing), accountId: safeId, keyRole: "management_token", credentialRevision: nextMgmtRev }, { masterSecret: opts.masterSecret });
+    nextMasked = maskRelayApiKey(token);
+  } else if (!existing.managementConfigured || nextMgmtRev < 1 || !fs.existsSync(mgmtPath)) {
+    throw new ProviderAccountError(400, "invalid_management_token", "Please provide a valid management access token");
+  }
+  const updated: RelayStationIndexEntry = { ...existing, managementConfigured: true, managementUserId: nextUserId, maskedManagementToken: nextMasked, managementCredentialRevision: nextMgmtRev, updatedAt: now };
+  saveIndex(paths.relaysDir, paths.indexPath, index.stations.map((e) => (e.id === safeId ? updated : e)));
+  return { station: toSummary(updated), ...listRelayStations(opts) };
+}
+
+export function resolveRelayStationManagementCredential(
+  stationId: string,
+  opts: RelayStationsOptions & { userId?: string } = {},
+): { station: RelayStationSummary; managementUserId: string; managementToken: string; managementCredentialRevision: number; networkClass: ModelNetworkClass } {
+  const scopedOpts: RelayStationsOptions = { ...opts, ...(opts.userId ? { ownerUserId: opts.userId } : {}) };
+  const safeId = assertValidId(stationId);
+  const paths = resolveRelayPaths(scopedOpts);
+  const entry = findOwnedEntry(loadIndex(paths.indexPath), safeId, scopedOpts);
+  const summary = toSummary(entry);
+  const mgmtRev = entryMgmtRevision(entry);
+  if (!summary.managementConfigured || !summary.managementUserId || mgmtRev < 1) {
+    throw new ProviderAccountError(400, "management_credential_required", "Configure a NewAPI management user ID and access token first");
+  }
+  const binding: RelaySecretBinding = { ownerScope: entryOwnerScope(entry), accountId: entry.id, keyRole: "management_token", credentialRevision: mgmtRev };
+  const res = readRelaySecretFileWithMigration(paths.managementSecretPath(entry.id), binding, { masterSecret: scopedOpts.masterSecret });
+  if (!res) throw new ProviderAccountError(400, "management_credential_required", "Stored management access token is missing");
+  return { station: summary, managementUserId: summary.managementUserId, managementToken: res.apiKey, managementCredentialRevision: mgmtRev, networkClass: summary.networkClass };
+}
+
+export function bindRelayStationApiKey(
+  stationId: string,
+  input: { apiKey: string; boundNewApiToken: RelayBoundNewApiTokenSummary },
+  opts: RelayStationsOptions = {},
+): { station: RelayStationSummary; stations: RelayStationSummary[]; agyRelay: AgyRelayStatus } {
+  const safeId = assertValidId(stationId);
+  const apiKey = validateApiKey(input.apiKey);
+  const paths = resolveRelayPaths(opts);
+  const index = loadIndex(paths.indexPath);
+  const existing = findOwnedEntry(index, safeId, opts);
+  const nextRevision = entryRevision(existing) + 1;
+  writeRelaySecretFileV2(paths.secretPath(safeId), apiKey, { ownerScope: entryOwnerScope(existing), accountId: safeId, keyRole: "api_key", credentialRevision: nextRevision }, { masterSecret: opts.masterSecret });
+  const updated: RelayStationIndexEntry = { ...existing, maskedApiKey: maskRelayApiKey(apiKey), credentialRevision: nextRevision, encryptedAtRest: true, boundNewApiToken: input.boundNewApiToken, updatedAt: opts.now ?? Date.now() };
+  saveIndex(paths.relaysDir, paths.indexPath, index.stations.map((e) => (e.id === safeId ? updated : e)));
+  return { station: toSummary(updated), ...listRelayStations(opts) };
+}
+
+export function recordAppliedRelayTargets(stationId: string, appliedTargetsInput: RelayTargetId[], opts: RelayStationsOptions = {}): void {
+  const safeId = assertValidId(stationId);
+  const added = normalizeTargets(appliedTargetsInput);
+  if (added.length === 0) return;
+  const paths = resolveRelayPaths(opts);
+  const owner = resolveOwnerScope(opts);
+  const now = opts.now ?? Date.now();
+  saveIndex(paths.relaysDir, paths.indexPath, loadIndex(paths.indexPath).stations.map((entry) =>
+    entry.id === safeId && entryOwnerScope(entry) === owner
+      ? { ...entry, appliedTargets: [...new Set([...normalizeTargets(entry.appliedTargets), ...added])], updatedAt: now }
+      : entry,
+  ));
 }
 
 export function getRelayStationSecretForSync(

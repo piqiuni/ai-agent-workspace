@@ -146,7 +146,14 @@ export async function assertRelayHostAllowed(
   }
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export function assertRelayPathUrlSafe(
+  rawPathUrl: string,
+  explicitNetworkClass?: ModelNetworkClass,
+): CanonicalModelBaseUrl {
+  return validateAndClassifyRelayUrl(rawPathUrl, explicitNetworkClass);
+}
+
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];

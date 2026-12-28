@@ -7,6 +7,13 @@ import {
   type LocalCliCandidateDto,
   type ProviderAccountsSnapshot,
 } from '../../lib/api';
+import type {
+  CliWritebackBackupMeta,
+  CliWritebackPreviewResponse,
+  NewApiOverviewResponse,
+  NewApiPricingResponse,
+  NewApiTokensResponse,
+} from '../../lib/api/providerAccounts';
 import { FieldError, Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -42,6 +49,12 @@ export function ProviderAccountsPanel({
   const [discoveryScanning, setDiscoveryScanning] = useState(false);
   const [discoveryErrorCode, setDiscoveryErrorCode] = useState<string | null>(null);
   const [discoveryErrorMessage, setDiscoveryErrorMessage] = useState<string | null>(null);
+  const [newApiState, setNewApiState] = useState<Record<string, { overview?: NewApiOverviewResponse | null; pricing?: NewApiPricingResponse | null; tokens?: NewApiTokensResponse | null; loading?: boolean }>>({});
+  const [writebackStationId, setWritebackStationId] = useState<string | null>(null);
+  const [writebackPreview, setWritebackPreview] = useState<CliWritebackPreviewResponse | null>(null);
+  const [writebackBackups, setWritebackBackups] = useState<CliWritebackBackupMeta[]>([]);
+  const [writebackErrorCode, setWritebackErrorCode] = useState<string | null>(null);
+  const [writebackErrorMessage, setWritebackErrorMessage] = useState<string | null>(null);
   const [restartRunning, setRestartRunning] = useState(true);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -77,6 +90,34 @@ export function ProviderAccountsPanel({
       setDiscoveryErrorMessage(errorMessage(cause, 'Scan failed'));
     } finally {
       setDiscoveryScanning(false);
+    }
+  };
+
+  const refreshWritebackBackups = async () => {
+    setWritebackErrorCode(null);
+    setWritebackErrorMessage(null);
+    try {
+      const res = await api.listCliWritebackBackups();
+      setWritebackBackups(res.backups);
+    } catch (cause) {
+      setWritebackErrorCode(cause instanceof ApiError ? cause.code ?? null : null);
+      setWritebackErrorMessage(errorMessage(cause, 'Failed to load backups'));
+    }
+  };
+
+  const refreshNewApi = async (stationId: string) => {
+    setNewApiState((prev) => ({ ...prev, [stationId]: { ...prev[stationId], loading: true } }));
+    try {
+      const [overview, tokens] = await Promise.all([
+        api.getNewApiOverview(stationId),
+        api.listNewApiTokens(stationId).catch((cause: unknown) =>
+          cause instanceof ApiError && String(cause.code) === 'management_credential_required' ? null : Promise.reject(cause),
+        ),
+      ]);
+      setNewApiState((prev) => ({ ...prev, [stationId]: { ...prev[stationId], overview, tokens, loading: false } }));
+    } catch (cause) {
+      setNewApiState((prev) => ({ ...prev, [stationId]: { ...prev[stationId], loading: false } }));
+      setError(errorMessage(cause, 'NewAPI refresh failed'));
     }
   };
 
@@ -264,6 +305,97 @@ export function ProviderAccountsPanel({
                 prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev,
               );
               setFeedback(t('settings.accounts.relayAgyDisabled'));
+            })
+          }
+          newApiState={newApiState}
+          onSaveManagement={(id, input) =>
+            void runAction(async () => {
+              const res = await api.setRelayManagementCredential(id, input);
+              setSnapshot((prev) => (prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev));
+              setFeedback(input.clear ? t('settings.accounts.newapi.mgmtClearedFeedback') : t('settings.accounts.newapi.mgmtSavedFeedback'));
+              await refreshNewApi(id);
+            })
+          }
+          onRefreshNewApi={(id) => void refreshNewApi(id)}
+          onLoadNewApiPricing={(id) =>
+            void runAction(async () => {
+              const pricing = await api.getNewApiPricing(id);
+              setNewApiState((prev) => ({ ...prev, [id]: { ...prev[id], pricing } }));
+            })
+          }
+          onBindNewApiToken={(id, tokenId, mode, openWritebackAfter) =>
+            void runAction(async () => {
+              const res = await api.bindNewApiToken(id, tokenId, { mode });
+              setSnapshot((prev) => (prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev));
+              setFeedback(
+                mode === 'create_sibling'
+                  ? t('settings.accounts.newapi.tokenSiblingFeedback', { name: res.station.name })
+                  : t('settings.accounts.newapi.tokenBoundFeedback', { name: res.station.name }),
+              );
+              if (openWritebackAfter) {
+                setWritebackStationId(res.station.id);
+                setWritebackPreview(null);
+                void refreshWritebackBackups();
+              }
+            })
+          }
+          writebackStationId={writebackStationId}
+          writebackPreview={writebackPreview}
+          writebackBackups={writebackBackups}
+          writebackErrorCode={writebackErrorCode}
+          writebackErrorMessage={writebackErrorMessage}
+          onOpenWriteback={(id) => {
+            setWritebackStationId(id);
+            setWritebackPreview(null);
+            setWritebackErrorCode(null);
+            setWritebackErrorMessage(null);
+            void refreshWritebackBackups();
+          }}
+          onCloseWriteback={() => { setWritebackStationId(null); setWritebackPreview(null); }}
+          onPreviewWriteback={(id, targets) =>
+            void (async () => {
+              setWritebackErrorCode(null);
+              setWritebackErrorMessage(null);
+              try {
+                setWritebackPreview(await api.previewCliWriteback(id, targets));
+              } catch (cause) {
+                setWritebackErrorCode(cause instanceof ApiError ? cause.code ?? null : null);
+                setWritebackErrorMessage(errorMessage(cause, 'Preview failed'));
+              }
+            })()
+          }
+          onApplyWriteback={(input) =>
+            void runAction(async () => {
+              try {
+                const res = await api.applyCliWriteback(input.stationId, {
+                  targets: input.targets,
+                  expectedDigests: input.expectedDigests,
+                  confirmed: input.confirmed,
+                });
+                setSnapshot((prev) => (prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev));
+                setWritebackPreview(null);
+                setFeedback(t('settings.accounts.writeback.appliedFeedback', { targets: res.appliedTargets.join(', ') }));
+                await refreshWritebackBackups();
+              } catch (cause) {
+                setWritebackErrorCode(cause instanceof ApiError ? cause.code ?? null : null);
+                setWritebackErrorMessage(errorMessage(cause, 'Writeback failed'));
+                throw cause;
+              }
+            })
+          }
+          onRefreshWritebackBackups={() => void refreshWritebackBackups()}
+          onRollbackWriteback={(input) =>
+            void runAction(async () => {
+              try {
+                const res = await api.rollbackCliWriteback(input);
+                setSnapshot((prev) => (prev ? { ...prev, relays: res.stations, agyRelay: res.agyRelay } : prev));
+                setWritebackPreview(null);
+                setFeedback(t('settings.accounts.writeback.rolledBackFeedback', { backupId: res.backupId }));
+              } catch (cause) {
+                setWritebackErrorCode(cause instanceof ApiError ? cause.code ?? null : null);
+                setWritebackErrorMessage(errorMessage(cause, 'Rollback failed'));
+                throw cause;
+              }
             })
           }
         />
