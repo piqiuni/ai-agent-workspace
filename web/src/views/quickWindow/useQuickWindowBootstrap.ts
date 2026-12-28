@@ -159,7 +159,11 @@ export function useQuickWindowBootstrap({
   }, [loadBootstrap]);
 
   useEffect(() => {
-    if (!historyOpen) return;
+    if (!historyOpen) {
+      setProjectSessions((prev) => (prev.length === 0 ? prev : []));
+      setProjectSessionsTotal(0);
+      return;
+    }
     let active = true;
     const timer = window.setTimeout(() => {
       setHistoryLoading(true);

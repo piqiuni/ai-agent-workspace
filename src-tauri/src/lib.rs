@@ -15,6 +15,7 @@ mod quick_window_capture;
 mod quick_window_config;
 mod secret_bundle_crypto;
 mod secret_bundle_ipc;
+mod webview_memory;
 mod window_chrome;
 
 use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
@@ -29,8 +30,10 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+use webview_memory::MEMORY_TRIM_EVENT_NAME;
+#[cfg(target_os = "windows")]
+use webview_memory::configure_webview2_memory_env;
 
-const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
 const BLUR_TRIM_DELAY: Duration = Duration::from_secs(45);
 
 /// Tracks main-window focus state so working-set trimming fires after sustained
@@ -63,55 +66,6 @@ impl MemoryTrimState {
 
     pub(crate) fn should_trim_for_blur(&self, expected_seq: u64) -> bool {
         !self.focused.load(Ordering::SeqCst) && self.blur_seq.load(Ordering::SeqCst) == expected_seq
-    }
-}
-
-/// Safe Chromium/WebView2 low-memory flags that preserve sandbox, CSP, and GPU acceleration.
-const WEBVIEW2_LOW_MEMORY_FLAGS: &[(&str, &str)] = &[
-    ("--disable-background-networking", "--disable-background-networking"),
-    ("--disable-component-update", "--disable-component-update"),
-    ("--disable-extensions", "--disable-extensions"),
-    ("--disable-sync", "--disable-sync"),
-    ("--disable-default-apps", "--disable-default-apps"),
-    ("--disable-domain-reliability", "--disable-domain-reliability"),
-    (
-        "--disable-features=",
-        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,AcceptCHFrame,AutofillServerCommunication,HeavyAdIntervention",
-    ),
-    ("--disk-cache-size=", "--disk-cache-size=33554432"),
-    ("--media-cache-size=", "--media-cache-size=16777216"),
-    ("--renderer-process-limit=", "--renderer-process-limit=6"),
-    ("--js-flags=", "--js-flags=--max-old-space-size=512"),
-];
-
-pub(crate) fn build_webview2_browser_args(existing: Option<&str>) -> String {
-    let base = existing.unwrap_or("").trim();
-    let mut parts: Vec<String> = Vec::new();
-    if !base.is_empty() {
-        for token in base.split_whitespace() {
-            if !parts.iter().any(|existing_token| existing_token == token) {
-                parts.push(token.to_owned());
-            }
-        }
-    }
-    for (prefix, flag) in WEBVIEW2_LOW_MEMORY_FLAGS {
-        let already_present = parts
-            .iter()
-            .any(|token| token == prefix || token.starts_with(prefix));
-        if !already_present {
-            parts.push((*flag).to_owned());
-        }
-    }
-    parts.join(" ")
-}
-
-#[cfg(target_os = "windows")]
-fn configure_webview2_memory_env() {
-    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
-    let merged = build_webview2_browser_args(existing.as_deref());
-    // SAFETY: invoked once at single-threaded process startup before Builder::default() spawns threads.
-    unsafe {
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
     }
 }
 
@@ -334,6 +288,9 @@ pub fn run() {
                 let _ = window.hide();
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
                     let _ = trigger_memory_trim(window.app_handle());
+                } else if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
+                    let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
+                    quick_window::notify_quick_window_hidden(window.app_handle(), &mgr);
                 }
             }
             WindowEvent::Resized(_) => {
@@ -403,40 +360,6 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn webview2_browser_args_apply_safe_low_memory_defaults() {
-        let args = build_webview2_browser_args(None);
-        assert!(args.contains("--disable-background-networking"));
-        assert!(args.contains("--disable-component-update"));
-        assert!(args.contains("--disable-extensions"));
-        assert!(args.contains("--disable-sync"));
-        assert!(args.contains("BackForwardCache"));
-        assert!(args.contains("--disk-cache-size=33554432"));
-        assert!(args.contains("--media-cache-size=16777216"));
-        assert!(args.contains("--renderer-process-limit=6"));
-        assert!(args.contains("--js-flags=--max-old-space-size=512"));
-        assert!(!args.contains("--renderer-process-limit=2"));
-        assert!(!args.contains("--js-flags=--max-old-space-size=256"));
-        assert!(!args.contains("--no-sandbox"));
-        assert!(!args.contains("--disable-web-security"));
-        assert!(!args.contains("--disable-gpu"));
-    }
-
-    #[test]
-    fn webview2_browser_args_preserve_existing_overrides_without_duplicates() {
-        let args = build_webview2_browser_args(Some(
-            "--custom-flag --custom-flag --renderer-process-limit=8 --js-flags=--max-old-space-size=1024 --disk-cache-size=67108864",
-        ));
-        assert_eq!(args.matches("--custom-flag").count(), 1);
-        assert!(args.contains("--renderer-process-limit=8"));
-        assert!(!args.contains("--renderer-process-limit=6"));
-        assert!(args.contains("--js-flags=--max-old-space-size=1024"));
-        assert!(!args.contains("--js-flags=--max-old-space-size=512"));
-        assert!(args.contains("--disk-cache-size=67108864"));
-        assert!(!args.contains("--disk-cache-size=33554432"));
-        assert!(args.contains("--disable-background-networking"));
-    }
 
     #[test]
     fn memory_trim_state_cancels_pending_blur_trim_when_refocused() {

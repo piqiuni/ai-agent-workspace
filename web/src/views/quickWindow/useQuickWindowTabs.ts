@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import { MEMORY_TRIM_EVENT } from '../../lib/transcriptWindow';
 import type {
   ProviderId,
   QuickWindowMode,
@@ -42,6 +43,34 @@ export function createQuickWindowTab(
   };
 }
 
+/**
+ * Release transcript stores for closed tabs and reset inactive idle tab stores
+ * when Quick Window is hidden or receives a memory-trim signal.
+ */
+export function trimInactiveQuickWindowStores(
+  stores: Map<string, TranscriptStore>,
+  tabs: readonly QuickWindowTab[],
+  activeTabId: string,
+): number {
+  const validIds = new Set(tabs.map((tab) => tab.id));
+  let trimmed = 0;
+  for (const key of [...stores.keys()]) {
+    if (!validIds.has(key)) {
+      stores.delete(key);
+      trimmed += 1;
+    }
+  }
+  for (const tab of tabs) {
+    if (tab.id === activeTabId || tab.sending) continue;
+    const store = stores.get(tab.id);
+    if (store && store.getStructure().length > 0) {
+      store.reset([]);
+      trimmed += 1;
+    }
+  }
+  return trimmed;
+}
+
 export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
   const defaultsRef = useRef<QuickWindowTabDefaults>(initialDefaults);
   defaultsRef.current = initialDefaults;
@@ -51,6 +80,9 @@ export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
   ]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0]?.id ?? '');
   const storesRef = useRef<Map<string, TranscriptStore>>(new Map());
+  const tabsRef = useRef<QuickWindowTab[]>(tabs);
+  tabsRef.current = tabs;
+  const activeTabIdRef = useRef<string>(activeTabId);
   const [structure, setStructure] = useState<TurnView[]>([]);
 
   const getStore = useCallback((tabId: string): TranscriptStore => {
@@ -66,6 +98,7 @@ export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
     tabs.find((tab) => tab.id === activeTabId) ??
     tabs[0] ??
     createQuickWindowTab(initialDefaults);
+  activeTabIdRef.current = activeTab.id;
   const activeStore = getStore(activeTab.id);
 
   useEffect(() => {
@@ -76,6 +109,26 @@ export function useQuickWindowTabs(initialDefaults: QuickWindowTabDefaults) {
       store.setStructureListener(null);
     };
   }, [activeTab.id, getStore]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const trim = () => {
+      trimInactiveQuickWindowStores(storesRef.current, tabsRef.current, activeTabIdRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) trim();
+    };
+    window.addEventListener(MEMORY_TRIM_EVENT, trim);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    return () => {
+      window.removeEventListener(MEMORY_TRIM_EVENT, trim);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, []);
 
   const updateTab = useCallback(
     (tabId: string, updater: Partial<QuickWindowTab> | ((tab: QuickWindowTab) => QuickWindowTab)) => {
