@@ -14,14 +14,14 @@ import {
 import { env } from "../env.js";
 import {
   apiKeyHintOf,
-  decryptImageStudioApiKey,
   encryptImageStudioApiKey,
   redactSecret,
 } from "./crypto.js";
-import { db as coreDb } from "../db/core.js";
-import { SqliteModelEndpointRepository } from "../db/modelGatewayRepository.js";
-import { ensureModelGatewaySchema } from "../db/modelGatewaySchema.js";
-import { VaultEndpointResolver } from "../modelGateway/chat/endpointResolver.js";
+import {
+  applyProviderLinkPatch,
+  resolveImageStudioCredential,
+  validateImageStudioBaseUrl,
+} from "./credentialResolver.js";
 import { invokeImageProvider, detectImageFormat, isLoopbackHostname } from "./providers.js";
 import { readImageDimensions, readImageDimensionsFromFile } from "./imageMetadata.js";
 import { prepareImageStudioArchive as prepareArchivePlan } from "./archive.js";
@@ -97,30 +97,7 @@ function cleanSingleLine(raw: unknown, maxLen: number, label: string, fallback: 
 }
 
 function validateBaseUrl(raw: unknown, fallback: string): string {
-  if (typeof raw !== "string") return fallback;
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  if (!trimmed) return fallback;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new ImageStudioError(400, "invalid_api_url", "apiBaseUrl must be a valid HTTP/HTTPS URL");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ImageStudioError(
-      400,
-      "invalid_api_url",
-      "apiBaseUrl protocol must be http or https",
-    );
-  }
-  if (parsed.username || parsed.password) {
-    throw new ImageStudioError(
-      400,
-      "invalid_api_url",
-      "apiBaseUrl cannot include embedded credentials",
-    );
-  }
-  return trimmed;
+  return validateImageStudioBaseUrl(raw, fallback);
 }
 
 function sanitizeQuality(raw: unknown, fallback: ImageStudioQuality): ImageStudioQuality {
@@ -271,6 +248,7 @@ function toPublicSettings(stored: ImageStudioSettingsStored): ImageStudioSetting
       apiKeyConfigured: Boolean(entry.apiKeyEnc),
       apiKeyHint: entry.apiKeyEnc ? entry.apiKeyHint : null,
       modelEndpointId: entry.modelEndpointId ?? null,
+      providerAccountId: entry.providerAccountId ?? null,
     };
   }
   return {
@@ -373,6 +351,7 @@ export function updateImageStudioSettings(
       apiKey?: unknown;
       clearApiKey?: unknown;
       modelEndpointId?: unknown;
+      providerAccountId?: unknown;
     },
   ) => {
     const target = providers[id];
@@ -383,12 +362,7 @@ export function updateImageStudioSettings(
       target.model =
         cleanSingleLine(patch.model, 160, "model", target.model) || IMAGE_STUDIO_DEFAULT_MODELS[id];
     }
-    if (patch.modelEndpointId !== undefined) {
-      target.modelEndpointId =
-        typeof patch.modelEndpointId === "string" && patch.modelEndpointId.trim()
-          ? cleanSingleLine(patch.modelEndpointId, 160, "modelEndpointId", "") || null
-          : null;
-    }
+    applyProviderLinkPatch(target, patch);
     if (patch.clearApiKey === true) {
       target.apiKeyEnc = null;
       target.apiKeyHint = null;
@@ -416,15 +390,10 @@ export function updateImageStudioSettings(
     obj.model !== undefined ||
     obj.apiKey !== undefined ||
     obj.clearApiKey !== undefined ||
-    obj.modelEndpointId !== undefined
+    obj.modelEndpointId !== undefined ||
+    obj.providerAccountId !== undefined
   ) {
-    applyProviderPatch(singleTarget, {
-      apiBaseUrl: obj.apiBaseUrl,
-      model: obj.model,
-      apiKey: obj.apiKey,
-      clearApiKey: obj.clearApiKey,
-      modelEndpointId: obj.modelEndpointId,
-    });
+    applyProviderPatch(singleTarget, obj);
   }
 
   const defaultsPatch =
@@ -608,36 +577,17 @@ export async function generateStudioImages(
     );
   }
   const providerCfg = stored.providers[params.provider];
-  let effectiveParams = params;
-  let apiKey = decryptImageStudioApiKey(providerCfg.apiKeyEnc, deps.masterSecret);
-  let releaseLease: (() => void) | null = null;
-
-  if (providerCfg.modelEndpointId) {
-    try {
-      ensureModelGatewaySchema(coreDb);
-      const repo = new SqliteModelEndpointRepository(coreDb);
-      const resolver = new VaultEndpointResolver({
-        repository: repo,
-        ...(deps.masterSecret ? { getMasterSecret: () => deps.masterSecret! } : {}),
-      });
-      const lease = await resolver.acquire({
-        userId,
-        endpointId: providerCfg.modelEndpointId,
-      });
-      releaseLease = lease.release;
-      effectiveParams = {
-        ...params,
-        apiBaseUrl: lease.baseUrl.replace(/\/+$/, ""),
-      };
-      apiKey = lease.credential ? lease.credential.toString("utf8") : "";
-    } catch {
-      throw new ImageStudioError(
-        400,
-        "linked_endpoint_unavailable",
-        "Linked Direct Model endpoint is missing, disabled, or lacks a valid credential",
-      );
-    }
-  }
+  const resolved = await resolveImageStudioCredential({
+    userId,
+    provider: params.provider,
+    apiBaseUrl: params.apiBaseUrl,
+    providerCfg,
+    dataDir: deps.dataDir,
+    masterSecret: deps.masterSecret,
+  });
+  const effectiveParams = { ...params, apiBaseUrl: resolved.apiBaseUrl };
+  const apiKey = resolved.apiKey;
+  const releaseLease = resolved.release;
 
   let produced;
   try {

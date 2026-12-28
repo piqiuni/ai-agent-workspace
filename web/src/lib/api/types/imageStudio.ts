@@ -38,6 +38,7 @@ export interface ImageStudioProviderSettingsPublic {
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
   modelEndpointId?: string | null;
+  providerAccountId?: string | null;
 }
 
 export interface ImageStudioSafeModelEndpoint {
@@ -68,6 +69,7 @@ export interface ImageStudioSettingsUpdateRequest {
   apiKey?: string;
   clearApiKey?: boolean;
   modelEndpointId?: string | null;
+  providerAccountId?: string | null;
   providers?: Partial<
     Record<
       ImageStudioProviderId,
@@ -77,6 +79,7 @@ export interface ImageStudioSettingsUpdateRequest {
         apiKey?: string;
         clearApiKey?: boolean;
         modelEndpointId?: string | null;
+        providerAccountId?: string | null;
       }
     >
   >;
@@ -189,4 +192,80 @@ export interface ImageStudioStyleAnalysisResult {
   negativePrompt: string;
   suggestedStylePreset: ImageStudioSuggestedStylePreset;
   source: ImageStudioStyleAnalysisSource;
+}
+
+export type ImageStudioProtocolConfidence = 'high' | 'medium' | 'low';
+
+export interface ImageStudioDiscoveredModel {
+  id: string;
+  isImageModel: boolean;
+  supportedGenerationMethods?: string[];
+  ownedBy?: string | null;
+}
+
+export interface ImageStudioProtocolRecommendation {
+  protocol: ImageStudioProviderId;
+  confidence: ImageStudioProtocolConfidence;
+  reason: string;
+}
+
+export interface ImageStudioDiscoverModelsRequest {
+  providerAccountId?: string | null;
+  modelEndpointId?: string | null;
+  provider?: ImageStudioProviderId;
+  apiBaseUrl?: string;
+  apiKey?: string;
+  model?: string;
+}
+
+export interface ImageStudioDiscoverModelsResponse {
+  ok: boolean;
+  models: ImageStudioDiscoveredModel[];
+  imageModels: string[];
+  recommendation: ImageStudioProtocolRecommendation;
+  source: 'gemini' | 'openai' | 'cache' | 'none';
+  fromCache: boolean;
+  baseUrl: string;
+  errorCode?: string | null;
+  error?: string | null;
+}
+
+export type ImageStudioProtocolTestErrorCode =
+  | 'ok'
+  | 'empty_image_response'
+  | 'auth_failed'
+  | 'quota_exceeded'
+  | 'rate_limited'
+  | 'model_not_found'
+  | 'protocol_mismatch'
+  | 'invalid_parameters'
+  | 'timeout'
+  | 'network_unreachable'
+  | 'unsafe_base_url'
+  | 'loopback_required'
+  | 'scope_not_permitted'
+  | 'provider_account_not_found'
+  | 'missing_api_key'
+  | 'upstream_error';
+
+export interface ImageStudioProtocolTestRequest {
+  providerAccountId?: string | null;
+  modelEndpointId?: string | null;
+  provider?: ImageStudioProviderId;
+  apiBaseUrl?: string;
+  apiKey?: string;
+  model?: string;
+}
+
+export interface ImageStudioProtocolTestResponse {
+  ok: boolean;
+  protocol: ImageStudioProviderId;
+  model: string;
+  testedAt: number;
+  latencyMs: number;
+  httpStatus: number | null;
+  errorCode: ImageStudioProtocolTestErrorCode;
+  message: string;
+  suggestedProtocol: ImageStudioProviderId | null;
+  detail: string | null;
 }

@@ -8,9 +8,13 @@ import {
 } from './core';
 import type {
   ImageStudioArchiveDownload,
+  ImageStudioDiscoverModelsRequest,
+  ImageStudioDiscoverModelsResponse,
   ImageStudioGenerateRequest,
   ImageStudioGenerateResponse,
   ImageStudioListResponse,
+  ImageStudioProtocolTestRequest,
+  ImageStudioProtocolTestResponse,
   ImageStudioSafeModelEndpoint,
   ImageStudioSettingsPublic,
   ImageStudioSettingsUpdateRequest,
@@ -44,6 +48,22 @@ export const imageStudioApi = {
     body: ImageStudioStyleAnalysisRequest,
   ): Promise<ImageStudioStyleAnalysisResult> =>
     request('/image-studio/analyze-style', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  discoverImageStudioModels: (
+    body: ImageStudioDiscoverModelsRequest,
+  ): Promise<ImageStudioDiscoverModelsResponse> =>
+    request('/image-studio/discover-models', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  testImageStudioProtocol: (
+    body: ImageStudioProtocolTestRequest,
+  ): Promise<ImageStudioProtocolTestResponse> =>
+    request('/image-studio/test-protocol', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

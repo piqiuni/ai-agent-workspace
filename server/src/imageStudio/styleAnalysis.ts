@@ -9,7 +9,9 @@ import { ModelProtocolAdapterRouter } from "../modelGateway/chat/modelProtocolAd
 import { NativeProtocolModelAdapter } from "../modelGateway/providers/nativeProtocolAdapter.js";
 import { OpenAICompatibleAdapter } from "../modelGateway/providers/openaiCompatible.js";
 import type { ModelEndpointRecord } from "../modelGateway/types.js";
+import { resolveRelayStationCredential } from "../accounts/relayStations.js";
 import { decryptImageStudioApiKey, redactSecret } from "./crypto.js";
+import { adaptStationBaseUrlForProtocol } from "./credentialResolver.js";
 import { isLoopbackHostname } from "./providers.js";
 import { parseReferenceImages } from "./service.js";
 import {
@@ -59,6 +61,7 @@ function buildStyleUserPrompt(locale?: string): string {
 export interface StyleAnalysisDeps {
   fetchImpl?: typeof fetch;
   masterSecret?: Buffer;
+  dataDir?: string;
   database?: DatabaseSync;
   directModelAdapter?: DirectModelAdapter;
   lookup?: AddressLookup;
@@ -523,15 +526,31 @@ export async function analyzeImageStyle(
   for (const providerId of fallbackOrder) {
     const cfg = stored.providers[providerId];
     if (!cfg) continue;
+    let effectiveBaseUrl = cfg.apiBaseUrl;
+    let apiKey = "";
+    if (cfg.providerAccountId?.trim()) {
+      try {
+        const resolved = resolveRelayStationCredential(cfg.providerAccountId.trim(), {
+          userId,
+          requiredScope: "image",
+          ...(deps.dataDir ? { dataDir: deps.dataDir } : {}),
+          ...(deps.masterSecret ? { masterSecret: deps.masterSecret } : {}),
+        });
+        effectiveBaseUrl = adaptStationBaseUrlForProtocol(resolved.station.baseUrl, providerId);
+        apiKey = resolved.apiKey;
+      } catch {
+        continue;
+      }
+    } else {
+      try {
+        apiKey = decryptImageStudioApiKey(cfg.apiKeyEnc, deps.masterSecret);
+      } catch {
+        continue;
+      }
+    }
     let parsedBase: URL;
     try {
-      parsedBase = new URL(cfg.apiBaseUrl);
-    } catch {
-      continue;
-    }
-    let apiKey = "";
-    try {
-      apiKey = decryptImageStudioApiKey(cfg.apiKeyEnc, deps.masterSecret);
+      parsedBase = new URL(effectiveBaseUrl);
     } catch {
       continue;
     }
@@ -547,7 +566,7 @@ export async function analyzeImageStyle(
               ? cfg.model
               : "gemini-2.0-flash";
         const parsed = await runGeminiVisionFallback(
-          cfg.apiBaseUrl,
+          effectiveBaseUrl,
           model,
           apiKey,
           image.mime,
@@ -567,7 +586,7 @@ export async function analyzeImageStyle(
             ? cfg.model
             : "gpt-4o-mini";
       const parsed = await runOpenAiVisionFallback(
-        cfg.apiBaseUrl,
+        effectiveBaseUrl,
         model,
         apiKey,
         dataUrl,

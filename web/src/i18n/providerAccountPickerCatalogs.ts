@@ -1,0 +1,68 @@
+import { registerCatalogMessages } from './store';
+
+export const providerAccountPickerZh = {
+  'providerPicker.label': '已保存的服务商账号',
+  'providerPicker.manualTitle': '手动填写 URL + API Key',
+  'providerPicker.manualDesc': '不绑定统一账号，使用当前面板或直连模型端点配置',
+  'providerPicker.loading': '正在加载已保存账号…',
+  'providerPicker.empty': '暂无已保存的统一服务商账号，可在设置中新增或直接手动填写。',
+  'providerPicker.loadError': '无法加载统一账号列表：{detail}',
+  'providerPicker.kindRelay': '中转站',
+  'providerPicker.kindOfficial': '官方',
+  'providerPicker.kindLocal': '本地',
+  'providerPicker.adapterGeneric': '通用',
+  'providerPicker.adapterNewapi': 'NewAPI',
+  'providerPicker.adapterSub2api': 'Sub2API',
+  'providerPicker.adapterLitellm': 'LiteLLM',
+  'providerPicker.netLoopback': 'Loopback',
+  'providerPicker.netPrivate': '私网',
+  'providerPicker.netPublic': 'HTTPS',
+  'providerPicker.scopeCli': 'CLI',
+  'providerPicker.scopeChat': '对话',
+  'providerPicker.scopeImage': '生图',
+  'providerPicker.scopeAudio': '语音',
+  'providerPicker.scopeUsageRead': '用量只读',
+  'providerPicker.scopeAllowed': '允许 {scope}',
+  'providerPicker.scopeMissing': '未授权 {scope}',
+  'providerPicker.modelsCount': '{count} 个模型',
+  'providerPicker.lastTestOk': '测试通过',
+  'providerPicker.lastTestFail': '测试失败',
+  'providerPicker.lastTestUnknown': '未测试',
+  'providerPicker.noKey': '未配置密钥',
+} as const;
+
+export const providerAccountPickerEn: Record<keyof typeof providerAccountPickerZh, string> = {
+  'providerPicker.label': 'Saved Provider Accounts',
+  'providerPicker.manualTitle': 'Enter URL + API Key manually',
+  'providerPicker.manualDesc': 'Use the manual fields below or link a legacy Direct Model endpoint',
+  'providerPicker.loading': 'Loading saved accounts…',
+  'providerPicker.empty': 'No saved provider accounts yet. Add one in Settings or enter URL + API Key manually.',
+  'providerPicker.loadError': 'Could not load saved provider accounts: {detail}',
+  'providerPicker.kindRelay': 'Relay',
+  'providerPicker.kindOfficial': 'Official',
+  'providerPicker.kindLocal': 'Local',
+  'providerPicker.adapterGeneric': 'Generic',
+  'providerPicker.adapterNewapi': 'NewAPI',
+  'providerPicker.adapterSub2api': 'Sub2API',
+  'providerPicker.adapterLitellm': 'LiteLLM',
+  'providerPicker.netLoopback': 'Loopback',
+  'providerPicker.netPrivate': 'Private',
+  'providerPicker.netPublic': 'HTTPS',
+  'providerPicker.scopeCli': 'CLI',
+  'providerPicker.scopeChat': 'Chat',
+  'providerPicker.scopeImage': 'Image',
+  'providerPicker.scopeAudio': 'Audio',
+  'providerPicker.scopeUsageRead': 'Usage',
+  'providerPicker.scopeAllowed': '{scope} allowed',
+  'providerPicker.scopeMissing': 'Missing {scope}',
+  'providerPicker.modelsCount': '{count} models',
+  'providerPicker.lastTestOk': 'Tested OK',
+  'providerPicker.lastTestFail': 'Test failed',
+  'providerPicker.lastTestUnknown': 'Untested',
+  'providerPicker.noKey': 'No key',
+};
+
+export type ProviderAccountPickerKey = keyof typeof providerAccountPickerZh;
+
+registerCatalogMessages('zh-CN', providerAccountPickerZh);
+registerCatalogMessages('en-US', providerAccountPickerEn);

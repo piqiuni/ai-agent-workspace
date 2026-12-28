@@ -52,6 +52,7 @@ import {
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/76-image-studio.css')
+    .then(() => import('../../styles/components/76b-image-studio-settings.css'))
     .then(() => import('../../styles/components/77-image-studio-gallery.css'))
     .then(() => import('../../styles/components/78-image-studio-responsive.css'));
 }

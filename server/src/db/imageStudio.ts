@@ -93,18 +93,24 @@ function defaultProvidersStored(): Record<
       model: IMAGE_STUDIO_DEFAULT_MODELS["openai-compatible"],
       apiKeyEnc: null,
       apiKeyHint: null,
+      modelEndpointId: null,
+      providerAccountId: null,
     },
     "gemini-imagen": {
       apiBaseUrl: IMAGE_STUDIO_DEFAULT_BASE_URLS["gemini-imagen"],
       model: IMAGE_STUDIO_DEFAULT_MODELS["gemini-imagen"],
       apiKeyEnc: null,
       apiKeyHint: null,
+      modelEndpointId: null,
+      providerAccountId: null,
     },
     "gemini-generate": {
       apiBaseUrl: IMAGE_STUDIO_DEFAULT_BASE_URLS["gemini-generate"],
       model: IMAGE_STUDIO_DEFAULT_MODELS["gemini-generate"],
       apiKeyEnc: null,
       apiKeyHint: null,
+      modelEndpointId: null,
+      providerAccountId: null,
     },
   };
 }
@@ -159,6 +165,10 @@ export function getImageStudioSettingsRow(userId: string): ImageStudioSettingsSt
         modelEndpointId:
           typeof entry.modelEndpointId === "string" && entry.modelEndpointId.trim()
             ? entry.modelEndpointId.trim()
+            : null,
+        providerAccountId:
+          typeof entry.providerAccountId === "string" && entry.providerAccountId.trim()
+            ? entry.providerAccountId.trim()
             : null,
       };
     }
