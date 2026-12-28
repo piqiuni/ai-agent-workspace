@@ -32,6 +32,21 @@ the parent task by accident.
 6. Side chats are read-only. They cannot widen parent approvals, create a
    worktree, or start a sub-agent implicitly. Browser input can select only
    bounded model/effort fields and the first Claude message.
+7. `/btw` in-place side chats send `mode: "auto"` (zero schema migration:
+   `executionMode` and `fallbackReason` live inside `boundary_json`).
+   - Legacy `mode: "native"` remains fail-closed.
+   - When native fork is unavailable (running Claude, Codex with no completed
+     turn yet, non-fork AGY ACP, offline Host, unverified Workspace, Direct
+     Model, or Paseo parent), `/btw` falls back honestly to Layer 2
+     (`forkKind: "context"`), reading a redacted parent transcript snapshot and
+     streaming via Direct Model Gateway (`context_direct_model`) or stateless
+     read-only CLI (`context_cli`, never `--resume`) in a bounded user-scoped
+     in-memory session with TTL/LRU eviction and `AbortController` teardown.
+   - Codex dispatches `thread/fork` and atomic `turn/start` on the same
+     `connectionFor(userId, host)`.
+   - AGY native side chats mark `conversation_state.ephemeral = 1` and
+     `session_provenance.source_kind = "side_chat"` so they stay hidden from
+     lists, Quick Resume, and Recap even when `storageDowngraded: true`.
 
 ## Consequences
 

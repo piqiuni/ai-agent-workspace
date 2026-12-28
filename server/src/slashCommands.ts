@@ -62,6 +62,7 @@ interface BuiltinSeed {
 
 export const BUILTIN_SLASH_COMMANDS: Readonly<Record<ProviderId, readonly BuiltinSeed[]>> = {
   codex: [
+    { name: "btw", description: "Ask a read-only ephemeral side question without polluting this session", argumentHint: "<question>" },
     { name: "compact", description: "Summarize history to free context window" },
     { name: "clear", description: "Clear current conversation draft/context" },
     { name: "review", description: "Review working tree changes or commit", argumentHint: "[target]" },
@@ -72,6 +73,7 @@ export const BUILTIN_SLASH_COMMANDS: Readonly<Record<ProviderId, readonly Builti
     { name: "init", description: "Generate repository instructions (AGENTS.md)" },
   ],
   "claude-code": [
+    { name: "btw", description: "Ask a read-only ephemeral side question without polluting this session", argumentHint: "<question>" },
     { name: "compact", description: "Compact conversation history", argumentHint: "[instructions]" },
     { name: "clear", description: "Reset conversation history" },
     { name: "review", description: "Review pull request or working changes" },
@@ -83,6 +85,7 @@ export const BUILTIN_SLASH_COMMANDS: Readonly<Record<ProviderId, readonly Builti
     { name: "status", description: "Show Claude Code session & auth status" },
   ],
   agy: [
+    { name: "btw", description: "Ask a read-only ephemeral side question without polluting this session", argumentHint: "<question>" },
     { name: "plan", description: "Turn on careful step-by-step planning" },
     { name: "boost", description: "Deep multi-perspective thinking & verification" },
     { name: "compact", description: "Compact and summarize context window" },

@@ -43,6 +43,7 @@ export interface ConsoleHeaderProps {
   drawerRailSlot?: ReactNode;
   /** Optional custom top tab bar (used in Workspace Chat mode). */
   tabBarSlot?: ReactNode;
+  btwPanelSlot?: ReactNode;
   sessionContextHandlers?: SessionContextMenuHandlers;
   children: ReactNode;
 }
@@ -75,6 +76,7 @@ export function ConsoleHeader({
   onSplitTab,
   drawerRailSlot,
   tabBarSlot,
+  btwPanelSlot,
   sessionContextHandlers,
   children,
 }: ConsoleHeaderProps) {
@@ -152,7 +154,12 @@ export function ConsoleHeader({
           tabs={compactHeader ? undefined : tabBar}
         />
         {compactHeader ? tabBar : null}
-        {children}
+        {btwPanelSlot ? (
+          <div className="workbench-body--with-btw">
+            <div className="workbench-body__main">{children}</div>
+            {btwPanelSlot}
+          </div>
+        ) : children}
       </main>
     </>
   );

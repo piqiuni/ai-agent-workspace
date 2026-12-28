@@ -103,6 +103,7 @@ export {
   fetchHubStream,
 } from './api/core';
 export { agyStreamPath, streamPath } from './api/streams';
+export { sideChatStreamPath } from './api/sessions';
 export { codexTerminalSocketUrl } from './api/terminal';
 export { mediaUrlOf } from './api/media';
 

@@ -76,6 +76,7 @@ import {
 } from './console/useRunningStartBackfill';
 import { useSessionStream } from './console/useSessionStream';
 import { useWorkbenchPanels } from './console/useWorkbenchPanels';
+import { useBtwSideChat } from './console/useBtwSideChat';
 import { archiveToggleBlockedReason, lastRunningTurnView, messageOf } from './console/sessionEvents';
 import { useT } from '../i18n/store';
 export { archiveToggleBlockedReason };
@@ -546,6 +547,7 @@ export function ConsoleView({
     dialogs.openForkDialog({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId, contextOnly: options?.contextOnly });
   const handleOpenSideChat = () =>
     dialogs.openSideChat({ source: session, provider, hostId: selectedHostId, nativeId: selectedAgyId ?? selectedSessionId });
+  const btw = useBtwSideChat({ parentConversationId: selectedSessionId, parentTitle: session?.customTitle || session?.title || projectTitle, hostId: selectedHostId, workspaceId: session?.workspaceId ?? null, provider, enabled: Boolean(isChatSurface && activeTabKind === 'agent' && selectedHostId && selectedSessionId && !draft.draftSession), modalOpen: modalOpen || ux.commandPaletteOpen || ux.switcherOpen || Boolean(ux.preflightTarget) || sessionMeta.metaModalOpen || taskWs.modalOpen });
   const consoleMainProps = {
     userId: user.id,
     activeTab, activeTabKind, currentService, services, onSwitchService: openServiceTab, hosts, visibleHosts,
@@ -572,6 +574,7 @@ export function ConsoleView({
     onChangeDraft: draft.setDraftSession, onDraftSessionCreated: draft.handleDraftCreated,
     onOpenHostTerminal: (host: Host) => { draft.clearDraftSession(); openHostTerminal(host); },
     onForkConversation: handleForkCurrentSession,
+    onTriggerBtw: btw.trigger,
     notificationTarget,
     onSessionRechecked: (hostId: string, refreshed: NonNullable<typeof session>) => {
       setSession((current) => (current?.id === refreshed.id ? { ...current, ...refreshed } : current));
@@ -667,7 +670,7 @@ export function ConsoleView({
         onToggleRail={toggleRail} projectTitle={projectTitle} panelMode={panelMode}
         artifactOpen={artifactOpen} showInspector={showInspector}
         inspectorAvailable={inspectorAvailable}
-        drawerRailSlot={workspaceSlots?.drawerRail} tabBarSlot={workspaceSlots?.tabBar}
+        drawerRailSlot={workspaceSlots?.drawerRail} tabBarSlot={workspaceSlots?.tabBar} btwPanelSlot={btw.panel}
         sessionActions={
           <SessionActions
             visible={Boolean(session)} provider={provider} selectedClaude={selectedClaude}

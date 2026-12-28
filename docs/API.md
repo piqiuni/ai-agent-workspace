@@ -1586,11 +1586,25 @@ relation is durable even when the Provider thread is temporary.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/conversations/:parentConversationId/side` | `{ workspaceId, storage, model?, reasoningEffort?, initialMessage? }` | 201 `{ sideChat, session }` |
+| GET | `/api/conversations/side/executors` | - | `{ endpoints }` (safe Direct Model endpoints, zero secrets) |
+| POST | `/api/conversations/:parentConversationId/side` | `{ mode?, workspaceId?, storage?, model?, reasoningEffort?, initialMessage?, directModel?, hostId? }` | 201 `{ sideChat, session }` |
 | GET | `/api/conversations/:parentConversationId/side` | - | `{ sideChats }` |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/messages` | `{ text, directModel? }` | 202 `{ ok, messageId, sideChat }` |
+| GET | `/api/conversations/:parentConversationId/side/:relationId/stream` | - | Unified SSE (`meta`, `user_message`, `assistant_delta`, `assistant_done`, `status`, `done`, `error`) |
+| POST | `/api/conversations/:parentConversationId/side/:relationId/interrupt` | - | `{ ok, sideChat }` |
 | POST | `/api/conversations/:parentConversationId/side/:relationId/save` | - | `{ sideChat }` |
 | POST | `/api/conversations/:parentConversationId/side/:relationId/reopen` | - | `{ sideChat }` |
 | DELETE | `/api/conversations/:parentConversationId/side/:relationId` | - | `{ sideChat }` |
+
+`mode` defaults to `"native"` for backward compatibility with `SideChatDialog`.
+The in-place `/btw` panel sends `mode: "auto"` (optional `workspaceId`, optional
+`directModel`, and `direct-model:` / `paseo:` parent IDs). When native fork is
+unavailable (running Claude, Codex without a completed turn, non-fork AGY ACP,
+offline Host, missing workspace, Direct Model, or Paseo mirror), it falls back
+honestly to Layer 2 (`forkKind: "context"`) with `executionMode`
+(`"context_direct_model" | "context_cli"`) and `fallbackReason` stored in
+`boundary_json`, streaming from a redacted parent snapshot without mutating or
+blocking the parent turn.
 
 `parentConversationId` is the versioned conversation identity key. `storage` is
 `ephemeral | persistent`. Side chats are forced to the `readonly` permission;

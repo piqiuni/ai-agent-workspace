@@ -60,6 +60,37 @@ export interface ForkRequestInput {
 
 export type SideChatStorage = 'ephemeral' | 'persistent';
 export type SideChatStatus = 'creating' | 'ready' | 'failed' | 'closed';
+export type SideChatExecutionMode = 'native' | 'context_direct_model' | 'context_cli';
+export type SideChatModeRequest = 'native' | 'auto';
+
+export interface SideChatDirectModelSelection {
+  endpointId: string;
+  modelId: string;
+}
+
+export interface SideChatStreamMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: number;
+  status: 'streaming' | 'done' | 'error' | 'interrupted';
+}
+
+export interface SafeDirectModelExecutor {
+  id: string;
+  displayName: string;
+  protocol: string;
+  networkClass: string;
+  authMode: string;
+  enabled: boolean;
+  credentialConfigured: boolean;
+  available: boolean;
+  models: Array<{
+    modelId: string;
+    source: 'discovered' | 'manual';
+    streaming: 'supported' | 'unsupported' | 'unknown';
+  }>;
+}
 
 export interface ConversationSideChatRecord {
   id: string;
@@ -69,6 +100,9 @@ export interface ConversationSideChatRecord {
   hostId: string;
   workspaceId: string | null;
   forkKind: 'native' | 'context';
+  executionMode?: SideChatExecutionMode;
+  fallbackReason?: string | null;
+  canKeepPersistent?: boolean;
   storage: SideChatStorage;
   requestedStorage: SideChatStorage;
   storageDowngraded: boolean;
@@ -77,6 +111,11 @@ export interface ConversationSideChatRecord {
     sourceTurnId: string | null;
     sourceItems: number;
     digest: string;
+    executionMode?: SideChatExecutionMode;
+    fallbackReason?: string | null;
+    parentProvider?: string | null;
+    directModel?: SideChatDirectModelSelection | null;
+    contextTurns?: number;
   };
   status: SideChatStatus;
   model: string | null;
@@ -92,11 +131,14 @@ export interface ConversationSideChatRecord {
 
 export interface CreateSideChatInput {
   parentConversationId: string;
-  workspaceId: string;
-  storage: SideChatStorage;
+  workspaceId?: string | null;
+  storage?: SideChatStorage;
+  mode?: SideChatModeRequest;
+  hostId?: string | null;
   model?: string | null;
   reasoningEffort?: string | null;
   initialMessage?: string | null;
+  directModel?: SideChatDirectModelSelection | null;
 }
 
 export interface AgyConversation extends SessionSummary {

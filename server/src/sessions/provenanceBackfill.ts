@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parseConversationIdentityKey } from "../contracts.js";
 import { db as coreDb } from "../db/core.js";
 import {
   DIRECT_MODEL_HOST_ID,
@@ -187,9 +188,19 @@ export function backfillLegacyProvenance(
       const hostId = String(row.host_id ?? "");
       const childId = String(row.child_conversation_id ?? "");
       if (!hostId || !childId) continue;
+      const parsedChild = parseConversationIdentityKey(childId);
+      const nativeId = parsedChild?.nativeId ?? childId;
+      const provider = normalizeProvenanceProvider(
+        String(row.provider ?? parsedChild?.providerId ?? ""),
+        nativeId,
+      );
       ingest("conversation_side_chats", {
-        userId, provider: normalizeProvenanceProvider(String(row.provider ?? ""), childId),
-        hostId, nativeId: childId, origin: "sovrel", sourceKind: "side_chat",
+        userId,
+        provider,
+        hostId: parsedChild?.hostId ?? hostId,
+        nativeId,
+        origin: "sovrel",
+        sourceKind: "side_chat",
         at: validEpoch(row.updated_at ?? row.created_at),
         metadata: {
           legacyTable: "conversation_side_chats",

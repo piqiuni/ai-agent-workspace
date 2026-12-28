@@ -1,6 +1,7 @@
 import { ChevronRight, MessageSquare, Plus, Send, Square, Trash2 } from 'lucide-react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { useT } from '../../i18n/store';
+import { parseBtwSlashCommand } from '../../lib/inputSemantics';
 import type {
   ChatSnapshot,
   ChatSummary,
@@ -28,6 +29,8 @@ interface ModelChatSectionProps {
   onSend: (event: FormEvent<HTMLFormElement>) => void;
   onStop: () => void;
   onInputChange: (value: string) => void;
+  onTriggerBtw?: (initialQuestion: string) => void;
+  btwPanelSlot?: ReactNode;
 }
 
 export function ModelChatSection({
@@ -49,8 +52,11 @@ export function ModelChatSection({
   onSend,
   onStop,
   onInputChange,
+  onTriggerBtw,
+  btwPanelSlot,
 }: ModelChatSectionProps) {
   const { t } = useT();
+  const isBtwDraft = parseBtwSlashCommand(input) !== null;
 
   return (
     <section className="mg-chat">
@@ -81,7 +87,8 @@ export function ModelChatSection({
           )}
         </div>
       </aside>
-      <div className="mg-chat__main">
+      <div className={btwPanelSlot ? 'workbench-body--with-btw' : 'mg-chat__main'}>
+        <div className={btwPanelSlot ? 'workbench-body__main mg-chat__main' : ''}>
         <div className="mg-chat__controls">
           <label>
             <span>{t('models.chat.model')}</span>
@@ -109,6 +116,19 @@ export function ModelChatSection({
             </select>
           </label>
           <span className="mg-badge">{t('models.chat.chatOnly')}</span>
+          {onTriggerBtw ? (
+            <button
+              type="button"
+              className="composer-btw-btn"
+              data-testid="models-btw-trigger"
+              disabled={!selectedChatId}
+              aria-label={t('composer.btw.aria')}
+              title={t('composer.btw.title')}
+              onClick={() => onTriggerBtw('')}
+            >
+              {t('composer.btw.trigger')}
+            </button>
+          ) : null}
           {selectedChatId ? (
             <button type="button" className="button button--danger" onClick={onDeleteChat}>
               <Trash2 size={14} aria-hidden="true" />
@@ -169,8 +189,17 @@ export function ModelChatSection({
             maxLength={64000}
             value={input}
             placeholder={t('models.chat.placeholder')}
-            disabled={!selectedChatId || Boolean(activeAttempt)}
+            disabled={!selectedChatId}
             onChange={(event) => onInputChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.key !== 'Enter' || event.shiftKey) return;
+              if (onTriggerBtw && selectedChatId && parseBtwSlashCommand(input) !== null) {
+                event.preventDefault();
+                const q = parseBtwSlashCommand(input) ?? '';
+                onInputChange('');
+                onTriggerBtw(q);
+              }
+            }}
           />
           <div className="mg-composer__actions">
             <span className="mg-muted">
@@ -179,10 +208,18 @@ export function ModelChatSection({
                 : t('models.chat.chatOnly')}
             </span>
             {activeAttempt ? (
-              <button type="button" className="button button--danger" onClick={onStop}>
-                <Square size={14} aria-hidden="true" />
-                {t('models.chat.stop')}
-              </button>
+              <>
+                {isBtwDraft && onTriggerBtw ? (
+                  <button type="submit" className="button button--accent">
+                    <Send size={14} aria-hidden="true" />
+                    {t('composer.btw.trigger')}
+                  </button>
+                ) : null}
+                <button type="button" className="button button--danger" onClick={onStop}>
+                  <Square size={14} aria-hidden="true" />
+                  {t('models.chat.stop')}
+                </button>
+              </>
             ) : (
               <button
                 type="submit"
@@ -191,7 +228,7 @@ export function ModelChatSection({
                   sending ||
                   !selectedChatId ||
                   !input.trim() ||
-                  !choices.some((choice) => choice.value === selectedModel)
+                  (!isBtwDraft && !choices.some((choice) => choice.value === selectedModel))
                 }
               >
                 <Send size={15} aria-hidden="true" />
@@ -200,6 +237,8 @@ export function ModelChatSection({
             )}
           </div>
         </form>
+        </div>
+        {btwPanelSlot}
       </div>
     </section>
   );
