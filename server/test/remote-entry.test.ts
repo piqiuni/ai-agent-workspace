@@ -24,11 +24,12 @@ test("remote entry reports the current boundary without granting authority", () 
 
   assert.equal(descriptor.revision, "remote-entry-v2");
   assert.equal(descriptor.readOnly, true);
-  assert.deepEqual(descriptor.gateway, {
-    host: "127.0.0.1",
-    port: 8060,
-    exposure: "loopback",
-  });
+  assert.equal(descriptor.gateway.host, "127.0.0.1");
+  assert.equal(descriptor.gateway.port, 8060);
+  assert.equal(descriptor.gateway.exposure, "loopback");
+  if (descriptor.gateway.suggestedLanOrigin !== null && descriptor.gateway.suggestedLanOrigin !== undefined) {
+    assert.match(descriptor.gateway.suggestedLanOrigin, /^http:\/\/\d{1,3}(\.\d{1,3}){3}:8060$/);
+  }
   assert.equal(descriptor.boundary.deploymentMode, "loopback");
   assert.equal(descriptor.boundary.bindMode, "loopback");
   assert.equal(descriptor.entrypoints.browser, "same_spa");
