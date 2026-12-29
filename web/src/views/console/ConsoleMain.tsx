@@ -693,6 +693,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
           sessionModel={effectiveSession?.model ?? null}
           sessionEffort={effectiveSession?.reasoningEffort ?? null}
           usage={acpUsage}
+          hasHistory={structure.length > 0}
           cwd={effectiveSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
           onTriggerBtw={onTriggerBtw}

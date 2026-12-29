@@ -243,6 +243,7 @@ export const settings = {
   'settings.security.noGrant': '无授权', 'settings.security.readOnly': '只读', 'settings.security.reviewOnly': '仅审阅',
   'settings.security.loadingPairing': '正在加载设备配对状态',
   'settings.security.loadingRemote': '正在加载远程入口状态',
+  'settings.security.remoteWarn.nonLoopback': 'Gateway 当前未绑定回环地址，远程可达性取决于部署者的隧道、VPN 或防火墙。', 'settings.security.remoteWarn.insecureCookie': '会话 Cookie 未标记 Secure；在 Gateway 前终止 HTTPS 不会改变此属性。', 'settings.security.remoteWarn.noCsrf': '当前未强制执行 CSRF 防护，状态变更请求依赖会话 Cookie 与浏览器同源策略。', 'settings.security.remoteWarn.noCsp': 'Gateway 当前未下发 Content-Security-Policy 响应头。', 'settings.security.remoteWarn.remoteSecure': 'remote-secure 模式需要 HTTPS 或可信隧道提供传输保护；CSRF Cookie 的 Secure 属性跟随实际请求协议。', 'settings.security.remoteWarn.lanHttp': '当前请求使用明文局域网 HTTP 传输，会话与 CSRF Cookie 未加密，存在被网络监听重放的风险。', 'settings.security.remoteWarn.tlsProxy': 'TLS 由反向代理或隧道终止；HSTS、证书与边缘访问日志均由该层负责，而非 Gateway。',
   'settings.security.delegateTask': '委派任务',
   'settings.security.planNote': '仅创建审阅方案，不会运行 Agent。',
   'settings.security.executionDiffs': '执行差异',

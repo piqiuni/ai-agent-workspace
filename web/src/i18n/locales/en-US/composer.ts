@@ -205,6 +205,8 @@ export const composer = {
   'composer.modelEffort.effortSliderAria': 'Reasoning effort slider',
   'composer.context.tooltip': 'Used context: {used} / {total} ({available} remaining, {percent}% used)',
   'composer.context.aria': 'Used context {percent}% ({used} / {total})',
+  'composer.context.unavailableTooltip': 'Token usage telemetry is unavailable for this remote or timeline session',
+  'composer.context.unavailableAria': 'Token usage telemetry unavailable',
   'composer.draftOptions.providerDefault': 'Provider default',
   'composer.draftOptions.disabledOnHost': 'Disabled in Host settings',
   'composer.draftOptions.hostDisabled': 'Host is disabled',

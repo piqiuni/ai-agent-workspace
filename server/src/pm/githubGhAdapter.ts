@@ -325,7 +325,7 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
 
   private async execAllowed(args: readonly string[]): Promise<string> {
     assertAllowedGhArgs(args);
-    const result = await this.runner(args, { timeoutMs: 20_000 });
+    const result = await this.runner(args, { timeoutMs: 12_000 });
     if (result.exitCode !== 0) {
       const msg = redactGitHubOutput(result.stderr || result.stdout || "gh command failed");
       throw new McpSkillsError(msg, 502, "upstream_failed");

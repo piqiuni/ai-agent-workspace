@@ -50,9 +50,17 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
     .then(() => import('../../styles/components/85b-recap-combobox.css'));
 }
 
+function detectDefaultTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
 const DEFAULT_SETTINGS: RecapSettings = {
   scope: DEFAULT_RECAP_SCOPE,
-  timeZone: 'UTC',
+  timeZone: detectDefaultTimeZone(),
   cutoverHour: 0,
   executorKind: 'cli-agent',
   cliHostId: null,

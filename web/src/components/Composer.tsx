@@ -41,6 +41,7 @@ export interface ComposerProps {
   sessionModel?: string | null;
   sessionEffort?: string | null;
   usage?: AcpUsage | null;
+  hasHistory?: boolean;
   cwd?: string | null;
   provider?: 'codex' | 'agy' | 'claude-code';
   agyConversationId?: string | null;
@@ -56,7 +57,7 @@ export function Composer(props: ComposerProps) {
 }
 
 function ScopedComposer({
-  userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, usage = null, cwd,
+  userId, hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, usage = null, hasHistory = false, cwd,
   provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, onTriggerBtw, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
@@ -575,7 +576,7 @@ function ScopedComposer({
           ) : null}
           </div>
           <span className="composer-actions">
-            <ComposerContextIndicator usage={isCrossAgentHandoff ? null : usage} model={menus.resolvedModelId} provider={targetProvider} />
+            <ComposerContextIndicator usage={isCrossAgentHandoff ? null : usage} model={menus.resolvedModelId} provider={targetProvider} telemetryUnavailable={hasHistory && !usage && !isCrossAgentHandoff} />
             {running ? (
               <>
                 <IconButton icon={CircleStop} label={t('composer.aria.interrupt')} variant="danger" disabled={!canInterrupt || busy} onClick={() => setConfirmInterrupt(true)} />

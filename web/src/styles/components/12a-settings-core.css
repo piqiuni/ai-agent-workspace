@@ -511,8 +511,22 @@
 }
 
 .diagnostics-actions {
+  justify-content: flex-start;
   flex-wrap: wrap;
+  gap: 10px;
   margin-top: 10px;
+}
+
+.diagnostics-actions__quit {
+  margin-left: auto;
+}
+
+.diagnostics-shortcuts-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .settings-cli-head {

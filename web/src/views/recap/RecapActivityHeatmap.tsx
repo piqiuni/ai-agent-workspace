@@ -70,7 +70,7 @@ export function RecapActivityHeatmap({
       subtitle={t('recap.heatmap.subtitle')}
       cells={cells}
       endDateKey={endDateKey ?? selectedDateKey}
-      weeks={16}
+      weeks={26}
       mode="category"
       legend={legend}
       activeCategory={activeCategory}

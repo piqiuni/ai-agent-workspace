@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Activity, AlertTriangle, RefreshCw, Zap } from 'lucide-react';
 import type { UsageSpeedBucket, UsageSpeedSnapshot, UsageTpsMode } from '../../lib/api';
+import { buildSpeedSparklineGeometry } from '../../components/AgentSpeedPill';
 import { useT } from '../../i18n/store';
 import {
   formatSpeedTps,
@@ -34,6 +35,7 @@ function emptySparkline(): UsageSpeedBucket[] {
  */
 export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentSpeedPanelProps) {
   const { t } = useT();
+  const gradientId = `speed-panel-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [prefs, setPrefs] = useState(() => loadUsageSpeedPrefs());
   useEffect(() => subscribeUsageSpeedPrefs(setPrefs), []);
   const { speed, refreshing, manualRefresh } = useAgentSpeedStream({
@@ -202,31 +204,66 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
             <span className="agent-speed-panel__wave-peak">{`${formatSpeedTps(sparkMax)} tok/s`}</span>
           </div>
           <svg
-            className="agent-speed-panel__svg"
+            className="agent-speed-panel__svg agent-speed-spark__svg"
             viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
             role="img"
             aria-label={t('usage.speed.sparklineLabel')}
             data-testid="agent-speed-panel-sparkline"
           >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent-cyan)" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="var(--accent-cyan)" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
             <line className="usage-grid-line" x1={0} x2={SPARK_W} y1={16} y2={16} />
             <line className="usage-grid-line" x1={0} x2={SPARK_W} y1={38} y2={38} />
             <line className="usage-axis-base" x1={0} x2={SPARK_W} y1={60} y2={60} />
-            {sparkline.slice(-SPARK_BARS).map((bucket, idx) => {
-              const barH = bucket.tps > 0 ? Math.max(6, Math.round((bucket.tps / sparkMax) * 52)) : 4;
+            {(() => {
+              const series = sparkline.slice(-SPARK_BARS);
+              const geom = buildSpeedSparklineGeometry(series, sparkMax, {
+                width: SPARK_W,
+                height: SPARK_H,
+                padX: 6,
+                topY: 8,
+                bottomY: 60,
+              });
+              const sliceW = SPARK_W / Math.max(1, series.length);
               return (
-                <rect
-                  key={`${bucket.ts}-${idx}`}
-                  className={`agent-speed-spark__bar${bucket.tps > 0 ? ' is-lit' : ''}`}
-                  x={idx * 30 + 4}
-                  y={60 - barH}
-                  width={22}
-                  height={barH}
-                  rx={3}
-                >
-                  <title>{`${formatSpeedTps(bucket.tps)} tok/s · ${t('usage.speed.hostConcurrency', { count: bucket.concurrency })}`}</title>
-                </rect>
+                <>
+                  <path
+                    className="agent-speed-spark__area"
+                    d={geom.areaPath}
+                    fill={`url(#${gradientId})`}
+                  />
+                  <path
+                    className="agent-speed-spark__line"
+                    d={geom.linePath}
+                    fill="none"
+                  />
+                  {geom.latest ? (
+                    <circle
+                      className={`agent-speed-spark__dot${geom.latest.tps > 0 ? ' is-lit' : ''}`}
+                      cx={geom.latest.x}
+                      cy={geom.latest.y}
+                      r={3}
+                    />
+                  ) : null}
+                  {series.map((bucket, idx) => (
+                    <rect
+                      key={`${bucket.ts}-${idx}`}
+                      className="agent-speed-spark__hit"
+                      x={idx * sliceW}
+                      y={0}
+                      width={sliceW}
+                      height={SPARK_H}
+                    >
+                      <title>{`${formatSpeedTps(bucket.tps)} tok/s · ${t('usage.speed.hostConcurrency', { count: bucket.concurrency })}`}</title>
+                    </rect>
+                  ))}
+                </>
               );
-            })}
+            })()}
           </svg>
         </div>
       </div>

@@ -133,6 +133,24 @@ export function describeRemoteEntryView(
         tone: entry.relay.status === 'not_configured' ? 'muted' : 'ok',
       },
     ],
-    warnings: entry.warnings,
+    warnings: localizeRemoteWarnings(entry.warnings, t),
   };
+}
+
+const REMOTE_WARNING_KEYS = new Map<string, Parameters<Translator['t']>[0]>([
+  ["Gateway bind is not loopback. Remote reachability depends on the deployer's tunnel, VPN, or firewall.", 'settings.security.remoteWarn.nonLoopback'],
+  ['The session cookie is not marked Secure; HTTPS termination in front of the Gateway does not change this attribute.', 'settings.security.remoteWarn.insecureCookie'],
+  ['CSRF protection is not enforced. State-changing requests rely on the session cookie and same-origin browser behavior.', 'settings.security.remoteWarn.noCsrf'],
+  ['Content-Security-Policy is not set by the Gateway.', 'settings.security.remoteWarn.noCsp'],
+  ["Remote-secure requires HTTPS or a trusted tunnel for transport protection; the CSRF cookie's Secure attribute follows the actual request scheme.", 'settings.security.remoteWarn.remoteSecure'],
+  ['This request used plain HTTP LAN transport. Session and CSRF cookies are not encrypted and a network observer can replay the session.', 'settings.security.remoteWarn.lanHttp'],
+  ['TLS is terminated by a reverse proxy or tunnel. HSTS, certificates, and edge access logs are owned by that layer, not by the Gateway.', 'settings.security.remoteWarn.tlsProxy'],
+]);
+
+export function localizeRemoteWarnings(warnings: readonly string[], t?: Translator['t']): string[] {
+  if (!t) return [...warnings];
+  return warnings.map((warning) => {
+    const key = REMOTE_WARNING_KEYS.get(warning);
+    return key ? t(key) : warning;
+  });
 }

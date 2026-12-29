@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   Copy,
@@ -40,10 +40,24 @@ export interface NodesPairingTransportTabsProps {
   onCancelIntent: () => void;
 }
 
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]';
+  } catch {
+    return /^https?:\/\/(127\.0\.0\.1|localhost|\[?::1\]?)(:\d+)?(\/|$)/i.test(origin.trim());
+  }
+}
+
 function defaultOrigin(remoteEntry: RemoteEntryDescriptor | null): string {
+  const suggestedLan = remoteEntry?.gateway?.suggestedLanOrigin?.trim() || '';
   if (typeof window !== 'undefined' && window.location?.origin) {
+    if (isLoopbackOrigin(window.location.origin) && suggestedLan) {
+      return suggestedLan;
+    }
     return window.location.origin;
   }
+  if (suggestedLan) return suggestedLan;
   const port = remoteEntry?.gateway?.port ?? 8060;
   return `http://127.0.0.1:${port}`;
 }
@@ -63,6 +77,13 @@ export function NodesPairingTransportTabs({
   const { t } = useT();
   const [activeTab, setActiveTab] = useState<PairingTransportTab>('lan');
   const [lanUrl, setLanUrl] = useState(() => defaultOrigin(remoteEntry));
+  const lanEditedRef = useRef(false);
+  useEffect(() => {
+    const suggested = remoteEntry?.gateway?.suggestedLanOrigin?.trim();
+    if (!lanEditedRef.current && suggested && isLoopbackOrigin(lanUrl)) {
+      setLanUrl(suggested);
+    }
+  }, [remoteEntry?.gateway?.suggestedLanOrigin, lanUrl]);
   const [httpsUrl, setHttpsUrl] = useState(() => {
     const fallback = defaultOrigin(remoteEntry);
     return fallback.startsWith('https://') ? fallback : '';
@@ -147,7 +168,10 @@ export function NodesPairingTransportTabs({
               aria-label={t('shell.nodes.pairing.lanUrlLabel')}
               value={lanUrl}
               placeholder={`http://192.168.1.10:${remoteEntry?.gateway?.port ?? 8060}`}
-              onChange={(event) => setLanUrl(event.target.value)}
+              onChange={(event) => {
+                lanEditedRef.current = true;
+                setLanUrl(event.target.value);
+              }}
             />
             <button
               type="button"
@@ -159,6 +183,11 @@ export function NodesPairingTransportTabs({
               <span>{copiedKey === 'lan' ? t('common.action.copied') : t('common.action.copy')}</span>
             </button>
           </div>
+          {trimmedLan && isLoopbackOrigin(trimmedLan) ? (
+            <p className="canvas-note nodes-pairing-warn" data-testid="nodes-pairing-loopback-warn">
+              {t('shell.nodes.pairing.loopbackWarn')}
+            </p>
+          ) : null}
           {trimmedLan ? (
             <div className="nodes-pairing-qr-wrap">
               <QrCodeSvg

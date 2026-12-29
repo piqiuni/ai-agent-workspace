@@ -330,7 +330,7 @@
 
 .create-user {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 96px 84px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 96px auto;
   gap: 6px;
   margin-top: 10px;
 }
@@ -349,6 +349,8 @@
 
 .create-user .button {
   justify-content: center;
+  white-space: nowrap;
+  flex: none;
 }
 
 @media (max-width: 767px) {

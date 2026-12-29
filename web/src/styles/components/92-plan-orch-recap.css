@@ -109,6 +109,26 @@
 }
 
 /* 2. Unified Plan & Orchestrate shell tokens (tab bar, cards, filters) */
+.plan-canvas .plan-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.plan-canvas .plan-header > .activity-canvas-head {
+  width: 100%;
+  flex: 1 1 auto;
+}
+
+.plan-canvas .plan-loading {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plan-loading__project {
+  color: var(--muted);
+}
+
 .plan-canvas .activity-canvas-head,
 [data-testid="orchestrate-view"] .activity-canvas-head {
   box-shadow: none;
@@ -480,33 +500,33 @@
 
 .activity-heatmap__weekdays {
   display: grid;
-  grid-template-rows: 14px repeat(7, 12px);
-  gap: 3px;
+  grid-template-rows: 16px repeat(7, 13px);
+  gap: 4px;
   color: var(--faint);
   font-size: var(--fs-2xs);
-  line-height: 12px;
+  line-height: 13px;
   text-align: right;
   padding-right: 2px;
 }
 
 .activity-heatmap__month-spacer {
-  height: 14px;
+  height: 16px;
 }
 
 .activity-heatmap__weeks {
   display: inline-flex;
-  gap: 3px;
+  gap: 4px;
 }
 
 .activity-heatmap__col {
   display: grid;
-  grid-template-rows: 14px repeat(7, 12px);
-  gap: 3px;
+  grid-template-rows: 16px repeat(7, 13px);
+  gap: 4px;
 }
 
 .activity-heatmap__month {
   font-size: var(--fs-2xs);
-  line-height: 14px;
+  line-height: 16px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -514,12 +534,12 @@
 
 .activity-heatmap__swatch,
 .activity-heatmap__cell {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   padding: 0;
-  border-radius: 2px;
-  border: 1px solid var(--line-subtle);
-  background: var(--surface-recessed);
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--surface-hover);
 }
 
 button.activity-heatmap__cell {
@@ -548,7 +568,8 @@ button.activity-heatmap__cell:focus-visible {
 
 /* Intensity levels (daily token volume) */
 .activity-heatmap__cell--l0 {
-  background: var(--surface-recessed);
+  background: var(--surface-hover);
+  border-color: var(--line);
 }
 .activity-heatmap__cell--l1 {
   background: color-mix(in srgb, var(--accent) 26%, var(--surface-recessed));

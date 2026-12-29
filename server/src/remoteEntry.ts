@@ -1,3 +1,4 @@
+import os from "node:os";
 import {
   classifyBindExposure,
   REMOTE_CSP_POLICY,
@@ -55,6 +56,7 @@ export interface RemoteEntryDescriptor {
     host: string;
     port: number;
     exposure: RemoteEntryExposure;
+    suggestedLanOrigin?: string | null;
   };
   boundary: RemoteEntryBoundary;
   entrypoints: {
@@ -129,6 +131,32 @@ export function deriveDeploymentMode(input: {
   return "https-proxy";
 }
 
+function ipv4Priority(address: string): number {
+  if (address.startsWith("192.168.")) return 0;
+  if (address.startsWith("10.")) return 1;
+  const second = Number(address.split(".")[1] ?? -1);
+  if (address.startsWith("172.") && second >= 16 && second <= 31) return 2;
+  return 3;
+}
+
+export function detectLanIpv4Addresses(
+  interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces(),
+): string[] {
+  const found: string[] = [];
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.internal) continue;
+      if (entry.family !== "IPv4" && (entry.family as unknown) !== 4) continue;
+      if (!entry.address || entry.address.startsWith("169.254.") || entry.address.startsWith("127.")) {
+        continue;
+      }
+      if (!found.includes(entry.address)) found.push(entry.address);
+    }
+  }
+  return found.sort((a, b) => ipv4Priority(a) - ipv4Priority(b) || a.localeCompare(b));
+}
+
 export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescriptor {
   const exposure = classifyBindExposure(input.host);
   const securityMode =
@@ -173,6 +201,11 @@ export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescrip
     );
   }
 
+  const lanAddresses = detectLanIpv4Addresses();
+  const suggestedLanOrigin = lanAddresses[0]
+    ? `http://${lanAddresses[0]}:${input.port}`
+    : null;
+
   return {
     revision: "remote-entry-v2",
     readOnly: true,
@@ -180,6 +213,7 @@ export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescrip
       host: input.host,
       port: input.port,
       exposure,
+      suggestedLanOrigin,
     },
     boundary: {
       deploymentMode,

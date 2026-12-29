@@ -639,8 +639,9 @@ export function PlanView({
       ) : tab === 'okr' ? (
         <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : loading ? (
-        <div className="plan-loading">
-          <Spinner size={18} />
+        <div className="plan-loading" role="status">
+          <Spinner size={18} /><span>{t('pm.detail.loading')}</span>
+          {projects.find((p) => p.id === projectId)?.name ? <span className="plan-loading__project">{`· ${projects.find((p) => p.id === projectId)!.name}`}</span> : null}
         </div>
       ) : tab === 'reviews' ? (
         <>
