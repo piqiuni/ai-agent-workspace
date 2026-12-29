@@ -249,7 +249,7 @@ test('2-column Paseo-style popover renders CLI rail, persistent search across CL
   );
   assert.doesNotMatch(singleColPopover, /data-testid="composer-model-filter"/);
 
-  // Unified trigger includes compact badge + concrete model + effort
+  // Unified model trigger omits inline effort; effort renders separately via ComposerEffortChip.
   const triggerHtml = renderToStaticMarkup(
     createElement(ComposerModelEffortTrigger, {
       provider: 'claude-code',
@@ -262,7 +262,7 @@ test('2-column Paseo-style popover renders CLI rail, persistent search across CL
   );
   assert.match(triggerHtml, /agent-badge--claude-code/);
   assert.match(triggerHtml, /claude-sonnet-4-6/);
-  assert.match(triggerHtml, /high/);
+  assert.doesNotMatch(triggerHtml, /composer-model-effort__sep/);
 });
 
 test('Draft & Active composers unify CLI + model trigger and NEVER show Provider 默认 or bare 模型', () => {
@@ -284,7 +284,7 @@ test('Draft & Active composers unify CLI + model trigger and NEVER show Provider
   assert.match(activeHtml, /gpt-5\.4/);
   assert.doesNotMatch(activeHtml, />模型</);
   assert.match(activeHtml, /data-testid="composer-context-indicator"/);
-  assert.match(activeHtml, /75% · 204K/);
+  assert.match(activeHtml, /25% · 68K/);
 
   const draftOptionsHtml = renderToStaticMarkup(
     createElement(DraftComposerOptions, {
@@ -339,14 +339,14 @@ test('Draft & Active composers unify CLI + model trigger and NEVER show Provider
     }),
   );
   assert.match(draftViewHtml, /data-testid="composer-context-indicator"/);
-  assert.match(draftViewHtml, /100% · 272K/);
+  assert.match(draftViewHtml, /0% · 0/);
   assert.doesNotMatch(draftViewHtml, /Provider 默认/);
 });
 
 test('ComposerContextIndicator tones, QuickWindow picker cleanup, Popout/Split mount, and server size fallbacks', () => {
   setLocale('en-US');
 
-  assert.equal(resolveContextCapacity(null, 'gpt-5.4').availablePct, 100);
+  assert.equal(resolveContextCapacity(null, 'gpt-5.4').usedPct, 0);
   assert.equal(resolveContextCapacity({ used: 220_000, size: 272_000 }, 'gpt-5.4').tone, 'warn');
   assert.equal(resolveContextCapacity({ used: 260_000, size: 272_000 }, 'gpt-5.4').tone, 'danger');
 
@@ -358,7 +358,7 @@ test('ComposerContextIndicator tones, QuickWindow picker cleanup, Popout/Split m
   );
   assert.match(warnHtml, /is-warn/);
   assert.match(warnHtml, /data-context-tone="warn"/);
-  assert.match(warnHtml, /19% · 52K/);
+  assert.match(warnHtml, /81% · 220K/);
   assert.match(warnHtml, /width="14" height="14"/);
 
   const dangerHtml = renderToStaticMarkup(

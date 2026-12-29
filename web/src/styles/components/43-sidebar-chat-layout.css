@@ -153,10 +153,10 @@
   color: var(--accent-strong);
 }
 
-/* 2. Unified Centered Conversation Track (880px max, symmetrical 24px gutters) */
+/* 2. Unified Centered Conversation Track (dynamic wide track, symmetrical 24px gutters) */
 .transcript-body {
   width: 100%;
-  max-width: 880px;
+  max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px));
   margin: 0 auto;
   padding: 24px 24px 32px;
 }
@@ -176,7 +176,7 @@
   flex-wrap: wrap;
   gap: 8px 14px;
   width: 100%;
-  max-width: 880px;
+  max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px));
   margin: 0 auto;
   padding: 7px 24px;
 }
@@ -219,7 +219,7 @@
 
 .composer-track {
   width: 100%;
-  max-width: 880px;
+  max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px));
   margin: 0 auto;
   padding: 0 24px;
 }

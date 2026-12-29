@@ -59,8 +59,9 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  height: 26px;
   min-height: 26px;
+  height: auto;
+  padding-block: 2px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -144,18 +145,51 @@
 
 .task-ws-item__main {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
   flex: 1 1 auto;
   min-width: 0;
-  height: 26px;
-  padding: 0 6px 0 2px;
+  min-height: 22px;
+  height: auto;
+  padding: 1px 6px 1px 2px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
+}
+
+.task-ws-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-left: 17px;
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+  line-height: 1.25;
+}
+
+.task-ws-item__branch {
+  flex: 0 1 auto;
+  max-width: 48%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.task-ws-item__worktree {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
 }
 
 .task-ws-item.is-selected .task-ws-item__main {

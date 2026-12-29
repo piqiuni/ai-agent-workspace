@@ -432,6 +432,7 @@ export function ConsoleView({
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
     onOpenProjectSettings: () => { setDrawerOpen(false); dialogs.openSettings('projects'); },
+    onOpenUsage: () => { setDrawerOpen(false); setActiveActivity('usage'); },
     onImportProjects: openProjectImport,
   };
 

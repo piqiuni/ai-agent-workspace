@@ -39,14 +39,21 @@ test('misans-vf is installed, imported statically in main.tsx, and leads UI font
   const themeCss = read('web/src/styles/theme.css');
   const uiFontMatch = themeCss.match(/--ui-font:\s*([^;]+);/);
   assert.ok(uiFontMatch, 'theme.css must declare --ui-font');
-  const expectedStack = `"${family}", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif`;
+  const expectedStack = `"MiSans VF", "${family}", "Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", system-ui, sans-serif`;
   assert.equal(uiFontMatch[1].trim(), expectedStack);
   assert.equal(UI_FONT_STACKS.system, expectedStack);
   assert.equal(UI_FONT_STACKS['cjk-sans'], expectedStack);
+  assert.match(themeCss, /--fw-body:\s*330;/);
+  assert.match(themeCss, /--fw-ui-strong:\s*450;/);
 
   for (const stack of [uiFontMatch[1], UI_FONT_STACKS.system, UI_FONT_STACKS['cjk-sans']]) {
+    const misansVfIdx = stack.indexOf('"MiSans VF"');
     const misansIdx = stack.indexOf(`"${family}"`);
-    assert.ok(misansIdx === 0, `expected "${family}" first in ${stack}`);
+    const notoIdx = stack.indexOf('"Noto Sans SC"');
+    const harmonyIdx = stack.indexOf('"HarmonyOS Sans SC"');
+    assert.ok(misansVfIdx === 0, `expected "MiSans VF" first in ${stack}`);
+    assert.ok(misansIdx > misansVfIdx, `expected "${family}" after "MiSans VF" in ${stack}`);
+    assert.ok(notoIdx > -1 && harmonyIdx > notoIdx, `expected Noto Sans SC before HarmonyOS Sans SC in ${stack}`);
     assert.equal(stack.indexOf('Inter'), -1, `Inter must not appear in ${stack}`);
     assert.equal(stack.indexOf('Segoe UI'), -1, `Segoe UI must not appear in ${stack}`);
   }
@@ -132,14 +139,14 @@ test('32-paseo-nav.css is statically imported after 32-context-menu.css with no 
   }
 });
 
-test('04-rail-tree.css sets crisp typography scale, 400/500 weights, and 11px tabular badge floor', () => {
+test('04-rail-tree.css sets crisp typography scale, --fw-body/--fw-ui-strong weights, and 11px tabular badge floor', () => {
   const css = read('web/src/styles/components/04-rail-tree.css');
   assert.match(css, /--tree-meta:\s*11\.5px;/);
   assert.match(css, /--tree-title:\s*13px;/);
   assert.match(css, /--tree-host:\s*11\.5px;/);
-  assert.match(css, /\.rail \.paseo-workspace__name,\s*\.rail \.ws-rail-card__name\s*\{[^}]*font-weight:\s*400;/);
-  assert.match(css, /\.rail \.paseo-session-row__title,\s*\.rail \.paseo-search-row__title\s*\{[^}]*font-weight:\s*400;/);
-  assert.match(css, /\.is-selected[\s\S]*?font-weight:\s*500;/);
+  assert.match(css, /\.rail \.paseo-workspace__name,\s*\.rail \.ws-rail-card__name\s*\{[^}]*font-weight:\s*var\(--fw-body\);/);
+  assert.match(css, /\.rail \.paseo-session-row__title,\s*\.rail \.paseo-search-row__title\s*\{[^}]*font-weight:\s*var\(--fw-body\);/);
+  assert.match(css, /\.is-selected[\s\S]*?font-weight:\s*var\(--fw-ui-strong\);/);
   assert.match(css, /font-size:\s*max\(11px,\s*calc\(var\(--tree-meta\)\s*-\s*0\.5px\)\);/);
   assert.match(css, /font-variant-numeric:\s*tabular-nums;/);
 });

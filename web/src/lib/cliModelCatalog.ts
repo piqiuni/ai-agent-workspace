@@ -496,7 +496,7 @@ export function resolveContextCapacity(
   const usedPct =
     size > 0 ? Math.max(0, Math.min(100, Math.round((rawUsed / size) * 100))) : 0;
   const tone: ContextCapacitySnapshot['tone'] =
-    availablePct < 10 ? 'danger' : availablePct < 25 ? 'warn' : 'normal';
+    usedPct > 90 ? 'danger' : usedPct > 75 ? 'warn' : 'normal';
   return {
     used: rawUsed,
     size,

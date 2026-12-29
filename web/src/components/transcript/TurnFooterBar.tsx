@@ -6,6 +6,7 @@ import type { AcpUsage } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import {
   formatCacheHitRate,
+  formatCompactTokens,
   formatOutputSpeed,
   formatTurnTimestamp,
   formatTurnDuration,
@@ -128,28 +129,37 @@ export const TurnFooterBar = memo(function TurnFooterBar({
   }, [onForkTurn, sessionId, turn.id]);
 
   const timing = resolveTurnTiming(turn, store, fallbackUsage);
+  const stepDurationMs =
+    typeof turn.outputDurationMs === 'number' &&
+    Number.isFinite(turn.outputDurationMs) &&
+    turn.outputDurationMs > 0
+      ? Math.round(turn.outputDurationMs)
+      : (timing.durationMs ?? null);
+  // Strict per-turn/step metrics: never fall back to session-level cumulative totals.
   const metrics = resolveTurnOutputMetrics(
     {
       ...turn,
       startedAt: timing.startedAt,
       completedAt: timing.completedAt,
-      durationMs: timing.durationMs ?? turn.durationMs,
+      durationMs: stepDurationMs,
     },
-    fallbackUsage,
+    null,
   );
   const timestamp = formatTurnTimestamp(timing.completedAt, locale);
-  const durationText = formatTurnDuration(timing.durationMs ?? metrics.durationMs);
+  const durationText = formatTurnDuration(stepDurationMs ?? metrics.durationMs);
   const cacheHitText = formatCacheHitRate(metrics.cacheHitRate);
   const speedText = formatOutputSpeed(metrics.tokensPerSecond);
+  const inputCompact = formatCompactTokens(metrics.inputTokens);
+  const outputCompact = formatCompactTokens(metrics.outputTokens);
   const model = extractTurnModel(turn, store);
 
-  const hasMetrics =
-    timestamp !== null ||
-    durationText !== null ||
-    metrics.outputTokens !== null ||
+  const hasStepMetrics =
+    inputCompact !== null ||
+    outputCompact !== null ||
     cacheHitText !== null ||
-    speedText !== null ||
-    model !== null;
+    durationText !== null ||
+    speedText !== null;
+  const hasMetrics = timestamp !== null || hasStepMetrics || model !== null;
 
   return (
     <div className="turn-footer-meta" data-turn-meta={turn.id}>
@@ -209,6 +219,58 @@ export const TurnFooterBar = memo(function TurnFooterBar({
 
       {hasMetrics ? (
         <div className="turn-footer-meta__metrics" data-turn-metrics={turn.id}>
+          {hasStepMetrics ? (
+            <span
+              className="turn-footer-meta__step-metrics"
+              data-turn-step-metrics={turn.id}
+            >
+              {inputCompact !== null && outputCompact !== null ? (
+                <span
+                  className="turn-footer-meta__item"
+                  data-turn-input-tokens={metrics.inputTokens ?? undefined}
+                  data-turn-output-tokens={metrics.outputTokens ?? undefined}
+                >
+                  {t('console.transcript.turnInOutTokens', {
+                    input: inputCompact,
+                    output: outputCompact,
+                  })}
+                </span>
+              ) : metrics.outputTokens !== null ? (
+                <span
+                  className="turn-footer-meta__item"
+                  data-turn-output-tokens={metrics.outputTokens}
+                >
+                  {t('console.transcript.turnOutputTokens', {
+                    tokens: metrics.outputTokens.toLocaleString(),
+                  })}
+                </span>
+              ) : metrics.inputTokens !== null ? (
+                <span
+                  className="turn-footer-meta__item"
+                  data-turn-input-tokens={metrics.inputTokens}
+                >
+                  {t('console.transcript.turnInputTokens', {
+                    tokens: inputCompact ?? String(metrics.inputTokens),
+                  })}
+                </span>
+              ) : null}
+              {cacheHitText !== null ? (
+                <span className="turn-footer-meta__item" data-turn-cache-rate={cacheHitText}>
+                  {t('console.transcript.turnCacheHitRate', { rate: cacheHitText })}
+                </span>
+              ) : null}
+              {durationText !== null ? (
+                <span className="turn-footer-meta__item" data-turn-duration={durationText}>
+                  {durationText}
+                </span>
+              ) : null}
+              {speedText !== null ? (
+                <span className="turn-footer-meta__item" data-turn-tps={speedText}>
+                  {t('console.acp.speed', { tps: speedText })}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
           {timestamp !== null ? (
             <time
               className="turn-footer-meta__item turn-footer-meta__time"
@@ -221,31 +283,6 @@ export const TurnFooterBar = memo(function TurnFooterBar({
               ) : null}
               <span className="turn-footer-meta__absolute">{timestamp.absolute}</span>
             </time>
-          ) : null}
-          {durationText !== null ? (
-            <span className="turn-footer-meta__item" data-turn-duration={durationText}>
-              {durationText}
-            </span>
-          ) : null}
-          {metrics.outputTokens !== null ? (
-            <span
-              className="turn-footer-meta__item"
-              data-turn-output-tokens={metrics.outputTokens}
-            >
-              {t('console.transcript.turnOutputTokens', {
-                tokens: metrics.outputTokens.toLocaleString(),
-              })}
-            </span>
-          ) : null}
-          {cacheHitText !== null ? (
-            <span className="turn-footer-meta__item" data-turn-cache-rate={cacheHitText}>
-              {t('console.transcript.turnCacheHitRate', { rate: cacheHitText })}
-            </span>
-          ) : null}
-          {speedText !== null ? (
-            <span className="turn-footer-meta__item" data-turn-tps={speedText}>
-              {t('console.acp.speed', { tps: speedText })}
-            </span>
           ) : null}
           {model !== null ? (
             <span className="turn-footer-meta__item" data-turn-model={model} title={model}>

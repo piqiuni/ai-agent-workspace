@@ -15,10 +15,7 @@ import {
   type SessionSummary,
   type Workspace,
 } from '../../lib/api';
-import {
-  resolveLatestOutputMetrics,
-  type LiveSessionSpeedSample,
-} from '../../lib/sessionUsage';
+import { type LiveSessionSpeedSample } from '../../lib/sessionUsage';
 import type { DraftSessionState } from '../../lib/draftSession';
 import type { NotificationTarget } from '../../lib/desktop';
 import type {
@@ -33,7 +30,6 @@ import { Composer } from '../../components/Composer';
 import { DraftSessionView } from '../../components/DraftSessionView';
 import { TurnLinkChainBar, useTurnLinkChain } from '../../components/HandoffProviderBar';
 import { LazyPanel } from '../../components/LazyPanel';
-import { ConsoleUsageBar } from './ConsoleUsageBar';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
@@ -178,17 +174,15 @@ export function ConsoleMain(props: ConsoleMainProps) {
   const [externalBusyNotice, setExternalBusyNotice] =
     useState<ExternalBusyNoticeState | null>(null);
   const [recheckingExternalBusy, setRecheckingExternalBusy] = useState(false);
-  const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
+  const [_liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
   const handoffChain = useTurnLinkChain(
     activeTabKind === 'agent' ? selectedHostId : null,
     activeTabKind === 'agent' ? selectedSessionId : null,
   );
-  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
 
   useEffect(() => {
     setExternalBusyNotice(null);
     setRecheckingExternalBusy(false);
-    setCheckpointsOpen(false);
   }, [selectedHostId, selectedSessionId]);
 
   useEffect(() => {
@@ -250,28 +244,22 @@ export function ConsoleMain(props: ConsoleMainProps) {
   const interactionMode = sessionInteractionMode(selectedSessionId, effectiveSession);
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const externalBusy = interactionMode === 'external-busy';
-  const latestMetrics = resolveLatestOutputMetrics({
-    usage: acpUsage,
-    turns: structure,
-    liveSpeed,
-    running,
-  });
-  const showCheckpointTrigger = Boolean(
-    !draftSession &&
+  const acpSelectOptions =
+    effectiveProvider === 'agy' && !draftSession && activeTabKind === 'agent'
+      ? acpConfigOptions.filter(
+          (option) =>
+            option.type === 'select' &&
+            ['thought_level', 'model', 'speed', 'model_config'].includes(
+              option.category ?? '',
+            ),
+        )
+      : [];
+  const showSwarmBanner = Boolean(
+    effectiveProvider === 'agy' &&
       activeTabKind === 'agent' &&
-      selectedHostId &&
-      selectedSessionId &&
-      !readonlyMirror,
-  );
-  const hasUsageBar = Boolean(
-    !draftSession &&
-      activeTabKind === 'agent' &&
-      (acpUsage ||
-        latestMetrics.inputTokens !== null ||
-        latestMetrics.outputTokens !== null ||
-        latestMetrics.cacheHitRate !== null ||
-        latestMetrics.tokensPerSecond !== null ||
-        latestMetrics.durationMs !== null),
+      onOpenSwarm &&
+      (swarmSnapshot || session?.swarmSummary) &&
+      (effectiveSession?.status === 'running' || effectiveSession?.status === 'waiting'),
   );
 
   useEffect(() => {
@@ -609,54 +597,40 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </>
       )}
 
-      {effectiveProvider === 'agy' &&
-        activeTabKind === 'agent' &&
-        onOpenSwarm &&
-        (swarmSnapshot || session?.swarmSummary) ? (
+      {showSwarmBanner && onOpenSwarm ? (
         <SwarmStatusBanner
           snapshot={swarmSnapshot}
           summary={session?.swarmSummary ?? null}
-          sessionStatus={session?.status}
+          sessionStatus={effectiveSession?.status}
           onOpenInspector={onOpenSwarm}
         />
       ) : null}
 
-      <ConsoleUsageBar
-        effectiveProvider={effectiveProvider}
-        hasUsageBar={hasUsageBar}
-        showCheckpointTrigger={showCheckpointTrigger}
-        acpUsage={acpUsage}
-        structure={structure}
-        liveSpeed={liveSpeed}
-        running={running}
-        acpConfigOptions={acpConfigOptions}
-        acpConfigBusy={acpConfigBusy}
-        updateAcpConfig={updateAcpConfig}
-        onOpenCheckpoints={() => setCheckpointsOpen(true)}
-      />
-
-      {checkpointsOpen && selectedHostId && selectedSessionId ? (
-        <LazyPanel
-          key={`checkpoints:${selectedHostId}:${selectedSessionId}`}
-          cacheKey="checkpoint-drawer"
-          label={t('checkpoints.title')}
-          load={() =>
-            import('../../components/CheckpointDrawer').then((module) => ({
-              default: module.CheckpointDrawer,
-            }))
-          }
-          render={(CheckpointDrawer) => (
-            <CheckpointDrawer
-              open={checkpointsOpen}
-              hostId={selectedHostId}
-              sessionId={selectedSessionId}
-              cwd={effectiveSession?.cwd ?? null}
-              provider={effectiveProvider}
-              latestTurnId={activeTurnId ?? structure.at(-1)?.id ?? null}
-              onClose={() => setCheckpointsOpen(false)}
-            />
-          )}
-        />
+      {acpSelectOptions.length > 0 ? (
+        <div
+          className="acp-config-strip"
+          role="region"
+          aria-label={t('console.acp.status')}
+        >
+          {acpSelectOptions.map((option) => (
+            <label className="acp-usage__config" key={option.id}>
+              <span>{option.name}</span>
+              <select
+                value={String(option.currentValue)}
+                disabled={acpConfigBusy}
+                onChange={(event) =>
+                  void updateAcpConfig(option.id, event.target.value)
+                }
+              >
+                {(option.options ?? []).map((entry) => (
+                  <option value={entry.value} key={entry.value}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
       ) : null}
 
       {readonlyMirror && activeTabKind === 'agent' ? (

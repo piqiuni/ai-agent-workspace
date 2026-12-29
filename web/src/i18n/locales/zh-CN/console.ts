@@ -516,6 +516,7 @@ export const console = {
   'console.acp.inputTokens': '输入 {tokens} tok',
   'console.acp.cacheHitRate': '缓存 {rate}%',
   'console.transcript.turnInputTokens': '输入 {tokens} tok',
+  'console.transcript.turnInOutTokens': '{input} / {output} tok',
   'console.transcript.turnCacheHitRate': '缓存 {rate}%',
   'console.draft.tabTitle': '新建会话',
   'console.draft.title': '开始新对话',

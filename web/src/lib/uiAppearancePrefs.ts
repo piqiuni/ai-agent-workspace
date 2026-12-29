@@ -53,7 +53,7 @@ export const SIDEBAR_GROUPINGS: readonly SidebarGrouping[] = ['by-host', 'by-pro
 
 export const CHAT_WIDTH_MAP: Record<ChatWidthPreset, string> = {
   narrow: '740px',
-  standard: '880px',
+  standard: 'var(--chat-track-max-width, clamp(880px, 68vw, 1280px))',
   wide: '1080px',
   full: '1320px',
 };
@@ -193,7 +193,11 @@ export function applyAppearanceStudioPrefs(
   root.dataset.sidebarGrouping = prefs.sidebarGrouping;
 
   const radii = CORNER_RADIUS_MAP[prefs.cornerRadius];
-  root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
+  if (prefs.chatWidth === 'standard') {
+    root.style.removeProperty('--chat-max-width');
+  } else {
+    root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
+  }
   root.style.setProperty('--radius', radii.base);
   root.style.setProperty('--radius-sm', radii.sm);
   root.style.setProperty('--radius-lg', radii.lg);

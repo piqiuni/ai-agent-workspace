@@ -316,10 +316,7 @@ export function deriveSwarmBannerState({
   }
   const counts = summarizeSwarmCounts(snapshot ?? effective, lifecycle);
   return {
-    visible:
-      lifecycle === 'live'
-        ? counts.activeCount > 0 || counts.waitingCount > 0 || counts.totalMembers > 0
-        : counts.totalMembers > 0 || counts.planTotal > 0 || counts.boardHeadSeq > 0,
+    visible: lifecycle === 'live' && (counts.activeCount > 0 || counts.waitingCount > 0),
     lifecycle,
     silentWait: lifecycle === 'live' && isCoordinatorSilentWait(snapshot, effective, sessionStatus),
     title: effective.title,

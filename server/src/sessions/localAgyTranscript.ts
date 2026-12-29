@@ -321,6 +321,7 @@ export interface LocalAgyTranscriptState {
   toolSteps: number;
   lastTurnInput: number | null;
   peakInput: number | null;
+  lastStepTimestamp: number | null;
   lineSeq: number;
   tokenUsage: LocalAgyTokenUsage;
 }
@@ -351,6 +352,7 @@ export function createLocalAgyTranscriptState(
     toolSteps: 0,
     lastTurnInput: null,
     peakInput: null,
+    lastStepTimestamp: null,
     lineSeq: 0,
     tokenUsage: {
       inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0,
@@ -446,6 +448,7 @@ export function applyLocalAgyTranscriptLine(
         },
       ],
     };
+    if (ts !== null) state.lastStepTimestamp = ts;
     state.turns.push(state.currentTurn);
     return { touchedTurnId: state.currentTurn.id, parsed: true };
   }
@@ -463,6 +466,7 @@ export function applyLocalAgyTranscriptLine(
       if (body && !/\[swarm\] new board message #\d+$/i.test(body)) {
         const turn = ensureTurn();
         turn.items.push({ id: `agy-${stepIndex}-sys`, type: "userMessage", text: boundLocalText(body, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-sys`, type: "userMessage", text: body } });
+        if (ts !== null) state.lastStepTimestamp = ts;
         return { touchedTurnId: turn.id, parsed: true };
       }
     }
@@ -477,10 +481,41 @@ export function applyLocalAgyTranscriptLine(
       turn.completedAt = ts;
       turn.durationMs = turn.startedAt !== null ? Math.max(0, ts - turn.startedAt) : null;
     }
+    const explicitOutputMs = nonNegInt(
+      obj.output_duration_ms ?? obj.generation_duration_ms ?? obj.duration_ms ?? obj.durationMs,
+    );
+    const derivedOutputMs =
+      explicitOutputMs > 0
+        ? explicitOutputMs
+        : state.lastStepTimestamp !== null && ts !== null && ts > state.lastStepTimestamp
+          ? ts - state.lastStepTimestamp
+          : null;
+    if (ts !== null) state.lastStepTimestamp = ts;
     const stepContext = inTok + cacheRead;
     if (stepContext > 0) {
       state.lastTurnInput = stepContext;
       state.peakInput = state.peakInput === null ? stepContext : Math.max(state.peakInput, stepContext);
+    }
+    if (stepContext > 0 || outTok > 0) {
+      // Populate per-turn/step metrics (never cumulative session totals).
+      if (stepContext > 0) {
+        turn.inputTokens = stepContext;
+        turn.cachedInputTokens = cacheRead;
+        turn.cacheHitRate = Math.round(Math.min(100, (cacheRead / stepContext) * 100) * 10) / 10;
+      }
+      if (outTok > 0) {
+        turn.outputTokens = outTok;
+        if (derivedOutputMs !== null && derivedOutputMs > 0) {
+          turn.outputDurationMs = derivedOutputMs;
+          if (derivedOutputMs >= 200) {
+            turn.tokensPerSecond = Math.round((outTok / (derivedOutputMs / 1000)) * 10) / 10;
+          }
+        }
+      } else if (derivedOutputMs !== null && derivedOutputMs > 0 && turn.outputDurationMs == null) {
+        turn.outputDurationMs = derivedOutputMs;
+      }
+    } else if (derivedOutputMs !== null && derivedOutputMs > 0 && turn.outputDurationMs == null) {
+      turn.outputDurationMs = derivedOutputMs;
     }
     const thinking = extractAgyMessageText(obj.thinking);
     if (thinking) {
@@ -506,6 +541,7 @@ export function applyLocalAgyTranscriptLine(
   }
 
   if (type === "GENERIC" && source === "MODEL") {
+    if (ts !== null) state.lastStepTimestamp = ts;
     const content = nonEmptyStr(obj.content);
     if (!content) return { touchedTurnId: null, parsed: true };
     const target = state.pendingTools.shift();
@@ -523,6 +559,7 @@ export function applyLocalAgyTranscriptLine(
   }
 
   if (type === "ERROR_MESSAGE") {
+    if (ts !== null) state.lastStepTimestamp = ts;
     const turn = ensureTurn();
     const errText = nonEmptyStr(obj.content ?? obj.error) ?? "AGY error";
     turn.status = "error";

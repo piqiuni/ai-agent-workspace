@@ -201,17 +201,15 @@ test('#12 & #3: SessionUsageMetrics and Transcript TurnFooterMeta show context, 
   assert.match(metricsHtml, /62\.4 tok\/s/);
   assert.match(metricsHtml, /37\.5s/);
 
-  // ConsoleMain must directly import SessionUsageMetrics instead of wrapping it in LazyPanel.
+  // Issue #647: ConsoleMain removes fixed bottom ConsoleUsageBar and checkpoint button.
   const consoleMainSource = fs.readFileSync(
     path.resolve(here, '../src/views/console/ConsoleMain.tsx'),
     'utf8',
   );
-  assert.match(
-    consoleMainSource,
-    /import\s*\{\s*SessionUsageMetrics\s*\}\s*from\s*['"]\.\.\/\.\.\/components\/SessionUsageMetrics['"]/,
-  );
+  assert.doesNotMatch(consoleMainSource, /ConsoleUsageBar/);
+  assert.doesNotMatch(consoleMainSource, /checkpoint-trigger/);
 
-  // Latest completed turn inherits session usage fallback if per-turn token counts were omitted (never only "7m 46s").
+  // Explicit fallback helper still works when callers pass fallbackUsage directly.
   const store = new TranscriptStore();
   store.reset([
     {
@@ -233,6 +231,7 @@ test('#12 & #3: SessionUsageMetrics and Transcript TurnFooterMeta show context, 
   assert.equal(fallbackMetrics.cacheHitRate, 94.2);
   assert.equal(fallbackMetrics.tokensPerSecond, 62.4);
 
+  // Per-turn footer must NOT fall back to session-level cumulative usage.
   const transcriptHtml = renderToStaticMarkup(
     createElement(Transcript, {
       structure: store.getStructure(),
@@ -247,9 +246,9 @@ test('#12 & #3: SessionUsageMetrics and Transcript TurnFooterMeta show context, 
   assert.match(transcriptHtml, /data-turn-meta="turn-1"/);
   assert.match(transcriptHtml, /data-turn-action="copy"/);
   assert.match(transcriptHtml, /data-turn-action="fork"/);
-  assert.match(transcriptHtml, /2,340 tok/);
-  assert.match(transcriptHtml, /缓存 94\.2%/);
-  assert.match(transcriptHtml, /62\.4 tok\/s/);
+  assert.doesNotMatch(transcriptHtml, /2,340 tok/);
+  assert.doesNotMatch(transcriptHtml, /缓存 94\.2%/);
+  assert.doesNotMatch(transcriptHtml, /62\.4 tok\/s/);
   assert.match(transcriptHtml, /7m 46s/);
 });
 

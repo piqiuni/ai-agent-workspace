@@ -1,4 +1,3 @@
-import * as React from 'react';
 import {
   useCallback,
   useEffect,
@@ -7,12 +6,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { Code2 } from 'lucide-react';
-import { useT } from '../../i18n/store';
-import { IconButton } from '../ui';
 import { shouldSendComposerMessage, type SendKeyMode } from '../../lib/shortcuts';
 import {
-  applyCodeBlockFormat,
   applyInlineFormat,
   applyMarkdownNewline,
   applyTabIndent,
@@ -124,11 +119,6 @@ export function useComposerMarkdownEditing({
     [textareaRef],
   );
 
-  const insertCodeBlock = useCallback(() => {
-    if (disabled) return;
-    applyResult(applyCodeBlockFormat(readState()), true);
-  }, [applyResult, disabled, readState]);
-
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
       if (disabled) return false;
@@ -153,12 +143,6 @@ export function useComposerMarkdownEditing({
           event.preventDefault();
           event.stopPropagation();
           applyResult(applyInlineFormat(state, '`'));
-          return true;
-        }
-        if (event.shiftKey && lower === 'c') {
-          event.preventDefault();
-          event.stopPropagation();
-          applyResult(applyCodeBlockFormat(state));
           return true;
         }
       }
@@ -194,28 +178,5 @@ export function useComposerMarkdownEditing({
     [applyResult, blockPopovers, disabled, readState, sendKeyMode],
   );
 
-  return { handleKeyDown, insertCodeBlock };
-}
-
-export function ComposerCodeBlockButton({
-  disabled = false,
-  onClick,
-}: {
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  const { t } = useT();
-  const label = t('composer.markdown.insertCodeBlock');
-  return (
-    <IconButton
-      icon={Code2}
-      iconSize={15}
-      label={label}
-      title={t('composer.markdown.insertCodeBlockTitle')}
-      className="composer-chip--markdown"
-      disabled={disabled}
-      data-testid="composer-insert-codeblock"
-      onClick={onClick}
-    />
-  );
+  return { handleKeyDown };
 }

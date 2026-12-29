@@ -303,7 +303,7 @@ test('Issue #177 #4 & #6: CSS contracts (no inner 100dvh, Paseo markdown, slim T
   // Verify SwarmStatusBanner width/margin contract and TurnNavRail hairline sizing
   const swarmCss = fs.readFileSync(path.join(stylesDir, 'components/15-agy-swarm.css'), 'utf8');
   assert.match(swarmCss, /\.swarm-banner\s*\{[^}]*width:\s*100%/);
-  assert.match(swarmCss, /\.swarm-banner\s*\{[^}]*max-width:\s*880px/);
+  assert.match(swarmCss, /\.swarm-banner\s*\{[^}]*max-width:\s*var\(--chat-track-max-width/);
   assert.match(swarmCss, /\.swarm-banner\s*\{[^}]*margin:\s*0 auto 8px/);
   assert.match(swarmCss, /\.swarm-banner\s*\{[^}]*box-sizing:\s*border-box/);
 
@@ -440,7 +440,7 @@ test('Issue #177 #4 & #6 Playwright geometry: no 40px bottom clipping at 720p/80
     const bannerNode = createElement(SwarmStatusBanner, {
       snapshot,
       summary: snapshot.summary,
-      sessionStatus: 'idle',
+      sessionStatus: 'running',
       onOpenInspector: () => {},
     });
 

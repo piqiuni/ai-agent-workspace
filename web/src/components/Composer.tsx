@@ -20,7 +20,7 @@ import { HandoffNoticeBanner, resolveComposerInputState, useHostProviderCapabili
 import { ComposerContextIndicator } from './ComposerContextIndicator';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import { InputReusePopover, InputReuseTrigger } from './composer/InputReusePopover';
-import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
+import { useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { buildComposerProviderGroups, ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import { ComposerAttachmentsList, ComposerPickers, useComposerPickers } from './composer/ComposerPickers';
 import { buildComposerMessageContext, ComposerMentionChipBar } from './composer/ComposerMentionChipBar';
@@ -570,7 +570,6 @@ function ScopedComposer({
           <PromptTemplatesTrigger templates={activeTemplates} provider={targetProvider} disabled={disabled} open={templatesOpen} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setReuseOpen(false); setTemplatesOpen((v) => !v); }} />
           <InputReuseTrigger open={reuseOpen} disabled={disabled} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen(false); setReuseOpen((v) => !v); }} />
           <ComposerVoiceTrigger state={voice.state} disabled={disabled} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
-          <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
           {onTriggerBtw ? (
             <button type="button" className="composer-btw-btn" data-testid="composer-btw-trigger" disabled={!hasSession} aria-label={t('composer.btw.aria')} title={t('composer.btw.title')} onClick={() => onTriggerBtw('')}>{t('composer.btw.trigger')}</button>
           ) : null}
