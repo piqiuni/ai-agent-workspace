@@ -29,6 +29,13 @@ const PROVIDER_LABELS: Record<string, string> = {
   'claude-code': 'Claude',
 };
 
+function formatShortWorktreePath(rawPath: string | null | undefined): string {
+  if (!rawPath) return '';
+  const parts = rawPath.replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) return rawPath;
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
 export interface TaskWorkspaceListProps {
   listKey: string;
   items: readonly TaskWorkspace[];
@@ -133,6 +140,7 @@ export function TaskWorkspaceList({
           )
           .slice(0, 2);
         const dir = tw.worktreePath || tw.projectCwd;
+        const shortWorktree = tw.worktreePath ? formatShortWorktreePath(tw.worktreePath) : '';
 
         const showAll = showAllByTask.has(tw.id);
         const activeIdx = boundSessions.findIndex((session) =>
@@ -230,6 +238,20 @@ export function TaskWorkspaceList({
                     </span>
                   ) : null}
                 </span>
+                {isWorktree ? (
+                  <span className="task-ws-item__meta" data-task-ws-meta={tw.id}>
+                    {tw.branchName ? (
+                      <span className="task-ws-item__branch" data-task-ws-branch={tw.branchName}>
+                        {tw.branchName}
+                      </span>
+                    ) : null}
+                    {shortWorktree ? (
+                      <span className="task-ws-item__worktree" title={tw.worktreePath ?? undefined}>
+                        {shortWorktree}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </button>
 
               {pmRef ? (

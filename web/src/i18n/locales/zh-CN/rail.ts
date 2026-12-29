@@ -102,4 +102,5 @@ export const rail = {
   'rail.hostWarning.retryHost': '重试 {name}',
   'rail.hostWarning.retryAll': '全部重试',
   'rail.hostWarning.close': '关闭异常详情',
+  'rail.quota.openUsage': '查看用量与额度详情',
 } as const;

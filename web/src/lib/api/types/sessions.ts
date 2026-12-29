@@ -154,6 +154,7 @@ export interface Turn {
   startedAt: number | null;
   completedAt: number | null;
   durationMs?: number | null;
+  outputDurationMs?: number | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   cacheHitRate?: number | null;

@@ -116,6 +116,7 @@ export function buildWorkspaceModeSlots(
     onAddHost: railProps.onAddHost,
     onOpenSettings: railProps.onOpenSettings,
     onOpenProjectSettings: railProps.onOpenProjectSettings,
+    onOpenUsage: railProps.onOpenUsage,
   };
 
   return {

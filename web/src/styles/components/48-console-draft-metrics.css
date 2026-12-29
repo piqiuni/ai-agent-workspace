@@ -309,12 +309,16 @@
   flex-wrap: wrap;
   min-width: 0;
   max-width: 100%;
-  gap: 3px 12px;
+  gap: 3px 10px;
   min-height: 24px;
   margin-left: auto;
   color: var(--muted);
   line-height: 1.5;
 }
+
+.turn-footer-meta__step-metrics { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0; min-width: 0; color: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.turn-footer-meta__step-metrics .turn-footer-meta__item + .turn-footer-meta__item::before { content: "·"; margin: 0 5px; color: var(--line-strong); }
+.acp-config-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; width: 100%; max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px)); margin: 0 auto; padding: 4px 24px; }
 
 .turn-footer-meta__time {
   display: inline-flex;

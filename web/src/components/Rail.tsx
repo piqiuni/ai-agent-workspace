@@ -11,6 +11,7 @@ import {
 } from '../lib/sessionContextMenu';
 import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
+import { RailQuotaFooter } from './rail/RailQuotaFooter';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
@@ -90,6 +91,7 @@ export interface RailProps {
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
   onOpenProjectSettings?: () => void;
+  onOpenUsage?: () => void;
   onCloseDrawer?: () => void;
   onImportProjects?: () => void;
 }
@@ -147,6 +149,7 @@ export function Rail({
   onAddHost,
   onOpenSettings,
   onOpenProjectSettings,
+  onOpenUsage,
   onCloseDrawer,
 }: RailProps) {
   const { t } = useT();
@@ -664,6 +667,7 @@ export function Rail({
         ) : null}
       </div>
 
+      <RailQuotaFooter onOpenUsage={onOpenUsage} />
       <footer
         className="rail-foot rail-hostbar"
         aria-label={t('common.label.hostStatus')}

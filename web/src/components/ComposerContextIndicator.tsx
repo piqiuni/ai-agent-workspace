@@ -16,7 +16,7 @@ const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /**
- * Compact 14x14 remaining-context-capacity ring + tabular `% · remainingK`
+ * Compact 14x14 used-context ring + tabular `% · usedK`
  * displayed immediately left of the Send button across Draft, Active, Popout,
  * and Split composers.
  */
@@ -31,18 +31,19 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
   const availableText = formatCompactTokens(capacity.available) ?? '0';
   const totalText = formatCompactTokens(capacity.size) ?? '0';
   const usedText = formatCompactTokens(capacity.used) ?? '0';
-  const dashOffset = RING_CIRCUMFERENCE * (1 - capacity.availablePct / 100);
+  const dashOffset = RING_CIRCUMFERENCE * (1 - capacity.usedPct / 100);
 
   const tooltip = t('composer.context.tooltip', {
-    available: capacity.available.toLocaleString(),
-    total: capacity.size.toLocaleString(),
     used: capacity.used.toLocaleString(),
-    percent: capacity.availablePct,
+    total: capacity.size.toLocaleString(),
+    available: capacity.available.toLocaleString(),
+    percent: capacity.usedPct,
   });
   const ariaLabel = t('composer.context.aria', {
-    percent: capacity.availablePct,
-    available: availableText,
+    percent: capacity.usedPct,
+    used: usedText,
     total: totalText,
+    available: availableText,
   });
 
   const classes = [
@@ -61,7 +62,7 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
       aria-label={ariaLabel}
       data-testid="composer-context-indicator"
       data-context-tone={capacity.tone}
-      data-context-available-pct={capacity.availablePct}
+      data-context-used-pct={capacity.usedPct}
       data-context-used={usedText}
       data-context-size={totalText}
     >
@@ -94,7 +95,7 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
         />
       </svg>
       <span className="composer-context-indicator__label">
-        {capacity.availablePct}% · {availableText}
+        {capacity.usedPct}% · {usedText}
       </span>
     </span>
   );

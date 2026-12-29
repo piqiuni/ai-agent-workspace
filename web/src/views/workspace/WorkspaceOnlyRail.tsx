@@ -35,6 +35,7 @@ import { WorkspaceRailCard } from './WorkspaceRailCard';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
 import { ProjectFirstWorkspaceCards } from '../../components/rail/ProjectFirstWorkspaceTree';
 import { HostWarningPopover } from '../../components/rail/HostWarningPopover';
+import { RailQuotaFooter } from '../../components/rail/RailQuotaFooter';
 import { COLLAPSED_PROJECTS_KEY, COLLAPSED_WS_CARDS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from '../../components/rail/railTreeStorage';
 import { useT } from '../../i18n/store';
 
@@ -160,6 +161,7 @@ export interface WorkspaceOnlyRailProps {
   onAddHost: () => void;
   onOpenSettings: () => void;
   onOpenProjectSettings?: () => void;
+  onOpenUsage?: () => void;
   onCloseDrawer?: () => void;
 }
 
@@ -210,6 +212,7 @@ export function WorkspaceOnlyRail({
   onAddHost,
   onOpenSettings,
   onOpenProjectSettings,
+  onOpenUsage,
   onCloseDrawer,
 }: WorkspaceOnlyRailProps) {
   const { t } = useT();
@@ -745,6 +748,7 @@ export function WorkspaceOnlyRail({
         )}
       </div>
 
+      <RailQuotaFooter onOpenUsage={onOpenUsage} />
       <footer className="rail-foot rail-hostbar" aria-label={t('common.label.hostStatus')}>
         <HostStatusDot
           status={focusedHost?.status ?? 'unknown'}

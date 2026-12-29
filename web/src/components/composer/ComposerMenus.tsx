@@ -65,6 +65,7 @@ export function buildComposerProviderGroups({
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
+  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   type ComposerModelProviderGroup,
@@ -344,6 +345,12 @@ export function ComposerMenuChips({
         disabled={disabled}
         onToggle={() => toggleMenu('modelEffort')}
       />
+      <ComposerEffortChip
+        effort={displayEffort}
+        open={menu === 'effort'}
+        disabled={disabled}
+        onToggle={() => toggleMenu('effort')}
+      />
       {isAgy ? (
         <button
           type="button"
@@ -422,7 +429,7 @@ export function ComposerMenus({
     if (menu === 'none' || menu === 'modelEffort') return;
     const dismiss = (event: Event) => {
       if (event.target instanceof Element &&
-        event.target.closest('.composer-menu, .composer-chip--permission')) return;
+        event.target.closest('.composer-menu, .composer-chip--permission, .composer-chip--effort-trigger')) return;
       closeMenu();
     };
     window.addEventListener('pointerdown', dismiss);

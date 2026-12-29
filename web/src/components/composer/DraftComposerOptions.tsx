@@ -22,6 +22,7 @@ import {
 } from '../../lib/providerSelection';
 import type { DraftSessionState } from '../../lib/draftSession';
 import {
+  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   DEFAULT_EFFORT_LEVELS,
@@ -77,7 +78,7 @@ export function DraftComposerOptions({
 }) {
   const { t } = useT();
   const root = React.useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<'permission' | 'agyMode' | 'modelEffort' | null>(null);
+  const [open, setOpen] = useState<'permission' | 'agyMode' | 'effort' | 'modelEffort' | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -158,6 +159,13 @@ export function DraftComposerOptions({
         disabled={!host || disabled}
         onToggle={() => setOpen(open === 'modelEffort' ? null : 'modelEffort')}
       />
+      <ComposerEffortChip
+        effort={draft.effort}
+        open={open === 'effort'}
+        disabled={!host || disabled}
+        controlsId="draft-effort-menu"
+        onToggle={() => setOpen(open === 'effort' ? null : 'effort')}
+      />
       {draft.provider === 'agy' ? (
         <button
           type="button"
@@ -231,6 +239,37 @@ export function DraftComposerOptions({
               <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}
+        </div>
+      ) : null}
+
+      {open === 'effort' ? (
+        <div className="composer-menu composer-menu--effort" id="draft-effort-menu">
+          <div className="composer-menu-title">{t('composer.menu.effortTitle')}</div>
+          {effortOptions.map((value) => (
+            <button
+              type="button"
+              key={value}
+              className={`composer-menu-item${draft.effort === value ? ' is-active' : ''}`}
+              onClick={() => {
+                onChangeDraft({ ...draft, effort: value });
+                setOpen(null);
+              }}
+            >
+              <span>{value}</span>
+            </button>
+          ))}
+          {draft.effort ? (
+            <button
+              type="button"
+              className="composer-menu-item"
+              onClick={() => {
+                onChangeDraft({ ...draft, effort: '' });
+                setOpen(null);
+              }}
+            >
+              <span>{t('composer.display.effortDefault')}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 

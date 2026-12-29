@@ -27,6 +27,7 @@ import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
 import { ComposerInputHandoff } from '../../components/ComposerInputHandoff';
 import {
+  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   type ComposerModelProviderGroup,
@@ -429,6 +430,13 @@ export function QuickWindowComposerBar({
             displayEffort={selectedEffort}
             open={openPopover === 'model'}
             disabled={sending}
+            onToggle={() => togglePopover('model')}
+          />
+          <ComposerEffortChip
+            effort={selectedEffort}
+            open={openPopover === 'model'}
+            disabled={sending}
+            controlsId="composer-menu-model-effort"
             onToggle={() => togglePopover('model')}
           />
           </div>

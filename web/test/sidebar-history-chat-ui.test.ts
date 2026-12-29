@@ -353,7 +353,7 @@ test('43-sidebar-chat-layout.css uses semantic tokens only and aligns the 880px 
     false,
     'no rgb/rgba/hsl/hsla color literals',
   );
-  assert.match(clean, /\.transcript-body\s*\{[^}]*max-width:\s*880px/);
-  assert.match(clean, /\.acp-usage__inner\s*\{[^}]*max-width:\s*880px/);
-  assert.match(clean, /\.composer-track\s*\{[^}]*max-width:\s*880px/);
+  assert.match(clean, /\.transcript-body\s*\{[^}]*max-width:\s*var\(--chat-track-max-width/);
+  assert.match(clean, /\.acp-usage__inner\s*\{[^}]*max-width:\s*var\(--chat-track-max-width/);
+  assert.match(clean, /\.composer-track\s*\{[^}]*max-width:\s*var\(--chat-track-max-width/);
 });

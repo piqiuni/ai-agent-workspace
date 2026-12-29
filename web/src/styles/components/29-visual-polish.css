@@ -203,7 +203,7 @@
   background: var(--surface-code);
 }
 
-/* 6. Composer alignment with transcript reading column (880px) & focus halo */
+/* 6. Composer alignment with transcript reading column & focus halo */
 .composer,
 .composer-picker,
 .pending-list,
@@ -213,7 +213,7 @@
 .composer-error,
 .composer-capability-warning,
 .composer-handoff {
-  width: min(100%, 880px);
+  width: min(100%, var(--chat-track-max-width, clamp(880px, 68vw, 1280px)));
   margin-inline: auto;
 }
 
@@ -253,7 +253,7 @@
 }
 
 .composer-readonly {
-  width: min(calc(100% - 32px), 880px);
+  width: min(calc(100% - 32px), var(--chat-track-max-width, clamp(880px, 68vw, 1280px)));
   margin: 8px auto 10px;
   border-radius: 10px;
   background: var(--surface-elevated);
@@ -264,7 +264,7 @@
 
 @media (max-width: 639px) {
   .composer-readonly {
-    width: min(calc(100% - 20px), 880px);
+    width: min(calc(100% - 20px), var(--chat-track-max-width, clamp(880px, 68vw, 1280px)));
   }
 }
 

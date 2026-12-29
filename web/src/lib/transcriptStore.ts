@@ -6,6 +6,7 @@ export interface TurnView {
   startedAt: number | null;
   completedAt: number | null;
   durationMs?: number | null;
+  outputDurationMs?: number | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   cacheHitRate?: number | null;
@@ -150,6 +151,7 @@ export class TranscriptStore {
         startedAt: turn.startedAt,
         completedAt: turn.completedAt,
         durationMs: turn.durationMs ?? null,
+        outputDurationMs: turn.outputDurationMs ?? null,
         inputTokens: turn.inputTokens ?? null,
         cachedInputTokens: turn.cachedInputTokens ?? null,
         cacheHitRate: turn.cacheHitRate ?? null,
@@ -169,6 +171,7 @@ export class TranscriptStore {
           before.startedAt !== view.startedAt ||
           before.completedAt !== view.completedAt ||
           before.durationMs !== view.durationMs ||
+          before.outputDurationMs !== view.outputDurationMs ||
           before.inputTokens !== view.inputTokens ||
           before.cachedInputTokens !== view.cachedInputTokens ||
           before.cacheHitRate !== view.cacheHitRate ||
@@ -199,6 +202,7 @@ export class TranscriptStore {
       startedAt: turn.startedAt,
       completedAt: turn.completedAt,
       durationMs: turn.durationMs ?? null,
+      outputDurationMs: turn.outputDurationMs ?? null,
       inputTokens: turn.inputTokens ?? null,
       cachedInputTokens: turn.cachedInputTokens ?? null,
       cacheHitRate: turn.cacheHitRate ?? null,
@@ -214,6 +218,7 @@ export class TranscriptStore {
       prev.startedAt !== next.startedAt ||
       prev.completedAt !== next.completedAt ||
       prev.durationMs !== next.durationMs ||
+      prev.outputDurationMs !== next.outputDurationMs ||
       prev.inputTokens !== next.inputTokens ||
       prev.cachedInputTokens !== next.cachedInputTokens ||
       prev.cacheHitRate !== next.cacheHitRate ||
@@ -267,6 +272,7 @@ export class TranscriptStore {
         startedAt: turn.startedAt,
         completedAt: turn.completedAt,
         durationMs: turn.durationMs ?? null,
+        outputDurationMs: turn.outputDurationMs ?? null,
         inputTokens: turn.inputTokens ?? null,
         cachedInputTokens: turn.cachedInputTokens ?? null,
         cacheHitRate: turn.cacheHitRate ?? null,
@@ -292,6 +298,7 @@ export class TranscriptStore {
           startedAt: existing.startedAt ?? merged.startedAt,
           completedAt: existing.completedAt ?? merged.completedAt,
           durationMs: existing.durationMs ?? merged.durationMs,
+          outputDurationMs: existing.outputDurationMs ?? merged.outputDurationMs,
           inputTokens: existing.inputTokens ?? merged.inputTokens,
           cachedInputTokens: existing.cachedInputTokens ?? merged.cachedInputTokens,
           cacheHitRate: existing.cacheHitRate ?? merged.cacheHitRate,

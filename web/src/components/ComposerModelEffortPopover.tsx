@@ -64,8 +64,8 @@ export interface ComposerModelEffortTriggerProps {
 }
 
 /**
- * Unified compact capsule combining CLI provider badge, concrete model name,
- * and reasoning effort (e.g. `[Codex gpt-5.4 · high ▾]`).
+ * Compact capsule combining CLI provider badge and concrete model name.
+ * Reasoning effort is rendered separately via `ComposerEffortChip`.
  */
 export function ComposerModelEffortTrigger({
   provider,
@@ -77,8 +77,7 @@ export function ComposerModelEffortTrigger({
   onToggle,
 }: ComposerModelEffortTriggerProps) {
   const { t } = useT();
-  const effortLabel = displayEffort || '';
-  const ariaEffort = effortLabel || t('composer.display.effortDefault');
+  const ariaEffort = displayEffort || t('composer.display.effortDefault');
   const classes = [
     'composer-chip',
     'composer-chip--model',
@@ -108,16 +107,64 @@ export function ComposerModelEffortTrigger({
     >
       {provider ? <AgentProviderBadge provider={provider} compact /> : null}
       <span className="composer-chip-label">{displayModel}</span>
-      {effortLabel ? (
-        <>
-          <span className="composer-model-effort__sep" aria-hidden="true">·</span>
-          <span className="composer-chip-effort composer-chip--effort">{effortLabel}</span>
-        </>
-      ) : null}
       {open ? (
         <ChevronUp size={12} aria-hidden="true" />
       ) : (
         <ChevronDown size={12} aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
+export interface ComposerEffortChipProps {
+  effort: string;
+  open: boolean;
+  disabled: boolean;
+  controlsId?: string;
+  onToggle: () => void;
+}
+
+/**
+ * Standalone reasoning-effort chip rendered beside the model capsule.
+ * Always visible — including when at the default effort level — so users can
+ * see and switch effort in one click.
+ */
+export function ComposerEffortChip({
+  effort,
+  open,
+  disabled,
+  controlsId = 'composer-menu-effort',
+  onToggle,
+}: ComposerEffortChipProps) {
+  const { t } = useT();
+  const normalized = effort.trim();
+  const isDefault = normalized.length === 0;
+  const label = isDefault
+    ? t('composer.display.effortDefault')
+    : formatEffortPillLabel(normalized);
+
+  return (
+    <button
+      type="button"
+      className={`composer-chip composer-chip--effort-trigger${open ? ' is-active' : ''}${
+        isDefault ? ' is-default' : ''
+      }`}
+      title={t('composer.title.effort')}
+      aria-label={`${t('composer.menu.effortTitle')}: ${label}`}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={controlsId}
+      data-testid="composer-effort-trigger"
+      data-effort-value={normalized || 'default'}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      <SlidersHorizontal size={11} aria-hidden="true" />
+      <span className="composer-chip-label">{label}</span>
+      {open ? (
+        <ChevronUp size={11} aria-hidden="true" />
+      ) : (
+        <ChevronDown size={11} aria-hidden="true" />
       )}
     </button>
   );
