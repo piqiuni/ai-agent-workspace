@@ -394,4 +394,13 @@ export const usage = {
   'usage.errorState.hint.unknown': '显示用量数据时出现问题，请重试。',
   'usage.errorState.retry': '重试',
   'usage.errorState.details': '技术详情',
+  'usage.heatmap.title': '每日 Token 热力图',
+  'usage.heatmap.subtitle': '按每日 Token 总量着色（悬停查看日期、会话数与估算费用明细）',
+  'usage.heatmap.less': '少',
+  'usage.heatmap.more': '多',
+  'usage.heatmap.mon': '周一',
+  'usage.heatmap.wed': '周三',
+  'usage.heatmap.fri': '周五',
+  'usage.heatmap.empty': '当前范围内暂无每日 Token 记录。',
+  'usage.heatmap.tooltip': '{date} · {tokens} tokens · {sessions} 会话 · {turns} 轮 · {cost}',
 } as const;

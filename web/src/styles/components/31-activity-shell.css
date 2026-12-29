@@ -104,6 +104,7 @@
 /* Hide redundant desktop canvas header on views that render their own full page header */
 @media (min-width: 768px) {
   .activity-shell__canvas[data-activity-canvas="plan"] > .activity-canvas-header,
+  .activity-shell__canvas[data-activity-canvas="orchestrate"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="image-studio"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="schedules"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="recap"] > .activity-canvas-header {

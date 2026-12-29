@@ -1,9 +1,8 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, FileText, Inbox, Kanban, Layers, MessageSquare, PanelsTopLeft, RefreshCw, Settings, Sparkles, Target, UploadCloud } from 'lucide-react';
+import { ClipboardList, FileText, Inbox, MessageSquare, RefreshCw, Settings, Sparkles, UploadCloud } from 'lucide-react';
 import {
   api,
-  ApiError,
   type Host,
   type LogicalProject,
   type OwnerFileConflict,
@@ -17,6 +16,7 @@ import {
   type WorkItemPriority,
   type WorkItemStatus,
 } from '../../lib/api';
+import { NAVIGATE_ACTIVITY_EVENT } from '../../components/composer/AggregateMentionHelpers';
 import { Spinner } from '../../components/ui';
 import type { ActivityId } from '../shell/activityRegistry';
 import { useT } from '../../i18n/store';
@@ -34,7 +34,14 @@ import { PlanSourcesSidebar } from './PlanSourcesSidebar';
 import type { ManagedPmCatalog, ManagedPmCatalogWorkspace } from '../../lib/api/pm';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
-import { isMissingProjectError } from './planLoadErrors';
+import { PlanLoadIssueBanner } from './PlanLoadIssueBanner';
+import { PlanViewHeader } from './PlanViewHeader';
+import {
+  classifyPlanLoadError,
+  isMissingProjectError,
+  isUnconfiguredPlanKind,
+  type ClassifiedPlanLoadError,
+} from './planLoadErrors';
 import { PlanTemplatesModal } from './PlanTemplatesModal';
 import { PlanProgressBar } from './PlanProgressBar';
 import { PlanOkr } from './okr/PlanOkr';
@@ -114,8 +121,9 @@ export function PlanView({
   const [phases, setPhases] = useState<PhaseSummary[]>(initialData?.phases ?? []);
   const [docs, setDocs] = useState<PmDocEntry[]>(initialData?.docs ?? []);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [resourceErrors, setResourceErrors] = useState<string[]>([]);
+  const [error, setError] = useState<ClassifiedPlanLoadError | null>(null);
+  const [unconfiguredError, setUnconfiguredError] = useState<ClassifiedPlanLoadError | null>(null);
+  const [resourceErrors, setResourceErrors] = useState<Array<{ key: string; label: string; error: ClassifiedPlanLoadError }>>([]);
   const [projectMissing, setProjectMissing] = useState(false);
   const [catalog, setCatalog] = useState<ManagedPmCatalog | null>(null);
   const [catalogSettled, setCatalogSettled] = useState(Boolean(initialData));
@@ -189,7 +197,7 @@ export function PlanView({
         setProjects(res.projects);
         setProjectId((prev) => prev || res.projects[0]?.id || '');
       })
-      .catch(() => { if (active) setError(t('pm.error.load')); });
+      .catch((cause) => { if (active) setError(classifyPlanLoadError(cause)); });
     return () => {
       active = false;
     };
@@ -200,7 +208,8 @@ export function PlanView({
       if (!targetId) return;
       const generation = ++loadGeneration.current;
       setLoading(true);
-      setError('');
+      setError(null);
+      setUnconfiguredError(null);
       setResourceErrors([]);
       setProjectMissing(false);
       setDefinitionSelection(null);
@@ -211,8 +220,10 @@ export function PlanView({
         selection = await api.projectDefinitionSelection(targetId);
       } catch (cause) {
         if (generation !== loadGeneration.current) return;
-        if (isMissingProjectError(cause)) setProjectMissing(true);
-        else setError(cause instanceof Error ? cause.message : t('pm.error.load'));
+        const classified = classifyPlanLoadError(cause);
+        if (classified.kind === 'missing_project') setProjectMissing(true);
+        else if (isUnconfiguredPlanKind(classified.kind)) setUnconfiguredError(classified);
+        else setError(classified);
         setLoading(false);
         return;
       }
@@ -236,9 +247,19 @@ export function PlanView({
       if (documents.status === 'fulfilled') setDocs(documents.value.docs);
       if (history.status === 'fulfilled') setRuns(history.value.runs);
       const names = ['pm.settings.mode', 'pm.overview.capabilities', 'pm.tabs.board', 'pm.tabs.phases', 'pm.tabs.docs', 'pm.overview.runs'] as const;
-      if (results.every(result => result.status === 'rejected' && isMissingProjectError(result.reason))) setProjectMissing(true);
-      setResourceErrors(results.flatMap((result, i) => result.status === 'rejected' && !isMissingProjectError(result.reason)
-        ? [`${t(names[i]!)}: ${result.reason instanceof Error ? result.reason.message : t('pm.error.load')}`] : []));
+      const rejected = results.flatMap((result, i) =>
+        result.status === 'rejected'
+          ? [{ key: names[i]!, label: t(names[i]!), error: classifyPlanLoadError(result.reason) }]
+          : [],
+      );
+      if (results.every((result) => result.status === 'rejected' && isMissingProjectError(result.reason))) {
+        setProjectMissing(true);
+      } else {
+        const firstUnconfigured = rejected.find((r) => isUnconfiguredPlanKind(r.error.kind));
+        const realErrors = rejected.filter((r) => r.error.kind === 'error');
+        if (firstUnconfigured && realErrors.length === 0) setUnconfiguredError(firstUnconfigured.error);
+        setResourceErrors(realErrors);
+      }
       setLoading(false);
     },
     [t],
@@ -265,7 +286,7 @@ export function PlanView({
     autoSyncedProjectsRef.current.add(targetProjectId);
     inFlightSyncProjectRef.current = targetProjectId;
     setCatalogBusyId(targetProjectId);
-    setError('');
+    setError(null);
     setCatalog((prev) => prev ? {
       ...prev,
       projects: prev.projects.map((p) => p.id === targetProjectId ? {
@@ -300,7 +321,7 @@ export function PlanView({
     } catch (cause) {
       setCatalog(prevCatalog);
       if (targetProjectId === projectId) setConfig(prevConfig);
-      setError(cause instanceof ApiError ? cause.message : t('pm.error.save'));
+      setError(classifyPlanLoadError(cause));
     } finally {
       if (inFlightSyncProjectRef.current === targetProjectId) inFlightSyncProjectRef.current = null;
       setCatalogBusyId(null);
@@ -363,27 +384,27 @@ export function PlanView({
 
   const handleCreateItem = async (input: WorkItemInput) => {
     if (!projectId) return;
-    setError('');
+    setError(null);
     try { await api.createPmItem(projectId, input); await loadProjectData(projectId); }
-    catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); throw cause; }
+    catch (cause) { setError(classifyPlanLoadError(cause)); throw cause; }
   };
   const handleUpdateStatus = async (ref: string, status: WorkItemStatus) => {
     if (!projectId) return;
-    setError('');
+    setError(null);
     try {
       const item = items.find(entry => entry.ref === ref);
       await api.updatePmItem(projectId, ref, { status, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
-    } catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); }
+    } catch (cause) { setError(classifyPlanLoadError(cause)); }
   };
   const handleToggleDod = async (ref: string, dodIndex: number, checked: boolean) => {
     if (!projectId) return;
-    setError('');
+    setError(null);
     try {
       const item = items.find(entry => entry.ref === ref);
       await api.updatePmItem(projectId, ref, { dodIndex, dodChecked: checked, expectedDigest: item?.contentDigest, expectedUpdatedAt: item?.updatedAt });
       await loadProjectData(projectId);
-    } catch (cause) { setError(cause instanceof ApiError ? cause.message : t('pm.error.save')); }
+    } catch (cause) { setError(classifyPlanLoadError(cause)); }
   };
 
   const handleBindWorkspace = async (workspace: ManagedPmCatalogWorkspace) => {
@@ -393,7 +414,7 @@ export function PlanView({
     }
     if (!projectId || !workspace.verified) return;
     setCatalogBusyId(projectId);
-    setError('');
+    setError(null);
     try {
       const opId = crypto.randomUUID();
       const preview = await api.previewProjectDefinitionSource(projectId, workspace.id, opId);
@@ -405,75 +426,39 @@ export function PlanView({
       );
       await Promise.all([loadProjectData(projectId), loadCatalog()]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('pm.definition.errorConfirm'));
+      setError(classifyPlanLoadError(cause));
     } finally {
       setCatalogBusyId(null);
     }
+  };
+
+  const handleOpenOrchestrate = () => {
+    if (onSelectActivity) {
+      onSelectActivity('orchestrate');
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(NAVIGATE_ACTIVITY_EVENT, { detail: { activity: 'orchestrate' } }),
+      );
+    }
+  };
+
+  const handleConfigureProject = (targetId: string) => {
+    setProjectId(targetId);
+    setSettingsOpen(true);
   };
 
   return (
     <div ref={canvas} className="plan-canvas" data-testid="plan-view" data-activity-canvas="plan">
       <div className="plan-workspace-layout">
         <div className="plan-workspace-main">
-      <header className="plan-header">
-        <div className="plan-header__title">
-          <ClipboardList size={18} aria-hidden="true" />
-          <div>
-            <h2>{t('pm.title')}</h2>
-            <p>{t('pm.subtitle')}</p>
-          </div>
-        </div>
-
-        {definitionSelection?.requiresWorkspaceSelection ? null : (
-        <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
-          <button type="button" role="tab" aria-selected={tab === 'layout'}
-            className={`plan-subtab${tab === 'layout' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="layout" onClick={() => setTab('layout')}>
-            <PanelsTopLeft size={13} /><span>{t('pm.layout.title')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'tasks'}
-            className={`plan-subtab${tab === 'tasks' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="tasks" onClick={() => setTab('tasks')}>
-            <ClipboardList size={13} /><span>{t('pm.tasks.title')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'reviews'}
-            className={`plan-subtab${tab === 'reviews' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="reviews" onClick={() => setTab('reviews')}>
-            <FileText size={13} /><span>{t('pm.reviews.title')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'artifacts'}
-            className={`plan-subtab${tab === 'artifacts' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="artifacts" onClick={() => setTab('artifacts')}>
-            <FileText size={13} /><span>{t('pm.artifacts.title')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'okr'}
-            className={`plan-subtab${tab === 'okr' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="okr" title={t('pm.okr.title')} onClick={() => setTab('okr')}>
-            <Target size={13} /><span>{t('pm.okr.tab')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'overview'}
-            className={`plan-subtab${tab === 'overview' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="overview" onClick={() => setTab('overview')}>
-            <ClipboardList size={13} /><span>{t('pm.tabs.overview')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'board'}
-            className={`plan-subtab${tab === 'board' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="board" onClick={() => setTab('board')}>
-            <Kanban size={13} aria-hidden="true" /><span>{t('pm.tabs.board')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'phases'}
-            className={`plan-subtab${tab === 'phases' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="phases" onClick={() => setTab('phases')}>
-            <Layers size={13} aria-hidden="true" /><span>{t('pm.tabs.phases')}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'docs'}
-            className={`plan-subtab${tab === 'docs' ? ' plan-subtab--active' : ''}`}
-            data-plan-tab="docs" onClick={() => setTab('docs')}>
-            <FileText size={13} aria-hidden="true" /><span>{t('pm.tabs.docs')}</span>
-          </button>
-        </nav>
-        )}
-      </header>
+      <PlanViewHeader
+        tab={tab}
+        showTabs={!definitionSelection?.requiresWorkspaceSelection}
+        onSelectTab={setTab}
+        onOpenOrchestrate={handleOpenOrchestrate}
+      />
 
       {definitionSelection?.requiresWorkspaceSelection ? (
         <ProjectDefinitionSourcePanel
@@ -544,11 +529,16 @@ export function PlanView({
       </React.Suspense> : null}
 
       {error ? (
-        <div className="plan-alert plan-alert--error plan-alert--inline" role="alert" title={error}>
-          <span>{t('pm.error.load')}</span>
-          <button type="button" className="button button--small button--ghost" disabled={!projectId || loading}
-            onClick={() => void loadProjectData(projectId)}>{t('pm.error.retry')}</button>
-        </div>
+        <PlanLoadIssueBanner
+          projectName={projects.find((project) => project.id === projectId)?.name}
+          error={error}
+          compact
+          testId="plan-error-banner"
+          onSelectWorkspace={() => setSettingsOpen(true)}
+          onLinkGithub={() => setSettingsOpen(true)}
+          onRetry={() => void loadProjectData(projectId)}
+          retryDisabled={!projectId || loading}
+        />
       ) : null}
       {projectId && config?.mode === 'github' && config.syncGitHubBoard !== true ? (
         <section className="plan-empty-guide plan-empty-guide--compact" data-testid="plan-github-optin-banner">
@@ -578,7 +568,17 @@ export function PlanView({
           </div>
         </section>
       ) : null}
-      {resourceErrors.map(message => <div key={message} className="plan-alert plan-alert--error" role="alert">{message}</div>)}
+      {resourceErrors.map(({ key, label, error: resError }) => (
+        <PlanLoadIssueBanner
+          key={key}
+          projectName={label}
+          error={resError}
+          compact
+          testId={`plan-resource-error-${key}`}
+          onRetry={() => void loadProjectData(projectId)}
+          retryDisabled={!projectId || loading}
+        />
+      ))}
       {projectId && config?.mode === 'markdown' ? <details className="plan-project-context">
         <summary>{t('projectContext.title')}</summary>
         <ProjectContext key={projectId} projectId={projectId} />
@@ -597,7 +597,15 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {projectMissing && !loading && !error ? (
+      {unconfiguredError && !loading && !error && tab !== 'tasks' ? (
+        <PlanLoadIssueBanner
+          projectName={projects.find((project) => project.id === projectId)?.name}
+          error={unconfiguredError}
+          testId="plan-unconfigured-empty"
+          onSelectWorkspace={() => setSettingsOpen(true)}
+          onLinkGithub={() => setSettingsOpen(true)}
+        />
+      ) : projectMissing && !loading && !error ? (
         <section className="plan-onboarding" data-testid="plan-onboarding-empty">
           <ClipboardList size={22} aria-hidden="true" className="plan-onboarding__icon" />
           <h3>{t('pm.notFound.title')}</h3>
@@ -614,7 +622,12 @@ export function PlanView({
           </div>
         </section>
       ) : tab === 'tasks' ? (
-        <PlanTasks userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
+        <PlanTasks
+          userId={userId}
+          projects={passedProjects ?? projects}
+          onSelectItem={handleSelectWorkItem}
+          onConfigureProject={handleConfigureProject}
+        />
       ) : tab === 'layout' ? (
         <ProjectLayouts userId={userId} project={projects.find(project => project.id === projectId)}
           hosts={hosts} items={config?.projectId === projectId ? items : []}
