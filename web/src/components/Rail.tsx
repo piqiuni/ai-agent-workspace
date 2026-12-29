@@ -13,7 +13,7 @@ import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { PaseoHostTree } from './rail/PaseoHostTree';
-import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
+import { COLLAPSED_HOSTS_KEY, EXPANDED_UNMANAGED_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
 import { desktopBridge } from '../lib/desktop';
@@ -226,7 +226,9 @@ export function Rail({
     if (selectedHostId && selectedSessionId) next.delete(selectedHostId);
     return next;
   });
-  const emptyUnmanaged = useMemo(() => new Set<string>(), []);
+  const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(() =>
+    loadCollapsedSet(EXPANDED_UNMANAGED_KEY),
+  );
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const lastRevealedSessionRef = useRef<string | null>(
@@ -614,7 +616,7 @@ export function Rail({
             workspaces={workspaces}
             taskWorkspaces={[]}
             showSubtasks={false}
-            flattenUnmanaged={true}
+            flattenUnmanaged={false}
             hideAddWorkspace={true}
             selectedWorkspaceKey={selectedWorkspaceKey}
             archivedView={archivedView}
@@ -622,7 +624,7 @@ export function Rail({
             selectedSessionId={selectedSessionId}
             unread={unread}
             collapsedHosts={collapsedHosts}
-            expandedUnmanaged={emptyUnmanaged}
+            expandedUnmanaged={expandedUnmanaged}
             expandedWorkspaces={expandedWorkspaces}
             hostWarnings={hostWarnings}
             onToggleHost={(hostId) => {
@@ -630,7 +632,11 @@ export function Rail({
               setCollapsedHosts(next);
               saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
             }}
-            onToggleUnmanaged={() => {}}
+            onToggleUnmanaged={(hostId) => {
+              const next = toggled(expandedUnmanaged, hostId);
+              setExpandedUnmanaged(next);
+              saveCollapsedSet(EXPANDED_UNMANAGED_KEY, next);
+            }}
             onToggleWorkspace={(key) => {
               const next = toggled(expandedWorkspaces, key);
               setExpandedWorkspaces(next);

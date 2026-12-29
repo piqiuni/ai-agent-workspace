@@ -1,11 +1,17 @@
 import { useEffect, type RefObject } from 'react';
-import type { Host, TaskWorkspace } from '../../lib/api';
+import type { Host, SessionSummary, TaskWorkspace } from '../../lib/api';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
+  type ContextMenuItem,
 } from '../../lib/contextMenu';
 import { desktopBridge } from '../../lib/desktop';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
+import {
+  buildSessionContextMenuItems,
+  type SessionContextMenuHandlers,
+} from '../../lib/sessionContextMenu';
+import { findRailSessionForElement } from '../../components/rail/useRailContextMenu';
 import {
   buildProjectWorkspaceContextMenuItems,
   buildWorkspaceContextMenuItems,
@@ -13,11 +19,63 @@ import {
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
 import type { Translator } from '../../i18n/store';
 
+export interface BuildWorkspaceSessionMenuInput {
+  hostId: string;
+  session: SessionSummary;
+  selectedHostId?: string | null;
+  selectedSessionId?: string | null;
+  unread?: ReadonlySet<string>;
+  sessionContextHandlers?: SessionContextMenuHandlers;
+  onOpenSession?: (hostId: string, session: SessionSummary) => void;
+  t: Translator['t'];
+}
+
+/**
+ * Shared builder for right-clicking a 3rd-level session row (under a subtask
+ * or in a workspace's standalone chat list) inside WorkspaceOnlyRail.
+ */
+export function buildWorkspaceSessionContextMenuItems({
+  hostId,
+  session,
+  selectedHostId = null,
+  selectedSessionId = null,
+  unread,
+  sessionContextHandlers,
+  onOpenSession,
+  t,
+}: BuildWorkspaceSessionMenuInput): ContextMenuItem[] {
+  const key = `${hostId}:${session.id}`;
+  const isSelected = hostId === selectedHostId && session.id === selectedSessionId;
+  const isUnread =
+    session.markedUnread === true || (Boolean(unread?.has(key)) && !isSelected);
+  const handlers: SessionContextMenuHandlers = {
+    ...sessionContextHandlers,
+    onOpenSession:
+      onOpenSession ?? sessionContextHandlers?.onOpenSession,
+  };
+  return buildSessionContextMenuItems({
+    hostId,
+    session,
+    isUnread,
+    handlers,
+    t,
+    includeOpen: true,
+    includeSplit: Boolean(handlers.onOpenSessionInSplit),
+  });
+}
+
 export interface WorkspaceRailContextMenuOptions {
   asideRef: RefObject<HTMLElement | null>;
   hostById: ReadonlyMap<string, Host>;
   projectNodeByKey: ReadonlyMap<string, PaseoWorkspaceNode>;
   taskWorkspaceById: ReadonlyMap<string, TaskWorkspace>;
+  sessionsByHost: ReadonlyMap<string, SessionSummary[]>;
+  selectedHostId?: string | null;
+  selectedSessionId?: string | null;
+  unread?: ReadonlySet<string>;
+  sessionContextHandlers?: SessionContextMenuHandlers;
+  onSelectSession?: (node: PaseoWorkspaceNode, session: SessionSummary) => void;
+  onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onCreateTaskWorkspace?: (input: {
@@ -28,6 +86,7 @@ export interface WorkspaceRailContextMenuOptions {
   }) => void;
   onRenameTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onManageTaskWorkspaceTags?: (workspace: TaskWorkspace) => void;
+  onManageTaskWorkspaceWorktree?: (workspace: TaskWorkspace) => void;
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
@@ -44,11 +103,19 @@ export function useWorkspaceRailContextMenu({
   hostById,
   projectNodeByKey,
   taskWorkspaceById,
+  sessionsByHost,
+  selectedHostId,
+  selectedSessionId,
+  unread,
+  sessionContextHandlers,
+  onSelectSession,
+  onSelectTaskSession,
   onNewSessionForWorkspace,
   onNewSessionForTaskWorkspace,
   onCreateTaskWorkspace,
   onRenameTaskWorkspace,
   onManageTaskWorkspaceTags,
+  onManageTaskWorkspaceWorktree,
   onToggleArchiveTaskWorkspace,
   onOpenTaskWorkspaceFolder,
   onOpenProjectFolder,
@@ -64,7 +131,44 @@ export function useWorkspaceRailContextMenu({
     if (!aside) return;
     const onContextMenu = (event: Event) => {
       const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
-      if (!detail || !detail.contextType || !detail.contextId) return;
+      if (!detail || !detail.contextType) return;
+      const targetEl =
+        detail.target instanceof Element
+          ? detail.target
+          : detail.target instanceof Node
+            ? detail.target.parentElement
+            : null;
+
+      if (detail.contextType === 'session') {
+        const match = findRailSessionForElement(targetEl, sessionsByHost);
+        if (!match) return;
+        const taskContainer = targetEl?.closest('[data-task-ws-sessions]');
+        const taskId = taskContainer?.getAttribute('data-task-ws-sessions') ?? '';
+        const tw = taskId ? taskWorkspaceById.get(taskId) : undefined;
+        const wsContainer = targetEl?.closest('[data-ws-card-sessions]');
+        const wsKey = wsContainer?.getAttribute('data-ws-card-sessions') ?? '';
+        const wsNode = wsKey ? projectNodeByKey.get(wsKey) : undefined;
+        detail.setItems(
+          buildWorkspaceSessionContextMenuItems({
+            hostId: match.hostId,
+            session: match.session,
+            selectedHostId,
+            selectedSessionId,
+            unread,
+            sessionContextHandlers,
+            onOpenSession:
+              tw && onSelectTaskSession
+                ? (_hostId, session) => onSelectTaskSession(tw, session)
+                : wsNode && onSelectSession
+                  ? (_hostId, session) => onSelectSession(wsNode, session)
+                  : sessionContextHandlers?.onOpenSession,
+            t,
+          }),
+        );
+        return;
+      }
+
+      if (!detail.contextId) return;
 
       if (detail.contextType === 'task-workspace') {
         const tw = taskWorkspaceById.get(detail.contextId);
@@ -94,6 +198,9 @@ export function useWorkspaceRailContextMenu({
               onRename: onRenameTaskWorkspace ? () => onRenameTaskWorkspace(tw) : undefined,
               onManageTags: onManageTaskWorkspaceTags
                 ? () => onManageTaskWorkspaceTags(tw)
+                : undefined,
+              onManageWorktree: onManageTaskWorkspaceWorktree
+                ? () => onManageTaskWorkspaceWorktree(tw)
                 : undefined,
               onCreateWorktree: onCreateTaskWorkspace
                 ? () =>
@@ -182,6 +289,7 @@ export function useWorkspaceRailContextMenu({
     hostById,
     onCreateTaskWorkspace,
     onManageTaskWorkspaceTags,
+    onManageTaskWorkspaceWorktree,
     onNewSessionForTaskWorkspace,
     onNewSessionForWorkspace,
     onOpenProjectFolder,
@@ -190,11 +298,18 @@ export function useWorkspaceRailContextMenu({
     onOpenWorkspaceTerminal,
     onRenameTaskWorkspace,
     onRequestArchiveWorkspace,
+    onSelectSession,
+    onSelectTaskSession,
     onToggleArchiveTaskWorkspace,
     onToggleWorkspacePin,
     onVerifyWorkspace,
     projectNodeByKey,
+    selectedHostId,
+    selectedSessionId,
+    sessionContextHandlers,
+    sessionsByHost,
     t,
     taskWorkspaceById,
+    unread,
   ]);
 }

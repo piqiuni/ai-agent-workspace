@@ -35,6 +35,7 @@ import {
   type WorkspaceTabItem,
 } from '../../components/WorkspaceTabBar';
 import { useRevealWorkspaceTab } from '../../components/useRevealWorkspaceTab';
+import { WorkspaceTabOverflowMenu, useTabStripOverflow } from '../../components/WorkspaceTabOverflow';
 import { buildWorkspaceTabBarContextMenu } from './workspaceTabMenu';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
 import { IconButton } from '../../components/ui';
@@ -174,7 +175,14 @@ export function WorkspaceSessionTabBar({
   const [pickerQuery, setPickerQuery] = useState('');
 
   const navRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   useRevealWorkspaceTab(navRef, activeId, compact, items.length);
+  const { visibleItems, overflowItems } = useTabStripOverflow(
+    scrollRef,
+    items,
+    activeId,
+    compact,
+  );
   const compactTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const pickerTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -287,6 +295,7 @@ export function WorkspaceSessionTabBar({
         aria-expanded={pickerOpen}
         aria-controls="ws-sessions-picker-popover"
         data-workspace-sessions-trigger="true"
+        data-header-tooltip={pickerLabel}
         title={pickerLabel}
         onClick={() => {
           const next = !pickerOpen;
@@ -595,6 +604,7 @@ export function WorkspaceSessionTabBar({
       data-workspace-key={workspaceKey ?? ''}
     >
       <div
+        ref={scrollRef}
         className="workspace-tabs__scroll ws-mode-tabs__scroll"
         role="tablist"
         onWheel={handleStripWheel}
@@ -604,7 +614,7 @@ export function WorkspaceSessionTabBar({
             <span className="workspace-tabs__empty">{t('workspace.mode.emptyTabs')}</span>
           </div>
         ) : (
-          items.map((item) => {
+          visibleItems.map((item) => {
             const selected = item.id === activeId;
             const displayTitle = tabDisplayTitle(item, t('common.label.untitledSession'));
             const isSecondary = Boolean(secondaryTabId && item.id === secondaryTabId);
@@ -724,11 +734,37 @@ export function WorkspaceSessionTabBar({
         )}
       </div>
 
+      <WorkspaceTabOverflowMenu
+        items={overflowItems.map((item) => ({
+          id: item.id,
+          title: tabDisplayTitle(item, t('common.label.untitledSession')),
+          active: item.id === activeId,
+          dormant: item.dormant,
+          glyph:
+            item.kind === 'agent' && item.session ? (
+              <AgentProviderBadge session={item.session} compact />
+            ) : (
+              <KindGlyph kind={item.kind} />
+            ),
+          statusClass: item.approval
+            ? ' workspace-tab__dot--approval'
+            : item.running
+              ? ' workspace-tab__dot--running'
+              : item.dormant
+                ? ' workspace-tab__dot--dormant'
+                : '',
+          statusLabel: statusLabel(item, t),
+        }))}
+        onSelect={onSelect}
+        onClose={onClose}
+      />
+
       <div className="workspace-tabs__actions ws-mode-tabs__actions">
         {items.length > 0 ? (
           <IconButton
             icon={Plus}
             label={t('workspace.mode.newChat')}
+            data-header-tooltip={t('workspace.mode.newChat')}
             variant="accent"
             onClick={onNewSession}
           />

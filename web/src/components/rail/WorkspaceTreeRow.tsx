@@ -166,9 +166,21 @@ export function WorkspaceTreeRow({
 }: WorkspaceTreeRowProps) {
   const { t } = useT();
   const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
-  const tooltip = ws.cwd
-    ? `${ws.name}\n${host.name}\n${ws.cwd}`
-    : `${ws.name}\n${host.name}`;
+  const kindHint = unmanaged
+    ? t('workspace.projectKind.unmanaged')
+    : ws.kind === 'worktree'
+      ? t('workspace.projectKind.worktree')
+      : t('workspace.projectKind.checkout');
+  const tooltip = [
+    t('workspace.hierarchy.workspaceProject', {
+      host: host.name,
+      project: ws.name,
+    }),
+    kindHint,
+    ws.cwd,
+  ]
+    .filter(Boolean)
+    .join('\n');
   const projectId = ws.logicalProjectId ?? ws.workspaceId ?? ws.workspaceKey;
   const warningKey = workspaceWarningKey(ws.hostId, ws.workspaceId);
   const warningIgnored = Boolean(warningKey && ignoredWorkspaceWarnings.has(warningKey));

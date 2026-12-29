@@ -110,6 +110,7 @@ export function providerBadgeOf(session: SessionSummary): { id: string; label: s
 
 function WorkspaceSessionsList({
   node,
+  hostName,
   sessionsOverride,
   suppressEmpty = false,
   selectedHostId,
@@ -122,6 +123,7 @@ function WorkspaceSessionsList({
   onOpenSessionInNewTab,
 }: {
   node: PaseoWorkspaceNode;
+  hostName: string;
   sessionsOverride?: readonly SessionSummary[];
   suppressEmpty?: boolean;
   selectedHostId: string | null;
@@ -222,7 +224,16 @@ function WorkspaceSessionsList({
             data-live-owner={normalized.liveOwner ?? undefined}
             data-external-busy={externalActive ? 'true' : 'false'}
             aria-current={isSelected ? 'true' : undefined}
-            title={title}
+            title={[
+              t('workspace.hierarchy.nativeSession', {
+                host: hostName,
+                project: node.name,
+                session: title,
+              }),
+              session.cwd || node.cwd,
+            ]
+              .filter(Boolean)
+              .join('\n')}
             onClick={() => onSelectSession?.(node.hostId, session.id)}
             onDoubleClick={(event) => {
               event.preventDefault();
@@ -506,6 +517,8 @@ export function PaseoHostTree({
               <TaskWorkspaceList
                 listKey={ws.workspaceKey}
                 items={childTasks}
+                hostName={host.name}
+                projectName={ws.name}
                 selectedWorkspaceKey={selectedWorkspaceKey}
                 selectedHostId={selectedHostId}
                 selectedSessionId={selectedSessionId}
@@ -520,6 +533,7 @@ export function PaseoHostTree({
             ) : null}
             <WorkspaceSessionsList
               node={ws}
+              hostName={host.name}
               sessionsOverride={unboundSessions}
               suppressEmpty={childTasks.length > 0}
               selectedHostId={selectedHostId}
@@ -654,6 +668,8 @@ export function PaseoHostTree({
                             key={projectKey}
                             listKey={projectKey}
                             items={list}
+                            hostName={host.name}
+                            projectName={label}
                             selectedWorkspaceKey={selectedWorkspaceKey}
                             selectedHostId={selectedHostId}
                             selectedSessionId={selectedSessionId}

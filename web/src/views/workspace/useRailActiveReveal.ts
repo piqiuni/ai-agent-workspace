@@ -64,7 +64,9 @@ export function useRailActiveReveal({
     if (targets.unmanagedHostIds.length || targets.hasUnmanaged) {
       onRevealUnmanaged(targets.unmanagedHostIds, targets.hasUnmanaged);
     }
-    if (targets.taskIds.length) onRevealTasks(targets.taskIds);
+    // Issue #653: Selecting a subtask or session must not auto-expand collapsed
+    // subtasks in the left list; only explicit chevron clicks toggle them.
+    void onRevealTasks;
 
     if (typeof requestAnimationFrame === 'function') {
       const frame = requestAnimationFrame(() => {

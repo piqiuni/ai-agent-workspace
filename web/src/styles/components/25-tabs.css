@@ -60,11 +60,31 @@
 }
 
 .workspace-header--with-tabs .workspace-header__title {
-  flex: 0 1 auto;
-  max-width: min(300px, 29%);
-  height: 22px;
-  padding-right: 10px;
-  border-right: 1px solid var(--line);
+  display: none;
+}
+
+.workspace-header__spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.header-tooltip {
+  position: fixed;
+  z-index: 1200;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--shadow-menu-float);
+  pointer-events: none;
 }
 
 .workspace-header__tabs {
@@ -207,11 +227,10 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  flex: 1;
+  flex: 1 1 0;
   height: 100%;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: hidden;
   overscroll-behavior-x: contain;
   padding: 0 4px;
   white-space: nowrap;
@@ -235,8 +254,9 @@
   height: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  flex: none;
-  max-width: 100%;
+  flex: 1 1 180px;
+  min-width: 104px;
+  max-width: 200px;
   transition: background-color var(--motion-fast), border-color var(--motion-fast);
 }
 
@@ -269,10 +289,11 @@
 .workspace-tab__main {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
+  flex: 1 1 0;
   height: 100%;
   min-width: 0;
-  padding: 0 9px;
+  padding: 0 5px 0 6px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -295,11 +316,12 @@
 }
 
 .workspace-tab__title {
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 168px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 
 .workspace-tab__dot {
@@ -327,18 +349,18 @@
 }
 
 .workspace-tab__close {
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 26px;
+  flex: none;
+  width: 20px;
+  height: 22px;
+  margin-right: 2px;
   padding: 0;
   border: 0;
   border-radius: 3px;
   background: transparent;
   color: var(--faint);
-  opacity: 0;
-  pointer-events: none;
 }
 
 .workspace-tab__main:focus-visible {
@@ -347,11 +369,18 @@
   border-radius: var(--radius-sm);
 }
 
-.workspace-tab:hover .workspace-tab__close,
-.workspace-tab:focus-within .workspace-tab__close,
 .workspace-tab.is-active .workspace-tab__close {
-  opacity: 1;
-  pointer-events: auto;
+  display: inline-flex;
+}
+
+.workspace-tab:not(.is-active):hover .workspace-tab__close,
+.workspace-tab:not(.is-active):focus-within .workspace-tab__close {
+  display: inline-flex;
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--surface-hover);
 }
 
 .workspace-tab__close:hover {
@@ -360,10 +389,147 @@
 }
 
 .workspace-tab__close:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
+  display: inline-flex;
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+
+.workspace-tabs__overflow {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-right: 4px;
+}
+
+.workspace-tabs__overflow-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.workspace-tabs__overflow-trigger:hover,
+.workspace-tabs__overflow-trigger:focus-visible,
+.workspace-tabs__overflow-trigger.is-open {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.workspace-tabs__overflow-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(60vh, 380px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-menu-float);
+  overflow: hidden;
+}
+
+.workspace-tabs__overflow-head {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--rail);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.workspace-tabs__overflow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.workspace-tabs__overflow-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+
+.workspace-tabs__overflow-row:hover,
+.workspace-tabs__overflow-row:focus-within {
+  background: var(--surface-hover);
+}
+
+.workspace-tabs__overflow-row.is-active {
+  background: var(--surface-selected);
+}
+
+.workspace-tabs__overflow-row.is-dormant {
+  opacity: 0.6;
+}
+
+.workspace-tabs__overflow-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-tabs__overflow-main svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.workspace-tabs__overflow-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-tabs__overflow-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.workspace-tabs__overflow-close:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .workspace-tabs__actions {
