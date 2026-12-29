@@ -18,20 +18,8 @@
   flex: none;
   border-radius: 50%;
   background: var(--accent-cyan);
-  opacity: 0.72;
-  animation: paseo-heartbeat-quiet 2.8s ease-in-out infinite;
-}
-
-@keyframes paseo-heartbeat-quiet {
-  0%, 100% { opacity: 0.35; transform: scale(0.92); }
-  50% { opacity: 0.85; transform: scale(1.06); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .paseo-heartbeat-dot {
-    animation: none;
-    opacity: 0.7;
-  }
+  box-shadow: 0 0 0 2px var(--accent-cyan-soft);
+  opacity: 0.9;
 }
 
 .workspace-tab__waiting {

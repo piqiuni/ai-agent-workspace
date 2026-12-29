@@ -2,6 +2,10 @@
 
 ## 当前状态（2026-12-29）
 
+- 2026-12-29 `v0.1.79` 失焦可见态 120Hz GPU 重绘修复（`#639`）：
+  - `03-foundations.css` 对 `:root.is-doc-hidden` 与新增 `:root.is-window-blurred` 均改为 `animation: none !important`，并在 `App.tsx` 同步监听 `visibilitychange`/`focus`/`blur`。
+  - 将侧栏常驻 `.paseo-heartbeat-dot` 改为静态柔光圆点（仅语义 CSS 变量），移除 `@keyframes paseo-heartbeat-quiet`，避免 120Hz 失焦可见态持续触发合成帧提交。
+
 - 2026-12-29 `v0.1.78` 桌面性能与内存修复（`#637`，含 PR `#635` 修复基线）：
   - 主窗口最小化/隐藏至托盘时切换 WebView2 `SetIsVisible(false)` + 低内存目标并在恢复/聚焦/通知/Quick Window 唤起时立即还原（不对主窗口调用 `TrySuspend` 以保持 SSE 在线）。
   - 将 `agent-speed-pulse` 改为仅 GPU 合成的 `opacity` + `transform`，并在 `document.hidden` 时通过 `:root.is-doc-hidden` 暂停全部 CSS 动画。

@@ -83,7 +83,7 @@ test('createItemBatcher falls back synchronously when requestAnimationFrame is u
   }
 });
 
-test('agent-speed-pulse uses GPU-composited properties and hidden document pauses animations', () => {
+test('animations cancel on hidden/blurred windows and sidebar heartbeat dot stays static', () => {
   const usageCss = fs.readFileSync(
     path.join(webRoot, 'src/styles/components/38-usage-analytics.css'),
     'utf8',
@@ -99,11 +99,24 @@ test('agent-speed-pulse uses GPU-composited properties and hidden document pause
     'utf8',
   );
   assert.match(foundationsCss, /:root\.is-doc-hidden/);
-  assert.match(foundationsCss, /animation-play-state:\s*paused\s*!important/);
+  assert.match(foundationsCss, /:root\.is-window-blurred/);
+  assert.match(foundationsCss, /animation:\s*none\s*!important/);
 
   const appSrc = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf8');
   assert.match(appSrc, /is-doc-hidden/);
   assert.match(appSrc, /visibilitychange/);
+  assert.match(appSrc, /is-window-blurred/);
+  assert.match(appSrc, /window\.addEventListener\('focus'/);
+  assert.match(appSrc, /window\.addEventListener\('blur'/);
+
+  const richnessCss = fs.readFileSync(
+    path.join(webRoot, 'src/styles/components/68-w2b-paseo-richness.css'),
+    'utf8',
+  );
+  const heartbeatMatch = /\.paseo-heartbeat-dot\s*\{([\s\S]*?)\}/m.exec(richnessCss);
+  assert.ok(heartbeatMatch, '.paseo-heartbeat-dot rule must exist');
+  assert.equal(/animation\s*:/i.test(heartbeatMatch[1] ?? ''), false);
+  assert.equal(/paseo-heartbeat-quiet/.test(richnessCss), false);
 });
 
 test('ArtifactPanel keeps collapsed file diff lines unmounted until toggled open', () => {

@@ -332,7 +332,10 @@
 
 :root.is-doc-hidden *,
 :root.is-doc-hidden *::before,
-:root.is-doc-hidden *::after {
-  animation-play-state: paused !important;
+:root.is-doc-hidden *::after,
+:root.is-window-blurred *,
+:root.is-window-blurred *::before,
+:root.is-window-blurred *::after {
+  animation: none !important;
 }
 
