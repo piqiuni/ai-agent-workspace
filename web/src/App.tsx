@@ -229,11 +229,22 @@ export default function App() {
     const syncVisibility = () => {
       document.documentElement.classList.toggle('is-doc-hidden', document.hidden);
     };
+    const onFocus = () => {
+      document.documentElement.classList.remove('is-window-blurred');
+    };
+    const onBlur = () => {
+      document.documentElement.classList.add('is-window-blurred');
+    };
     syncVisibility();
+    document.documentElement.classList.toggle('is-window-blurred', !document.hasFocus());
     document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
     return () => {
       document.removeEventListener('visibilitychange', syncVisibility);
-      document.documentElement.classList.remove('is-doc-hidden');
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      document.documentElement.classList.remove('is-doc-hidden', 'is-window-blurred');
     };
   }, []);
 
