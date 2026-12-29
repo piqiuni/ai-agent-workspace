@@ -1,5 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 
+/**
+ * Built-in public Client ID for the official "Sovrel" GitHub OAuth App
+ * (Device Flow only; NEVER embed a `client_secret`).
+ * Precedence: saved DB `clientId` -> `CODEX_HUB_GITHUB_CLIENT_ID` env -> this constant.
+ */
+export const DEFAULT_SOVREL_GITHUB_CLIENT_ID = "Ov23liywLIwBKWkAcW2y";
+
 export interface GitHubOAuthLinkRow {
   userId: string;
   githubUserId: string;

@@ -1,5 +1,43 @@
 import type { SessionSummary } from '../../lib/api';
 import { normalizeSessionOwnership } from '../../lib/readonlySession';
+import type { SessionStreamProvider } from '../../lib/sessionStream';
+
+export type SessionStreamTransport = 'agy-sse' | 'claude-rest' | 'session-sse';
+
+export function resolveSessionStreamTransport(options: {
+  sessionId: string;
+  agyId: string | null;
+  provider: SessionStreamProvider;
+}): SessionStreamTransport {
+  if (options.sessionId.startsWith('paseo:')) return 'session-sse';
+  if (options.provider === 'claude-code') return 'claude-rest';
+  if (options.agyId) return 'agy-sse';
+  return 'session-sse';
+}
+
+export function normalizeStreamSessionSummary(
+  incoming: SessionSummary,
+  context: {
+    sessionId: string;
+    isPaseo: boolean;
+    agyId: string | null;
+    fallbackProvider: SessionStreamProvider;
+  },
+): SessionSummary {
+  if (context.isPaseo) {
+    return {
+      ...incoming,
+      source: 'paseo',
+      provider: incoming.provider ?? context.fallbackProvider,
+      nativeId: incoming.nativeId ?? context.sessionId,
+    };
+  }
+  return {
+    ...incoming,
+    provider: context.agyId ? 'agy' : 'codex',
+    nativeId: context.agyId ?? context.sessionId,
+  };
+}
 
 /**
  * Merges incoming SSE session payloads without wiping metadata omitted by a

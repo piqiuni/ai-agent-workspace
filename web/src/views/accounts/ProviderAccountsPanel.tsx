@@ -160,13 +160,35 @@ export function ProviderAccountsPanel({
   const showCodex = activeTab === 'codex' || activeTab === 'all';
   const showClaude = activeTab === 'claude' || activeTab === 'all';
 
+  const summaryItems: Array<{ id: Exclude<ProviderAccountsTab, 'all'>; label: string; count: number }> = [
+    { id: 'relays', label: t('settings.accounts.overviewRelays'), count: snapshot.relays?.length ?? 0 },
+    { id: 'agy', label: t('settings.accounts.overviewAgy'), count: snapshot.agy.accounts.length },
+    { id: 'codex', label: t('settings.accounts.overviewCodex'), count: snapshot.codex.accounts.length },
+    { id: 'claude', label: t('settings.accounts.overviewClaude'), count: snapshot.claude?.accounts.length ?? 0 },
+  ];
+
   return (
     <div
       className="provider-accounts-panel"
       data-settings-section="provider-accounts"
       data-testid="provider-accounts-panel"
     >
-      <div className="segmented" role="tablist" data-testid="provider-accounts-tabs">
+      <div className="provider-accounts-overview" data-testid="provider-accounts-overview">
+        {summaryItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`provider-accounts-stat${activeTab === item.id ? ' is-active' : ''}`}
+            onClick={() => setActiveTab(activeTab === item.id ? 'all' : item.id)}
+          >
+            <span className="provider-accounts-stat__label">{item.label}</span>
+            <strong className="provider-accounts-stat__value">{item.count}</strong>
+          </button>
+        ))}
+      </div>
+      <p className="settings-note provider-accounts-hint">{t('settings.accounts.overviewHint')}</p>
+
+      <div className="segmented provider-accounts-tabs" role="tablist" data-testid="provider-accounts-tabs">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -188,6 +210,8 @@ export function ProviderAccountsPanel({
         </div>
       ) : null}
       <FieldError>{error}</FieldError>
+
+      <div className={`provider-accounts-sections${activeTab === 'all' ? ' is-split' : ''}`}>
 
       {showRelays ? (
         <RelayStationsSection
@@ -558,6 +582,7 @@ export function ProviderAccountsPanel({
           }
         />
       ) : null}
+      </div>
     </div>
   );
 }

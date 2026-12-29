@@ -70,6 +70,7 @@ export interface WorkspaceContextMenuHandlers {
   onManageInSettings?: () => void;
   onRename?: () => void;
   onManageTags?: () => void;
+  onManageWorktree?: () => void;
   onCreateWorktree?: () => void;
   onToggleArchive?: () => void;
 }
@@ -206,8 +207,17 @@ export function buildWorkspaceContextMenuItems({
     });
   }
 
-  if (handlers.onCreateWorktree || handlers.onToggleArchive) {
+  if (handlers.onManageWorktree || handlers.onCreateWorktree || handlers.onToggleArchive) {
     items.push({ kind: 'separator', id: 'workspace-lifecycle-sep' });
+  }
+
+  if (handlers.onManageWorktree) {
+    items.push({
+      id: 'workspace-manage-worktree',
+      label: t('workspace.contextMenu.manageWorktree'),
+      icon: 'git-branch',
+      onSelect: () => handlers.onManageWorktree?.(),
+    });
   }
 
   if (handlers.onCreateWorktree) {

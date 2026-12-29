@@ -517,6 +517,7 @@ export const console = {
   'console.acp.inputTokens': 'In {tokens} tok',
   'console.acp.cacheHitRate': 'Cache {rate}%',
   'console.transcript.turnInputTokens': 'In {tokens} tok',
+  'console.transcript.turnInOutTokens': '{input} / {output} tok',
   'console.transcript.turnCacheHitRate': 'Cache {rate}%',
   'console.draft.tabTitle': 'New chat',
   'console.draft.title': 'Start a new conversation',

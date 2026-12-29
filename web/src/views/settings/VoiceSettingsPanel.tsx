@@ -18,6 +18,7 @@ import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { VoiceDuplexSettingsSection } from './VoiceDuplexSettingsSection';
+import { estimateVoiceModelResources } from './voiceModelEstimate';
 
 export interface VoiceSettingsPanelProps {
   initialSettings?: VoiceSettingsPublic;
@@ -82,6 +83,11 @@ export function VoiceSettingsPanel({
     (station) => !station.scopes || station.scopes.includes('audio'),
   );
   const linkedAccountId = draft.providerAccountId ?? '';
+  const modelEstimate = estimateVoiceModelResources({
+    backend: draft.backend,
+    apiModel: draft.apiModel,
+    localModelPath: draft.localModelPath,
+  });
 
   const handleSave = async (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -367,6 +373,38 @@ export function VoiceSettingsPanel({
         ) : null}
 
         </fieldset>
+
+        <div className="voice-resources-card" data-testid="voice-model-resources">
+          <div className="voice-resources-card__head">
+            <span>{t('settings.voice.resourcesHeading')}</span>
+          </div>
+          <div className="voice-resources-card__grid">
+            <div className="voice-resources-card__item">
+              <span className="voice-resources-card__label">{t('settings.voice.resourcesModel')}</span>
+              <strong className="voice-resources-card__value">{modelEstimate.modelName}</strong>
+            </div>
+            <div className="voice-resources-card__item">
+              <span className="voice-resources-card__label">{t('settings.voice.resourcesRam')}</span>
+              <strong className="voice-resources-card__value">
+                {modelEstimate.kind === 'cloud'
+                  ? t('settings.voice.resourcesCloud')
+                  : modelEstimate.kind === 'browser'
+                    ? t('settings.voice.resourcesBrowser')
+                    : modelEstimate.ramEstimate ?? t('settings.voice.resourcesUnknownLocal')}
+              </strong>
+            </div>
+            <div className="voice-resources-card__item">
+              <span className="voice-resources-card__label">{t('settings.voice.resourcesDisk')}</span>
+              <strong className="voice-resources-card__value">
+                {modelEstimate.kind === 'cloud'
+                  ? '0 MB'
+                  : modelEstimate.kind === 'browser'
+                    ? '0 MB'
+                    : modelEstimate.diskEstimate ?? t('settings.voice.resourcesUnknownLocal')}
+              </strong>
+            </div>
+          </div>
+        </div>
 
         {error ? <div className="git-wt-error" role="alert">{error}</div> : null}
         {notice ? <div className="git-wt-notice" role="status">{notice}</div> : null}

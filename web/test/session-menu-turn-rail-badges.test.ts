@@ -321,16 +321,19 @@ test('TurnNavRail tick geometry, preview extraction, active turn resolution, and
 });
 
 test('AgentProviderBadge renders filled pill boxes and PaseoHostTree removes redundant idle green dots', () => {
-  for (const [session, expectedId, expectedLabel] of [
-    [makeSession('codex-1', { provider: 'codex' }), 'codex', 'Codex'],
-    [makeSession('agy:conv-1', { provider: 'agy' }), 'agy', 'AGY'],
-    [makeSession('claude:c1', { provider: 'claude-code' }), 'claude-code', 'Claude'],
-    [makeSession('paseo:p1', { provider: 'codex', source: 'paseo' }), 'paseo', 'Paseo'],
+  for (const [session, expectedId, expectedLabel, expectedOrigin] of [
+    [makeSession('codex-1', { provider: 'codex' }), 'codex', 'Codex', undefined],
+    [makeSession('agy:conv-1', { provider: 'agy' }), 'agy', 'AGY', undefined],
+    [makeSession('claude:c1', { provider: 'claude-code' }), 'claude-code', 'Claude', undefined],
+    [makeSession('paseo:p1', { provider: 'codex', source: 'paseo' }), 'codex', 'Codex', 'paseo'],
+    [makeSession('paseo:p2', { provider: 'agy', source: 'paseo' }), 'agy', 'AGY', 'paseo'],
   ] as const) {
-    assert.deepEqual(resolveAgentProvider(session), {
-      id: expectedId,
-      label: expectedLabel,
-    });
+    assert.deepEqual(
+      resolveAgentProvider(session),
+      expectedOrigin
+        ? { id: expectedId, label: expectedLabel, origin: expectedOrigin }
+        : { id: expectedId, label: expectedLabel },
+    );
     const badgeHtml = renderToStaticMarkup(
       createElement(AgentProviderBadge, { session, compact: true }),
     );
@@ -339,6 +342,9 @@ test('AgentProviderBadge renders filled pill boxes and PaseoHostTree removes red
       new RegExp(`class="agent-badge agent-badge--${expectedId} agent-badge--compact"`),
     );
     assert.match(badgeHtml, new RegExp(`>${expectedLabel}<`));
+    if (expectedOrigin) {
+      assert.match(badgeHtml, /data-origin-source="paseo"/);
+    }
   }
 
   assert.equal(tagToneIndex('Bug'), 0);

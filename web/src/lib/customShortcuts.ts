@@ -273,13 +273,13 @@ function canonicalKeyToken(rawKey: string, code?: string): string | null {
   if (code) {
     if (/^Key[A-Z]$/.test(code)) return code.slice(3);
     if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (/^F(?:1[0-2]|[1-9])$/.test(code)) return code;
+    if (/^F(?:2[0-4]|1[0-9]|[1-9])$/.test(code)) return code;
     if (CODE_TO_CANONICAL_KEY[code]) return CODE_TO_CANONICAL_KEY[code]!;
   }
 
   if (!trimmed) return null;
   if (SPECIAL_KEY_MAP[lower]) return SPECIAL_KEY_MAP[lower]!;
-  if (/^f(?:1[0-2]|[1-9])$/i.test(trimmed)) return trimmed.toUpperCase();
+  if (/^f(?:2[0-4]|1[0-9]|[1-9])$/i.test(trimmed)) return trimmed.toUpperCase();
   if (trimmed.length === 1) return trimmed.toUpperCase();
   return trimmed;
 }
@@ -354,6 +354,34 @@ export function comboFromKeyboardEvent(event: ShortcutKeyInput): string | null {
   const ordered: string[] = [];
   if (event.ctrlKey || event.metaKey) ordered.push('Ctrl');
   if (event.altKey) ordered.push('Alt');
+  if (event.shiftKey) ordered.push('Shift');
+  ordered.push(keyToken);
+  return ordered.join('+');
+}
+
+/**
+ * Extract an OS-level global hotkey combo preserving the Windows/Super modifier
+ * separately from Ctrl so chords like `Win+Shift+F23` (Copilot key) record accurately.
+ */
+export function globalHotkeyFromKeyboardEvent(event: ShortcutKeyInput): string | null {
+  if (
+    event.isComposing === true ||
+    event.nativeEvent?.isComposing === true ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.keyCode === 229 ||
+    event.key === 'Process' ||
+    event.key === 'Dead'
+  ) {
+    return null;
+  }
+
+  const keyToken = canonicalKeyToken(event.key ?? '', event.code);
+  if (!keyToken) return null;
+
+  const ordered: string[] = [];
+  if (event.ctrlKey) ordered.push('Ctrl');
+  if (event.altKey) ordered.push('Alt');
+  if (event.metaKey) ordered.push('Win');
   if (event.shiftKey) ordered.push('Shift');
   ordered.push(keyToken);
   return ordered.join('+');

@@ -2,12 +2,17 @@ import { parseJsonStripBom } from "../jsonBom.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProviderId } from "../contracts.js";
-import type { HostRow } from "../db.js";
+import {
+  getPathMappingForWorkspace,
+  listWorkspaces,
+  type HostRow,
+} from "../db.js";
 import { db, inImmediateTransaction } from "../db/core.js";
 import {
   bindTaskWorkspaceSession,
   ensureTaskWorkspacesSchema,
   insertTaskWorkspaceIfMissing,
+  listTaskWorkspaces,
   syncExternalTaskWorkspaceArchive,
 } from "../db/taskWorkspaces.js";
 import {
@@ -28,6 +33,7 @@ export interface PaseoTaskWorkspaceSyncSummary {
 }
 
 export interface PaseoTaskWorkspaceSnapshot {
+  projects?: readonly Record<string, unknown>[];
   workspaces: readonly Record<string, unknown>[];
   agents: readonly LocalPaseoSessionSummary[];
 }
@@ -116,6 +122,47 @@ export function taskWorkspaceIdForPaseo(
   return `${PASEO_TASK_WS_PREFIX}${paseoWorkspaceId}`;
 }
 
+function normalizeComparableProjectCwd(raw: string, homePath?: string | null): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (homePath && (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\"))) {
+    const cleanHome = homePath.replace(/[\\/]+$/, "");
+    return cleanHome + trimmed.slice(1);
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves the managed + already-imported project CWDs allowed for automatic
+ * incremental Paseo task-workspace sync on `host`. Returns `undefined` when
+ * the host has zero managed workspaces yet (allowing initial discovery).
+ */
+export function resolveAllowedProjectCwdsForHost(
+  userId: string,
+  hostId: string,
+  existingTaskWorkspaces = listTaskWorkspaces(userId, { hostId, includeArchived: true }),
+): string[] | undefined {
+  let managedCount = 0;
+  const cwds = new Set<string>();
+  const addCwd = (raw: string | null | undefined) => {
+    const clean = typeof raw === "string" ? raw.trim() : "";
+    if (clean) cwds.add(clean);
+  };
+  for (const ws of listWorkspaces(userId)) {
+    if (ws.hostId !== hostId) continue;
+    managedCount += 1;
+    addCwd(ws.cwd);
+    const mapping = getPathMappingForWorkspace(userId, ws.id);
+    addCwd(mapping?.hostRoot);
+  }
+  for (const tw of existingTaskWorkspaces) {
+    if (tw.hostId !== hostId) continue;
+    addCwd(tw.projectCwd);
+    addCwd(tw.worktreePath);
+  }
+  return managedCount === 0 || cwds.size === 0 ? undefined : [...cwds];
+}
+
 /**
  * Strictly read-only, non-destructive synchronization from a Paseo snapshot
  * (either local disk or pre-fetched remote SSH data) into Sovrel's
@@ -123,6 +170,8 @@ export function taskWorkspaceIdForPaseo(
  *
  * Uses `paseo:<workspaceId>` for local hosts and `paseo:<hostId>:<workspaceId>`
  * for SSH hosts so IDs never collide across machines.
+ * Note: `task_workspaces` enforces an intentional 1:1 subtask-to-worktree model
+ * (single `branch_name` and `worktree_path` per subtask).
  */
 export function syncPaseoTaskWorkspacesFromSnapshot(
   userId: string,
@@ -131,26 +180,38 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
   options: SyncPaseoTaskWorkspaceOptions = {},
 ): PaseoTaskWorkspaceSyncSummary {
   ensureTaskWorkspacesSchema();
+  const rawProjects = snapshot.projects ?? [];
   const rawWorkspaces = snapshot.workspaces;
   const agents = snapshot.agents;
   const verifyExists = host.config.kind === "local" && (options.verifyExistsOnDisk ?? false);
+  const pathKey = (cwd: string) =>
+    diagnosticWorkspacePathIdentityKey(
+      host.id,
+      normalizeComparableProjectCwd(cwd, host.config.homePath),
+      host.config,
+    );
   const allowedKeys =
     options.allowedProjectCwds !== undefined
-      ? new Set(
-          options.allowedProjectCwds.map((cwd) =>
-            diagnosticWorkspacePathIdentityKey(host.id, cwd, host.config),
-          ),
-        )
+      ? new Set(options.allowedProjectCwds.map((cwd) => pathKey(cwd)))
       : null;
 
   if (allowedKeys && allowedKeys.size === 0) {
     return { importedTaskWorkspaces: 0, linkedTaskSessions: 0 };
   }
 
-  const isAllowedProjectCwd = (projectCwd: string): boolean => {
+  const isAllowedProjectCwd = (projectCwd: string | null | undefined): boolean => {
     if (!allowedKeys) return true;
-    return allowedKeys.has(diagnosticWorkspacePathIdentityKey(host.id, projectCwd, host.config));
+    if (!projectCwd || !projectCwd.trim()) return false;
+    return allowedKeys.has(pathKey(projectCwd));
   };
+
+  const projectRootById = new Map<string, string>();
+  for (const proj of rawProjects) {
+    const projectId = nonEmptyStr(proj.projectId ?? proj.id);
+    const rawRoot = nonEmptyStr(proj.rootPath ?? proj.cwd ?? proj.path);
+    const rootPath = rawRoot ? normalizeComparableProjectCwd(rawRoot, host.config.homePath) : null;
+    if (projectId && rootPath) projectRootById.set(projectId, rootPath);
+  }
 
   const isValidDir = (cwd: string | null): cwd is string => {
     if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) return false;
@@ -179,20 +240,34 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
     for (const raw of rawWorkspaces) {
       const paseoWsId = nonEmptyStr(raw.workspaceId ?? raw.id);
       if (!paseoWsId || !SAFE_PASEO_WS_ID_RE.test(paseoWsId)) continue;
-      const cwd = nonEmptyStr(raw.cwd ?? raw.worktreeRoot ?? raw.rootPath ?? raw.path);
+      const rawCwd = nonEmptyStr(raw.cwd ?? raw.worktreeRoot ?? raw.rootPath ?? raw.path);
+      const cwd = rawCwd ? normalizeComparableProjectCwd(rawCwd, host.config.homePath) : null;
       if (!isValidDir(cwd)) continue;
 
-      const mainRepoRoot = nonEmptyStr(raw.mainRepoRoot);
-      const worktreeRoot = nonEmptyStr(raw.worktreeRoot);
+      const rawProjectId = nonEmptyStr(raw.projectId);
+      const mappedProjectRoot = rawProjectId ? projectRootById.get(rawProjectId) ?? null : null;
+      const rawMainRepo =
+        nonEmptyStr(raw.mainRepoRoot ?? raw.repoRoot ?? raw.projectRoot) ?? mappedProjectRoot;
+      const mainRepoRoot = rawMainRepo
+        ? normalizeComparableProjectCwd(rawMainRepo, host.config.homePath)
+        : null;
+      const rawWorktreeRoot = nonEmptyStr(raw.worktreeRoot);
+      const worktreeRoot = rawWorktreeRoot
+        ? normalizeComparableProjectCwd(rawWorktreeRoot, host.config.homePath)
+        : null;
       const projectCwd = mainRepoRoot && isValidDir(mainRepoRoot) ? mainRepoRoot : cwd;
-      if (!isAllowedProjectCwd(projectCwd)) {
+      if (
+        !isAllowedProjectCwd(projectCwd) &&
+        !isAllowedProjectCwd(cwd) &&
+        !isAllowedProjectCwd(worktreeRoot)
+      ) {
         knownWsIds.add(paseoWsId);
         continue;
       }
       const worktreePath =
         worktreeRoot && isValidDir(worktreeRoot)
           ? worktreeRoot
-          : mainRepoRoot && cwd !== projectCwd
+          : mainRepoRoot && pathKey(cwd) !== pathKey(projectCwd)
             ? cwd
             : null;
       const branchName = nonEmptyStr(raw.branch);

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useT } from '../i18n/store';
 import type { SessionSummary } from '../lib/api';
 
 export type AgentBadgeProviderId = 'codex' | 'agy' | 'claude-code' | 'paseo';
@@ -6,12 +7,27 @@ export type AgentBadgeProviderId = 'codex' | 'agy' | 'claude-code' | 'paseo';
 export interface AgentProviderDescriptor {
   id: AgentBadgeProviderId;
   label: string;
+  origin?: 'paseo';
 }
 
 export type AgentBadgeSessionInput = Pick<
   SessionSummary,
   'id' | 'provider' | 'source'
->;
+> &
+  Partial<Pick<SessionSummary, 'originSource' | 'paseoProvider'>>;
+
+function normalizeUnderlyingProvider(
+  raw: string | null | undefined,
+): { id: 'codex' | 'agy' | 'claude-code'; label: string } | null {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!value || value === 'paseo') return null;
+  if (value === 'agy' || value === 'antigravity') return { id: 'agy', label: 'AGY' };
+  if (value === 'claude-code' || value === 'claude' || value === 'anthropic') {
+    return { id: 'claude-code', label: 'Claude' };
+  }
+  if (value === 'codex') return { id: 'codex', label: 'Codex' };
+  return null;
+}
 
 export function resolveAgentProvider(
   session: AgentBadgeSessionInput,
@@ -20,19 +36,25 @@ export function resolveAgentProvider(
     session.source === 'paseo' ||
     session.id.startsWith('paseo:') ||
     String(session.provider ?? '').toLowerCase() === 'paseo';
-  if (isPaseo) return { id: 'paseo', label: 'Paseo' };
+  const hasPaseoOrigin = isPaseo || session.originSource === 'paseo';
 
-  const providerId =
-    session.provider ??
+  if (isPaseo) {
+    const underlying =
+      normalizeUnderlyingProvider(session.provider) ??
+      normalizeUnderlyingProvider(session.paseoProvider);
+    if (underlying) return { ...underlying, origin: 'paseo' };
+    return { id: 'paseo', label: 'Paseo', origin: 'paseo' };
+  }
+
+  const normalized =
+    normalizeUnderlyingProvider(session.provider) ??
     (session.id.startsWith('agy:')
-      ? 'agy'
+      ? { id: 'agy' as const, label: 'AGY' }
       : session.id.startsWith('claude:')
-        ? 'claude-code'
-        : 'codex');
+        ? { id: 'claude-code' as const, label: 'Claude' }
+        : { id: 'codex' as const, label: 'Codex' });
 
-  if (providerId === 'agy') return { id: 'agy', label: 'AGY' };
-  if (providerId === 'claude-code') return { id: 'claude-code', label: 'Claude' };
-  return { id: 'codex', label: 'Codex' };
+  return hasPaseoOrigin ? { ...normalized, origin: 'paseo' } : normalized;
 }
 
 export function tagToneIndex(tag: string): number {
@@ -72,6 +94,7 @@ export function AgentProviderBadge({
   className,
   compact = false,
 }: AgentProviderBadgeProps) {
+  const { t } = useT();
   const descriptor: AgentProviderDescriptor = session
     ? resolveAgentProvider(session)
     : provider === 'agy'
@@ -81,6 +104,11 @@ export function AgentProviderBadge({
         : provider === 'paseo'
           ? { id: 'paseo', label: 'Paseo' }
           : { id: 'codex', label: 'Codex' };
+
+  const originTitle =
+    descriptor.origin === 'paseo'
+      ? t('console.readonly.originPaseoBadge')
+      : undefined;
 
   const classes = [
     'agent-badge',
@@ -92,7 +120,12 @@ export function AgentProviderBadge({
     .join(' ');
 
   return (
-    <span className={classes} data-agent-provider={descriptor.id}>
+    <span
+      className={classes}
+      data-agent-provider={descriptor.id}
+      data-origin-source={descriptor.origin}
+      title={originTitle}
+    >
       {descriptor.label}
     </span>
   );

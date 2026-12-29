@@ -16,7 +16,6 @@ import { desktopBridge } from '../lib/desktop';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
-import { providerSelectable } from '../lib/providerSelection';
 import {
   pluginEcosystemStore,
   usePluginEcosystem,
@@ -48,7 +47,11 @@ import {
 import { captureCurrentScreen } from './quickWindow/QuickWindowScreenCaptureChip';
 import { useQuickWindowBootstrap } from './quickWindow/useQuickWindowBootstrap';
 import { useQuickWindowTabs } from './quickWindow/useQuickWindowTabs';
-import { QUICK_WINDOW_PROVIDER_ORDER } from './quickWindow/types';
+import {
+  readLastUsedQuickWindowProvider,
+  rememberLastUsedQuickWindowProvider,
+  resolveQuickWindowEffectiveProvider,
+} from './quickWindow/providerPreference';
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -85,6 +88,9 @@ export function QuickComposeView({
   const [capabilityLoading, setCapabilityLoading] = useState(false);
   const [globalWarning, setGlobalWarning] = useState('');
   const [globalError, setGlobalError] = useState('');
+  const [lastUsedProvider, setLastUsedProvider] = useState<ProviderId | null>(() =>
+    readLastUsedQuickWindowProvider(),
+  );
 
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -185,22 +191,16 @@ export function QuickComposeView({
   }, [targetHostId, capabilitiesByHost, bootstrapLoading]);
 
   const effectiveProvider = useMemo<ProviderId | undefined>(() => {
-    if (activeTab.session?.provider) return activeTab.session.provider;
     const targetHost = hosts.find((host) => host.id === targetHostId) ?? null;
-    if (activeTab.provider !== 'auto') {
-      return providerSelectable(targetHost, activeTab.provider, hostCapabilities)
-        ? activeTab.provider
-        : undefined;
-    }
-    for (const candidate of QUICK_WINDOW_PROVIDER_ORDER) {
-      if (!providerSelectable(targetHost, candidate, hostCapabilities)) continue;
-      const cap = hostCapabilities.find(
-        (item) => item.hostId === targetHostId && item.provider === candidate,
-      );
-      if (cap?.capabilities.send === 'supported') return candidate;
-    }
-    return undefined;
-  }, [hosts, activeTab.session?.provider, activeTab.provider, hostCapabilities, targetHostId]);
+    return resolveQuickWindowEffectiveProvider({
+      sessionProvider: activeTab.session?.provider,
+      selectedProvider: activeTab.provider,
+      lastUsedProvider,
+      targetHost,
+      targetHostId,
+      capabilities: hostCapabilities,
+    });
+  }, [hosts, activeTab.session?.provider, activeTab.provider, lastUsedProvider, hostCapabilities, targetHostId]);
 
   const { codexHostModels, modelsByProvider: hostModelsByProvider } = useHostModelCatalog(targetHostId || null);
   const availableModels = useMemo<ModelInfo[]>(
@@ -310,7 +310,26 @@ export function QuickComposeView({
     };
     focusComposer();
     window.addEventListener('focus', focusComposer);
-    return () => window.removeEventListener('focus', focusComposer);
+    if (!desktopBridge.hasNativeShell) {
+      return () => window.removeEventListener('focus', focusComposer);
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const ackAfterFrame = (seq?: number) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!disposed) void quickWindowDesktop.confirmReady(seq);
+      }));
+    };
+    ackAfterFrame();
+    void quickWindowDesktop.listenPrepareShow((seq) => ackAfterFrame(seq)).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener('focus', focusComposer);
+    };
   }, []);
 
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
@@ -488,6 +507,11 @@ export function QuickComposeView({
           ...(msgContext ? { context: msgContext } : {}),
         });
         if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);
+      }
+      const sentProvider = activeSession.provider ?? effectiveProvider;
+      if (sentProvider) {
+        rememberLastUsedQuickWindowProvider(sentProvider);
+        setLastUsedProvider(sentProvider);
       }
       pickers.resetPickers();
       updateTab(tabId, { draft: '', attachments: [] });
@@ -717,10 +741,20 @@ export function QuickComposeView({
         onOpenPopoverChange={setOpenPopover}
         onSelectTemporary={() => tabState.resetTabForNewChat(activeTab.id, { mode: 'temporary' })}
         onSelectProject={(projectRef) => tabState.resetTabForNewChat(activeTab.id, { mode: 'project', project: projectRef })}
-        onSelectProvider={(provider) => updateTab(activeTab.id, { provider, profileId: '', model: '', effort: '' })}
+        onSelectProvider={(provider) => {
+          if (provider !== 'auto') {
+            rememberLastUsedQuickWindowProvider(provider);
+            setLastUsedProvider(provider);
+          }
+          updateTab(activeTab.id, { provider, profileId: '', model: '', effort: '' });
+        }}
         onSelectProfileId={(profileId) => updateTab(activeTab.id, { profileId })}
         onSelectModel={(model, defaultEffort) => updateTab(activeTab.id, (tab) => ({ ...tab, model, effort: defaultEffort ?? tab.effort }))}
-        onSelectProviderModel={(provider, model, defaultEffort) => updateTab(activeTab.id, { provider, profileId: '', model, effort: defaultEffort ?? '' })}
+        onSelectProviderModel={(provider, model, defaultEffort) => {
+          rememberLastUsedQuickWindowProvider(provider);
+          setLastUsedProvider(provider);
+          updateTab(activeTab.id, { provider, profileId: '', model, effort: defaultEffort ?? '' });
+        }}
         onResetModel={() => updateTab(activeTab.id, { model: '', effort: '' })}
         onChangeEffort={(effort) => updateTab(activeTab.id, { effort })}
         onResetEffort={() => updateTab(activeTab.id, { effort: '' })}

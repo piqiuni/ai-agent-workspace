@@ -324,14 +324,15 @@ test('Rail and WorkspaceOnlyRail remove the raw bottom warning banner and mount 
   assert.doesNotMatch(wsRailHtml, /data-host-warning-trigger="healthy"/);
   assert.match(wsRailHtml, /data-host-warning-trigger="all"/);
 
-  // Native sessions Rail always groups strictly by Host when multiple hosts exist (workspace/project grouping lives in WorkspaceOnlyRail).
+  // Issue #661 wires sidebarGrouping into Rail: in by-project mode, warnings aggregate on the footer trigger.
   const railByProjectHtml = renderToStaticMarkup(
     createElement(Rail, baseRailProps({ indexWarning, sidebarGrouping: 'by-project' })),
   );
   assert.doesNotMatch(railByProjectHtml, /无法从 tencent, win 加载部分会话/);
   assert.doesNotMatch(railByProjectHtml, /class="rail-loading"/);
-  assert.match(railByProjectHtml, /data-host-warning-trigger="tencent"/);
-  assert.match(railByProjectHtml, /data-host-warning-trigger="win"/);
+  assert.match(railByProjectHtml, /data-sidebar-grouping="by-project"/);
+  assert.doesNotMatch(railByProjectHtml, /data-host-warning-trigger="tencent"/);
+  assert.doesNotMatch(railByProjectHtml, /data-host-warning-trigger="win"/);
   assert.match(railByProjectHtml, /data-host-warning-trigger="all"/);
 
   const wsByProjectHtml = renderToStaticMarkup(

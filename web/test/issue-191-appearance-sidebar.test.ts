@@ -85,6 +85,7 @@ test('#191 uiAppearancePrefs applies DOM datasets, CSS variables, and migrates u
       dataset,
       style: {
         setProperty: (k: string, v: string) => styleProps.set(k, v),
+        removeProperty: (k: string) => styleProps.delete(k),
       },
     },
   };
@@ -119,7 +120,8 @@ test('#191 uiAppearancePrefs applies DOM datasets, CSS variables, and migrates u
     const reset = resetAppearanceStudioPrefs();
     assert.deepEqual(reset, DEFAULT_APPEARANCE_STUDIO_PREFS);
     assert.equal(dataset.accent, undefined);
-    assert.equal(styleProps.get('--chat-max-width'), '880px');
+    assert.equal(dataset.chatWidth, undefined);
+    assert.equal(styleProps.get('--chat-max-width'), undefined);
     assert.equal(styleProps.get('--rail-row-indent'), '8px');
   } finally {
     if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
@@ -144,6 +146,11 @@ test('#191 AppearanceLayoutCard and LivePreview render studio controls and 61-ap
   const definedVars = new Set(Array.from(themeRaw.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]));
   definedVars.add('--chat-max-width');
   definedVars.add('--rail-row-min');
+  definedVars.add('--density-row-pad-y');
+  definedVars.add('--density-card-pad');
+  definedVars.add('--density-gap');
+  definedVars.add('--density-turn-gap');
+  definedVars.add('--density-section-gap');
 
   const cssRaw = fs.readFileSync(path.join(stylesDir, 'components/61-appearance-studio.css'), 'utf8');
   assert.doesNotMatch(cssRaw, /#[0-9a-f]{3,8}\b|rgb\(|rgba\(|hsl\(/i, 'no literal colors');

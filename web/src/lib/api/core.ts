@@ -77,6 +77,34 @@ export function csrfAuthHeaders(): Record<string, string> | undefined {
   return csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined;
 }
 
+function isHtmlContentType(contentType: string): boolean {
+  return /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType);
+}
+
+function looksLikeHtmlBody(text: string): boolean {
+  const head = text.trimStart().slice(0, 64).toLowerCase();
+  return head.startsWith('<!doctype html') || head.startsWith('<html');
+}
+
+function parseJsonResponse<T>(response: Response, path: string, text: string): T {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (isHtmlContentType(contentType) || looksLikeHtmlBody(text)) {
+    throw new ApiError(
+      response.status,
+      `Expected JSON from ${path} but received HTML (${contentType || 'unknown content-type'}). Check whether navigation left the Gateway origin or hit an SPA fallback.`,
+    );
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new ApiError(
+      response.status,
+      `Expected JSON from ${path} but received invalid JSON (${contentType || 'unknown content-type'}): ${reason}`,
+    );
+  }
+}
+
 export async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const headers = new Headers(init?.headers);
@@ -116,9 +144,16 @@ export async function request<T>(path: string, init?: RequestInit, retried = fal
 
   const text = await response.text();
   if (!text) {
+    const contentType = response.headers.get('content-type') ?? '';
+    if (isHtmlContentType(contentType)) {
+      throw new ApiError(
+        response.status,
+        `Expected JSON from ${path} but received HTML (${contentType}). Check whether navigation left the Gateway origin or hit an SPA fallback.`,
+      );
+    }
     return {} as T;
   }
-  return JSON.parse(text) as T;
+  return parseJsonResponse<T>(response, path, text);
 }
 
 /**
@@ -193,7 +228,12 @@ export async function parseApiError(response: Response): Promise<ApiError> {
 export async function fetchCsrfToken(): Promise<void> {
   const response = await activeHubClient.fetch('/auth/csrf');
   if (!response.ok) throw await parseApiError(response);
-  const body = await response.json() as { token?: unknown; csrfToken?: unknown };
+  const text = await response.text();
+  const body = parseJsonResponse<{ token?: unknown; csrfToken?: unknown }>(
+    response,
+    '/auth/csrf',
+    text,
+  );
   const token = typeof body.token === 'string'
     ? body.token
     : typeof body.csrfToken === 'string' ? body.csrfToken : null;

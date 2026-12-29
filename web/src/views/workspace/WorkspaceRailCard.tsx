@@ -116,7 +116,21 @@ export function WorkspaceRailCard({
   const { t } = useT();
   const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
   const { runningCount, approvalCount, unreadCount } = ws.status;
-  const tooltip = ws.cwd ? `${ws.name}\n${ws.cwd}` : ws.name;
+  const kindHint = unmanaged
+    ? t('workspace.projectKind.unmanaged')
+    : ws.kind === 'worktree'
+      ? t('workspace.projectKind.worktree')
+      : t('workspace.projectKind.checkout');
+  const tooltip = [
+    t('workspace.hierarchy.workspaceProject', {
+      host: host?.name ?? ws.hostId,
+      project: ws.name,
+    }),
+    kindHint,
+    ws.cwd,
+  ]
+    .filter(Boolean)
+    .join('\n');
   const disambiguator = showDisambiguator ? workspaceParentDisambiguator(ws.cwd) : '';
   const uniqueActiveSessions = (() => {
     const seen = new Set<string>();
@@ -325,6 +339,8 @@ export function WorkspaceRailCard({
         <TaskWorkspaceList
           listKey={ws.workspaceKey}
           items={childTasks}
+          hostName={host?.name ?? ws.hostId}
+          projectName={ws.name}
           selectedWorkspaceKey={selectedWorkspaceKey}
           selectedHostId={selectedHostId}
           selectedSessionId={selectedSessionId}
@@ -340,6 +356,7 @@ export function WorkspaceRailCard({
       {unboundActiveSessions.length > 0 && !collapsed ? (
         <WorkspaceCardSessionList
           ws={ws}
+          hostName={host?.name ?? ws.hostId}
           sessions={unboundActiveSessions}
           selectedHostId={selectedHostId}
           selectedSessionId={selectedSessionId}

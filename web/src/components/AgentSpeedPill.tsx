@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Server, Zap } from 'lucide-react';
-import { api, type UsageSpeedSnapshot } from '../lib/api';
+import { api, type UsageSpeedBucket, type UsageSpeedSnapshot } from '../lib/api';
 import { hasAnyActiveOptimisticSend, SEND_ACTIVITY_EVENT } from '../lib/optimisticSend';
 import type { StreamPhase } from '../lib/sse';
 import {
@@ -25,6 +25,112 @@ import {
 import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
 
 const IDLE_POLL_MS = 30_000;
+const SPARK_W = 280;
+const SPARK_H = 32;
+const SPARK_PAD_X = 6;
+const SPARK_TOP_Y = 4;
+const SPARK_BOTTOM_Y = 28;
+
+export interface SparklinePoint {
+  x: number;
+  y: number;
+  tps: number;
+  ts: number;
+}
+
+export interface SparklineGeometry {
+  points: SparklinePoint[];
+  linePath: string;
+  areaPath: string;
+  latest: SparklinePoint | null;
+}
+
+function clampSparkY(value: number): number {
+  return Math.max(SPARK_TOP_Y, Math.min(SPARK_BOTTOM_Y, value));
+}
+
+function fmtCoord(value: number): string {
+  return value.toFixed(1);
+}
+
+/**
+ * Builds smooth, overshoot-free monotone-cubic SVG paths for the speed sparkline.
+ */
+export function buildSpeedSparklineGeometry(
+  sparkline: readonly UsageSpeedBucket[],
+  sparkMax: number,
+): SparklineGeometry {
+  if (sparkline.length === 0) {
+    return { points: [], linePath: '', areaPath: '', latest: null };
+  }
+  const safeMax = Math.max(1, sparkMax);
+  const spanX = SPARK_W - SPARK_PAD_X * 2;
+  const spanY = SPARK_BOTTOM_Y - SPARK_TOP_Y;
+  const points: SparklinePoint[] = sparkline.map((bucket, idx) => {
+    const x = sparkline.length === 1
+      ? SPARK_W / 2
+      : SPARK_PAD_X + (idx / (sparkline.length - 1)) * spanX;
+    const ratio = Math.max(0, Math.min(1, bucket.tps / safeMax));
+    const y = SPARK_BOTTOM_Y - ratio * spanY;
+    return { x, y, tps: bucket.tps, ts: bucket.ts };
+  });
+  const latest = points[points.length - 1] ?? null;
+  if (points.length === 1) {
+    const p = points[0]!;
+    const leftX = Math.max(SPARK_PAD_X, p.x - 16);
+    const rightX = Math.min(SPARK_W - SPARK_PAD_X, p.x + 16);
+    const linePath = `M ${fmtCoord(leftX)} ${fmtCoord(p.y)} L ${fmtCoord(rightX)} ${fmtCoord(p.y)}`;
+    const areaPath = `${linePath} L ${fmtCoord(rightX)} ${SPARK_BOTTOM_Y} L ${fmtCoord(leftX)} ${SPARK_BOTTOM_Y} Z`;
+    return { points, linePath, areaPath, latest };
+  }
+
+  const n = points.length;
+  const dx: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const stepX = points[i + 1]!.x - points[i]!.x;
+    dx.push(stepX);
+    slopes.push((points[i + 1]!.y - points[i]!.y) / stepX);
+  }
+  const tangents: number[] = new Array(n).fill(0);
+  tangents[0] = slopes[0]!;
+  tangents[n - 1] = slopes[n - 2]!;
+  for (let i = 1; i < n - 1; i += 1) {
+    const prev = slopes[i - 1]!;
+    const next = slopes[i]!;
+    tangents[i] = prev * next <= 0 ? 0 : (prev + next) / 2;
+  }
+  for (let i = 0; i < n - 1; i += 1) {
+    const d = slopes[i]!;
+    if (d === 0) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i]! / d;
+      const b = tangents[i + 1]! / d;
+      const norm = a * a + b * b;
+      if (norm > 9) {
+        const tau = 3 / Math.sqrt(norm);
+        tangents[i] = tau * a * d;
+        tangents[i + 1] = tau * b * d;
+      }
+    }
+  }
+
+  let linePath = `M ${fmtCoord(points[0]!.x)} ${fmtCoord(points[0]!.y)}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const p0 = points[i]!;
+    const p1 = points[i + 1]!;
+    const third = dx[i]! / 3;
+    const cp1x = p0.x + third;
+    const cp1y = clampSparkY(p0.y + tangents[i]! * third);
+    const cp2x = p1.x - third;
+    const cp2y = clampSparkY(p1.y - tangents[i + 1]! * third);
+    linePath += ` C ${fmtCoord(cp1x)} ${fmtCoord(cp1y)}, ${fmtCoord(cp2x)} ${fmtCoord(cp2y)}, ${fmtCoord(p1.x)} ${fmtCoord(p1.y)}`;
+  }
+  const areaPath = `${linePath} L ${fmtCoord(points[n - 1]!.x)} ${SPARK_BOTTOM_Y} L ${fmtCoord(points[0]!.x)} ${SPARK_BOTTOM_Y} Z`;
+  return { points, linePath, areaPath, latest };
+}
 
 export interface AgentSpeedPillProps {
   /** Optional fixture for deterministic SSR / unit tests. */
@@ -49,6 +155,7 @@ export function AgentSpeedPill({
   autoLoad = true,
 }: AgentSpeedPillProps) {
   const { t } = useT();
+  const gradientId = `speed-spark-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
   const [sendingActive, setSendingActive] = useState(false);
   const [open, setOpen] = useState(initialOpen);
@@ -342,34 +449,57 @@ export function AgentSpeedPill({
             </div> : null}
           </div>
 
-          {sparkline.length > 0 ? (
-            <div className="agent-speed-spark">
-              <svg
-                className="agent-speed-spark__svg"
-                viewBox="0 0 180 32"
-                role="img"
-                aria-label={t('usage.speed.sparklineLabel')}
-              >
-                {sparkline.map((bucket, idx) => {
-                  const h = Math.max(2, Math.round((bucket.tps / sparkMax) * 28));
-                  const x = idx * 15 + 2;
-                  return (
+          {sparkline.length > 0 ? (() => {
+            const geom = buildSpeedSparklineGeometry(sparkline, sparkMax);
+            const sliceW = SPARK_W / sparkline.length;
+            return (
+              <div className="agent-speed-spark">
+                <svg
+                  className="agent-speed-spark__svg"
+                  viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+                  role="img"
+                  aria-label={t('usage.speed.sparklineLabel')}
+                >
+                  <defs>
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--accent-cyan)" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="var(--accent-cyan)" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    className="agent-speed-spark__area"
+                    d={geom.areaPath}
+                    fill={`url(#${gradientId})`}
+                  />
+                  <path
+                    className="agent-speed-spark__line"
+                    d={geom.linePath}
+                    fill="none"
+                  />
+                  {geom.latest ? (
+                    <circle
+                      className={`agent-speed-spark__dot${geom.latest.tps > 0 ? ' is-lit' : ''}`}
+                      cx={geom.latest.x}
+                      cy={geom.latest.y}
+                      r={2.5}
+                    />
+                  ) : null}
+                  {sparkline.map((bucket, idx) => (
                     <rect
                       key={bucket.ts}
-                      className={`agent-speed-spark__bar${bucket.tps > 0 ? ' is-lit' : ''}`}
-                      x={x}
-                      y={30 - h}
-                      width={11}
-                      height={h}
-                      rx={2}
+                      className="agent-speed-spark__hit"
+                      x={idx * sliceW}
+                      y={0}
+                      width={sliceW}
+                      height={SPARK_H}
                     >
                       <title>{`${formatSpeedTps(bucket.tps)} tok/s`}</title>
                     </rect>
-                  );
-                })}
-              </svg>
-            </div>
-          ) : null}
+                  ))}
+                </svg>
+              </div>
+            );
+          })() : null}
 
           {byHost.length > 0 ? (
             <div className="agent-speed-section">

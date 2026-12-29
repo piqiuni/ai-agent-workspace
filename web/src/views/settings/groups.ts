@@ -6,7 +6,8 @@ export type SettingsGroupId =
   | 'projects'
   | 'git-worktrees'
   | 'storage'
-  | 'mcp-skills'
+  | 'mcp'
+  | 'skills'
   | 'general'
   | 'notifications'
   | 'voice'
@@ -66,11 +67,18 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     sections: ['device-storage'],
   },
   {
-    id: 'mcp-skills',
-    labelKey: 'settings.group.mcpSkills',
-    descKey: 'settings.groupDesc.mcpSkills',
-    meta: '2',
-    sections: ['mcp-servers', 'skills-manager'],
+    id: 'mcp',
+    labelKey: 'settings.group.mcp',
+    descKey: 'settings.groupDesc.mcp',
+    meta: '1',
+    sections: ['mcp-servers'],
+  },
+  {
+    id: 'skills',
+    labelKey: 'settings.group.skills',
+    descKey: 'settings.groupDesc.skills',
+    meta: '1',
+    sections: ['skills-manager'],
   },
   {
     id: 'general',
@@ -133,8 +141,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'security',
     labelKey: 'settings.group.security',
     descKey: 'settings.groupDesc.security',
-    meta: '4',
-    sections: ['remote-entry', 'automation-policy', 'labs', 'users'],
+    meta: '5',
+    sections: ['remote-entry', 'sovrel-relay-config', 'automation-policy', 'labs', 'users'],
   },
 ];
 

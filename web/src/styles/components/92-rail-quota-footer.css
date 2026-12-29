@@ -1,0 +1,60 @@
+/* Compact left-rail quota summary bar above host footer. Semantic tokens only. */
+.rail-quota-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 10px;
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-quota-footer:hover,
+.rail-quota-footer:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-quota-footer__icon {
+  flex: none;
+  color: var(--faint);
+}
+
+.rail-quota-footer__items {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-quota-footer__pill {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.rail-quota-footer__pill.is-warn {
+  color: var(--warn-text);
+}
+
+.rail-quota-footer__pill.is-danger {
+  color: var(--danger-text);
+}
+
+.rail-quota-footer__sep {
+  margin: 0 5px;
+  color: var(--line-strong);
+}

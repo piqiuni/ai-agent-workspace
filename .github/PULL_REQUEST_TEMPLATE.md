@@ -23,6 +23,7 @@
 - [ ] `npm run build`（记录主 chunk 大小）
 - [ ] `cargo test --lib`（涉及 `src-tauri/` 时必跑）
 - [ ] 现有 Browser / Tauri smoke（注明脚本名）：
+- [ ] **UI 改动必检**：已附实机截图或 Playwright 截图断言（例如 `npm run smoke:ci-core-ui` 或对应 smoke 断言结果）
 - [ ] 未运行项及原因：
 
 ## 文档同步

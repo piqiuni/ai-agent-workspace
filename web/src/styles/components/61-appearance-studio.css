@@ -4,15 +4,158 @@
 :root[data-chat-width] .transcript-body,
 :root[data-chat-width] .acp-usage__inner,
 :root[data-chat-width] .composer-track {
-  max-width: var(--chat-max-width, 880px);
+  max-width: var(--chat-max-width, var(--chat-track-max-width, clamp(880px, 68vw, 1280px)));
 }
 
 :root[data-density="compact"] {
-  --rail-row-min: 36px;
+  --rail-row-min: 32px;
+  --density-row-pad-y: 3px;
+  --density-card-pad: 10px 12px;
+  --density-gap: 6px;
+  --density-turn-gap: 14px;
+  --density-section-gap: 18px;
+}
+
+:root[data-density="comfortable"] {
+  --rail-row-min: 42px;
+  --density-row-pad-y: 6px;
+  --density-card-pad: 14px 16px;
+  --density-gap: 10px;
+  --density-turn-gap: 24px;
+  --density-section-gap: 26px;
 }
 
 :root[data-density="spacious"] {
-  --rail-row-min: 48px;
+  --rail-row-min: 50px;
+  --density-row-pad-y: 10px;
+  --density-card-pad: 18px 22px;
+  --density-gap: 14px;
+  --density-turn-gap: 34px;
+  --density-section-gap: 36px;
+}
+
+/* Wire --rail-row-min and density spacing across sidebar rows, task workspaces, transcript & settings cards. */
+:root[data-density] .paseo-session-row {
+  min-height: var(--rail-row-min, 42px);
+  padding-top: var(--density-row-pad-y, 6px);
+  padding-bottom: var(--density-row-pad-y, 6px);
+}
+
+:root[data-density] .task-ws-item,
+:root[data-density] .task-ws-item__main {
+  height: auto;
+  min-height: max(26px, calc(var(--rail-row-min, 42px) - 8px));
+  padding-top: var(--density-row-pad-y, 6px);
+  padding-bottom: var(--density-row-pad-y, 6px);
+}
+
+:root[data-density] .transcript-body {
+  padding-top: var(--density-gap, 10px);
+  padding-bottom: var(--density-turn-gap, 24px);
+}
+
+:root[data-density] .turn {
+  margin-bottom: var(--density-turn-gap, 24px);
+}
+
+:root[data-density] .settings-page .settings-section {
+  margin-bottom: var(--density-section-gap, 26px);
+}
+
+:root[data-density] .settings-page .settings-pref-row {
+  padding-top: var(--density-row-pad-y, 6px);
+  padding-bottom: var(--density-row-pad-y, 6px);
+  gap: var(--density-gap, 10px);
+}
+
+:root[data-density] .settings-card,
+:root[data-density] .storage-agent-card,
+:root[data-density] .storage-policy,
+:root[data-density] .voice-settings-card,
+:root[data-density] .account-card,
+:root[data-density] .mcp-server-card,
+:root[data-density] .hosts-card {
+  padding: var(--density-card-pad, 14px 16px);
+  gap: var(--density-gap, 10px);
+}
+
+/* Wire corner radius tokens across core controls and containers so data-radius applies visibly everywhere. */
+:root[data-radius] .settings-section,
+:root[data-radius] .settings-shortcuts-card,
+:root[data-radius] .skin-card,
+:root[data-radius] .hosts-card,
+:root[data-radius] .nodes-host-card,
+:root[data-radius] .account-card,
+:root[data-radius] .storage-agent-card,
+:root[data-radius] .storage-policy,
+:root[data-radius] .voice-settings-card,
+:root[data-radius] .mcp-server-card,
+:root[data-radius] .provider-auth-group,
+:root[data-radius] .user-list,
+:root[data-radius] .appearance-preview,
+:root[data-radius] .appearance-preview__frame {
+  border-radius: var(--radius);
+}
+
+:root[data-radius] .button,
+:root[data-radius] .segmented,
+:root[data-radius] .segment,
+:root[data-radius] .paseo-session-row,
+:root[data-radius] .task-ws-item,
+:root[data-radius] .task-ws-item__main,
+:root[data-radius] .settings-group,
+:root[data-radius] .appearance-preview__rail,
+:root[data-radius] .appearance-preview__rail-row,
+:root[data-radius] .appearance-preview__cta,
+:root[data-radius] .appearance-preview__msg {
+  border-radius: var(--radius-sm);
+}
+
+:root[data-radius="sharp"] {
+  --radius: 4px;
+  --radius-sm: 2px;
+  --radius-lg: 6px;
+}
+
+:root[data-radius="balanced"] {
+  --radius: 8px;
+  --radius-sm: 5px;
+  --radius-lg: 12px;
+}
+
+:root[data-radius="rounded"] {
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-lg: 16px;
+}
+
+:root[data-density="compact"] .appearance-preview__rail-row {
+  padding: 2px 6px;
+  min-height: 22px;
+}
+
+:root[data-density="spacious"] .appearance-preview__rail-row {
+  padding: 8px 10px;
+  min-height: 36px;
+}
+
+:root[data-density="compact"] .appearance-preview__chat {
+  gap: 3px;
+}
+
+:root[data-density="spacious"] .appearance-preview__chat {
+  gap: 10px;
+}
+
+:root[data-message-style="flat"] .appearance-preview__msg {
+  border-color: transparent;
+  background: transparent;
+  border-left: 2px solid var(--accent);
+  border-radius: 0;
+}
+
+:root[data-message-style="bubbles"] .appearance-preview__msg--user {
+  border-radius: var(--radius-lg);
 }
 
 :root[data-message-style="flat"] .turn-group,

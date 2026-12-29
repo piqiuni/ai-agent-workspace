@@ -394,4 +394,13 @@ export const usage = {
   'usage.errorState.hint.unknown': 'Something went wrong while showing usage data. Try again.',
   'usage.errorState.retry': 'Retry',
   'usage.errorState.details': 'Technical details',
+  'usage.heatmap.title': 'Daily token heatmap',
+  'usage.heatmap.subtitle': 'Shaded by daily total tokens (hover a day for sessions, turns, and cost breakdown)',
+  'usage.heatmap.less': 'Less',
+  'usage.heatmap.more': 'More',
+  'usage.heatmap.mon': 'Mon',
+  'usage.heatmap.wed': 'Wed',
+  'usage.heatmap.fri': 'Fri',
+  'usage.heatmap.empty': 'No daily token usage recorded in this range.',
+  'usage.heatmap.tooltip': '{date} · {tokens} tokens · {sessions} sessions · {turns} turns · {cost}',
 } as const;

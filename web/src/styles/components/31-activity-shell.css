@@ -104,6 +104,7 @@
 /* Hide redundant desktop canvas header on views that render their own full page header */
 @media (min-width: 768px) {
   .activity-shell__canvas[data-activity-canvas="plan"] > .activity-canvas-header,
+  .activity-shell__canvas[data-activity-canvas="orchestrate"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="image-studio"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="schedules"] > .activity-canvas-header,
   .activity-shell__canvas[data-activity-canvas="recap"] > .activity-canvas-header {
@@ -352,7 +353,7 @@
 .canvas-search input:focus { border-color: var(--line-accent); box-shadow: 0 0 0 2px var(--ring-focus); outline: none; }
 
 /* Nodes & Remote telemetry host grid */
-.nodes-host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.nodes-host-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
 .nodes-host-card {
   display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface);

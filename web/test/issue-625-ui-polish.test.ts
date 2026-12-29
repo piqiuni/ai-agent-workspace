@@ -88,7 +88,10 @@ test('#625 modified CSS files use semantic tokens only and apply all layout poli
   const shortMedia = qwCss.slice(qwCss.indexOf('@media (max-height: 260px)'));
   assert.match(shortMedia, /\.quick-compose:has\(\.quick-window__bootstrap-card\)\s*\{[^}]*gap:\s*12px;/);
 
-  assert.match(read('src/styles/components/53-task-workspaces.css'), /\.task-ws-item__main\s*\{[^}]*gap:\s*8px;/);
+  assert.match(
+    read('src/styles/components/53-task-workspaces.css'),
+    /\.task-ws-item__main\s*\{[^}]*flex-direction:\s*column;[^}]*gap:\s*1px;/,
+  );
   assert.match(read('src/styles/components/04-rail-tree.css'), /\.rail \.paseo-workspace__main\s*\{[^}]*column-gap:\s*10px;/);
 
   const imgResp = read('src/styles/components/78-image-studio-responsive.css');

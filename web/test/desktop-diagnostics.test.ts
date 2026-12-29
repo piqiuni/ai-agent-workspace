@@ -78,10 +78,9 @@ test('browser bridge never fakes native quit or log commands', async () => {
   assert.equal(await desktopBridge.gatewayStatus(), null);
 });
 
-test('diagnostics rows expose app, Gateway, base URL, and log directory', () => {
+test('diagnostics rows expose Gateway, base URL, and log directory (app version moved to sidebar footer)', () => {
   const view = describeDiagnostics(readyStatus, true);
   assert.deepEqual(view.rows, [
-    { label: 'App', value: '0.1.22' },
     { label: 'Gateway', value: 'ready \u00b7 0.1.22' },
     { label: 'URL', value: 'http://127.0.0.1:8060' },
     { label: 'Logs', value: 'C:\\Users\\tester\\AppData\\logs' },

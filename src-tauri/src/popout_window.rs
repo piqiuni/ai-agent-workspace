@@ -105,8 +105,9 @@ pub fn open_session_window(
         .map(|t| format!("Sovrel — {t}"))
         .unwrap_or_else(|| "Sovrel".to_string());
 
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(clean_title)
+        .background_color(crate::window_chrome::shell_background_color())
         .additional_browser_args(&crate::webview_memory::resolved_webview2_browser_args(app))
         .inner_size(1120.0, 780.0)
         .min_inner_size(680.0, 480.0)
@@ -115,8 +116,9 @@ pub fn open_session_window(
         .shadow(true)
         .center()
         .build()
-        .map(|_| label)
-        .map_err(|error| format!("Could not open session window: {error}"))
+        .map_err(|error| format!("Could not open session window: {error}"))?;
+    crate::webview_memory::configure_webview2_defaults(&win, crate::window_chrome::SHELL_BACKGROUND_RGBA);
+    Ok(label)
 }
 
 #[cfg(test)]

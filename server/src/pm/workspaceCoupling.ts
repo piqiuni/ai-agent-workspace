@@ -158,16 +158,30 @@ export function resolveProjectPmContext(
   };
 }
 
+export class PmUnconfiguredError extends McpSkillsError {
+  readonly details: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    code: "workspace_not_configured" | "github_repo_not_configured" | "pm_unconfigured",
+    details: Record<string, unknown> = {},
+  ) {
+    super(message, 400, code);
+    this.name = "PmUnconfiguredError";
+    this.details = details;
+  }
+}
+
 export function createAdapterForContext(
   ctx: PmWorkspaceContext,
   deps: PmCouplingDeps = {},
 ): ProjectTrackerAdapter {
   if (ctx.config.mode === "github") {
     if (!ctx.config.githubRepo) {
-      throw new McpSkillsError(
+      throw new PmUnconfiguredError(
         "Configure githubRepo before accessing GitHub PM mode",
-        400,
-        "validation_failed",
+        "github_repo_not_configured",
+        { projectId: ctx.project.id, mode: "github", missing: "githubRepo" },
       );
     }
     return new GitHubGhAdapter({
@@ -178,10 +192,10 @@ export function createAdapterForContext(
   }
 
   if (!ctx.localRoot) {
-    throw new McpSkillsError(
+    throw new PmUnconfiguredError(
       "Local workspace root is required for Markdown PM mode",
-      400,
-      "validation_failed",
+      "workspace_not_configured",
+      { projectId: ctx.project.id, mode: "markdown", missing: "localRoot" },
     );
   }
 
@@ -314,10 +328,10 @@ export async function startWorkOnItem(
 ): Promise<StartWorkResult> {
   const ctx = resolveProjectPmContext(userId, projectId, input.workspaceId);
   if (!ctx.workspace || !ctx.host) {
-    throw new McpSkillsError(
+    throw new PmUnconfiguredError(
       "Project has no verified workspace or online Host attached",
-      400,
-      "validation_failed",
+      "workspace_not_configured",
+      { projectId: ctx.project.id, missing: "workspace" },
     );
   }
 

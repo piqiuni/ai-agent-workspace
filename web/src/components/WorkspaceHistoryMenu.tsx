@@ -134,6 +134,7 @@ export function WorkspaceHistoryMenu({
         className={`icon-button ${open ? 'icon-button--solid' : 'icon-button--ghost'} workspace-history__trigger`}
         aria-label={t('workspace.history.trigger')}
         title={t('workspace.history.trigger')}
+        data-header-tooltip={t('workspace.history.trigger')}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="workspace-history-popover"

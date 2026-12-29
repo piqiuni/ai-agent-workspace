@@ -107,6 +107,7 @@ export function buildWorkspaceModeSlots(
     onOpenProjectFolder: input.onOpenProjectFolder,
     onOpenWorkspaceTerminal: railProps.onOpenWorkspaceTerminal,
     onVerifyWorkspace: railProps.onVerifyWorkspace,
+    sessionContextHandlers: input.sessionContextHandlers,
     standaloneActions: input.standaloneActions,
     onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => {
       railProps.onNewSessionForWorkspace?.(node);
@@ -116,6 +117,7 @@ export function buildWorkspaceModeSlots(
     onAddHost: railProps.onAddHost,
     onOpenSettings: railProps.onOpenSettings,
     onOpenProjectSettings: railProps.onOpenProjectSettings,
+    onOpenUsage: railProps.onOpenUsage,
   };
 
   return {

@@ -14,6 +14,7 @@ import {
 import {
   buildBoundSessionKeySet,
   isSessionBoundToAnyTask,
+  matchTaskWorkspacesToHostNodes,
 } from '../workspace/taskWorkspaceMatch';
 import {
   closeOtherSessionsInWorkspaceMode,
@@ -27,7 +28,7 @@ import {
   workspaceModeTabId,
   type WorkspaceModeTabsStore,
 } from '../../lib/workspaceModeTabs';
-import { parseWorkspaceTabId } from '../../lib/workspaceTabs';
+import { normalizeWorkspacePath, parseWorkspaceTabId } from '../../lib/workspaceTabs';
 import type { ChatLayoutMode } from '../shell/activityRegistry';
 import type { WorkspaceTabsController } from './useWorkspaceTabs';
 
@@ -80,6 +81,85 @@ function workspaceSeedCandidates(
     }
   }
   return node.sessions.map((session) => ({ hostId: node.hostId, session }));
+}
+
+/**
+ * Resolves all tab entries to surface in the top bar when a subtask is
+ * selected (Issue #653): bound sessions of the subtask appear first in order,
+ * followed by all other active sessions belonging to the parent workspace
+ * (sorted most recent first) so the tab bar displays all relevant sessions.
+ */
+export function resolveTaskWorkspaceTabEntries(
+  tw: TaskWorkspace,
+  hostNodes: readonly PaseoHostNode[],
+  sessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>,
+): Array<{ hostId: string; sessionId: string }> {
+  const aliasIndex = buildSessionAliasIndex(sessionsByHost);
+  const archivedBySessionKey = new Set<string>();
+  if (!tw.archived && sessionsByHost) {
+    for (const [hostId, list] of sessionsByHost.entries()) {
+      for (const item of list) {
+        if (item.archived === true) {
+          archivedBySessionKey.add(`${hostId}:${item.id}`);
+          if (item.nativeId) archivedBySessionKey.add(`${hostId}:${item.nativeId}`);
+        }
+      }
+    }
+  }
+  const resolvedEntries: Array<{ hostId: string; sessionId: string }> = [];
+  const seen = new Set<string>();
+  const pushUnique = (hostId: string, rawSessionId: string) => {
+    const directKey = `${hostId}:${rawSessionId}`;
+    const mappedId = aliasIndex.direct.has(directKey)
+      ? rawSessionId
+      : aliasIndex.aliases.get(directKey) ?? rawSessionId;
+    const finalKey = `${hostId}:${mappedId}`;
+    if (
+      !tw.archived &&
+      (archivedBySessionKey.has(directKey) || archivedBySessionKey.has(finalKey))
+    ) {
+      return;
+    }
+    if (seen.has(finalKey)) return;
+    seen.add(finalKey);
+    resolvedEntries.push({ hostId, sessionId: mappedId });
+  };
+
+  for (const bound of tw.sessions) {
+    pushUnique(bound.hostId, bound.sessionId);
+  }
+
+  const matched = matchTaskWorkspacesToHostNodes([tw], hostNodes, [], aliasIndex);
+  const parentKey = matched.parentWorkspaceKeyByTaskId.get(tw.id);
+  const parentNode = parentKey ? findWorkspaceNode(hostNodes, parentKey) : null;
+  if (parentNode) {
+    const siblings = parentNode.sessions
+      .filter((item) => tw.archived || item.archived !== true)
+      .slice()
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    for (const item of siblings) {
+      pushUnique(item.hostId ?? parentNode.hostId, item.id);
+    }
+  } else if (sessionsByHost) {
+    const normProject = normalizeWorkspacePath(tw.projectCwd);
+    const normWorktree = normalizeWorkspacePath(tw.worktreePath);
+    const hostSessions = (sessionsByHost.get(tw.hostId) ?? [])
+      .filter((item) => {
+        if (!tw.archived && item.archived === true) return false;
+        const sc = normalizeWorkspacePath(item.cwd);
+        if (!sc) return false;
+        const matchProj = Boolean(normProject && (sc === normProject || sc.startsWith(`${normProject}/`)));
+        const matchWt = Boolean(normWorktree && (sc === normWorktree || sc.startsWith(`${normWorktree}/`)));
+        return matchProj || matchWt;
+      })
+      .slice()
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    for (const item of hostSessions) {
+      pushUnique(item.hostId ?? tw.hostId, item.id);
+    }
+  }
+
+  return resolvedEntries;
 }
 
 /**
@@ -199,42 +279,13 @@ export function useWorkspaceChatMode({
   const selectTaskWorkspace = useCallback(
     (tw: TaskWorkspace) => {
       const key = taskWorkspaceKeyFor(tw.hostId, tw.id);
-      const aliasIndex = buildSessionAliasIndex(sessionsByHost);
-      const archivedBySessionKey = new Set<string>();
-      if (!tw.archived && sessionsByHost) {
-        for (const [hostId, list] of sessionsByHost.entries()) {
-          for (const item of list) {
-            if (item.archived === true) {
-              archivedBySessionKey.add(`${hostId}:${item.id}`);
-              if (item.nativeId) archivedBySessionKey.add(`${hostId}:${item.nativeId}`);
-            }
-          }
-        }
-      }
-      const resolvedEntries: Array<{ hostId: string; sessionId: string }> = [];
-      const seen = new Set<string>();
-      for (const bound of tw.sessions) {
-        const directKey = `${bound.hostId}:${bound.sessionId}`;
-        const mappedId = aliasIndex.direct.has(directKey)
-          ? bound.sessionId
-          : aliasIndex.aliases.get(directKey) ?? bound.sessionId;
-        const finalKey = `${bound.hostId}:${mappedId}`;
-        if (
-          !tw.archived &&
-          (archivedBySessionKey.has(directKey) || archivedBySessionKey.has(finalKey))
-        ) {
-          continue;
-        }
-        if (seen.has(finalKey)) continue;
-        seen.add(finalKey);
-        resolvedEntries.push({ hostId: bound.hostId, sessionId: mappedId });
-      }
+      const resolvedEntries = resolveTaskWorkspaceTabEntries(tw, hostNodes, sessionsByHost);
 
       const nextStore = selectWorkspaceInMode(storeRef.current, key, [], {
         existingOpen: resolvedEntries,
         maxAutoSeed: 0,
       });
-      // Ensure any newly bound sessions on the task workspace appear as tabs.
+      // Ensure any newly bound or sibling workspace sessions appear as tabs.
       let syncedStore = nextStore;
       for (const entry of resolvedEntries) {
         if (
@@ -274,6 +325,7 @@ export function useWorkspaceChatMode({
       setDrawerOpen(false);
     },
     [
+      hostNodes,
       sessionsByHost,
       workspaceTabs,
       setSelectedHostId,

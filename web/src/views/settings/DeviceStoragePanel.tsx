@@ -13,6 +13,7 @@ import {
   ApiError,
   type DeviceStorageReport,
   type Host,
+  type StoragePolicyAction,
   type StoragePolicyAgent,
   type StoragePolicyPreview,
   type StorageCategoryEntry,
@@ -63,11 +64,13 @@ export function DeviceStoragePanel({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [policyAgent, setPolicyAgent] = useState<StoragePolicyAgent>('codex');
+  const [policyAction, setPolicyAction] = useState<StoragePolicyAction>('archive');
   const [retainDays, setRetainDays] = useState(30);
   const [maxHistory, setMaxHistory] = useState(50);
   const [policyPreview, setPolicyPreview] = useState<StoragePolicyPreview | null>(null);
   const [policyBusy, setPolicyBusy] = useState(false);
   const [policyConfirm, setPolicyConfirm] = useState(false);
+  const [policyDoubleConfirm, setPolicyDoubleConfirm] = useState(false);
   const pollAttemptsRef = React.useRef(0);
 
   useEffect(() => {
@@ -157,10 +160,14 @@ export function DeviceStoragePanel({
     }
   };
 
+  const isDestructiveAction =
+    policyAction === 'delete-archived' || policyAction === 'delete-brain-artifacts';
+
   const handlePolicyPreview = async () => {
     if (!selectedHostId) return;
     setPolicyBusy(true);
     setPolicyConfirm(false);
+    setPolicyDoubleConfirm(false);
     setError('');
     setNotice('');
     try {
@@ -168,7 +175,7 @@ export function DeviceStoragePanel({
         agent: policyAgent,
         retainDays,
         maxHistory,
-        action: 'archive',
+        action: policyAction,
       });
       setPolicyPreview(preview);
       if (!preview.supported) {
@@ -188,27 +195,49 @@ export function DeviceStoragePanel({
 
   const handlePolicyExecute = async () => {
     if (!selectedHostId || !policyPreview?.supported) return;
+    const destructive =
+      policyPreview.action === 'delete-archived' ||
+      policyPreview.action === 'delete-brain-artifacts';
+    if (destructive && !policyDoubleConfirm) return;
     setPolicyBusy(true);
     setError('');
     setNotice('');
     try {
-      const result = await api.executeHostStoragePolicy(selectedHostId, {
-        agent: policyPreview.agent,
-        retainDays: policyPreview.retainDays,
-        maxHistory: policyPreview.maxHistory,
-        action: 'archive',
-      });
+      const result = await api.executeHostStoragePolicy(
+        selectedHostId,
+        {
+          agent: policyPreview.agent,
+          retainDays: policyPreview.retainDays,
+          maxHistory: policyPreview.maxHistory,
+          action: policyPreview.action,
+        },
+        destructive ? { doubleConfirmed: true } : undefined,
+      );
       setReport(result.report);
       setPolicyPreview(null);
       setPolicyConfirm(false);
+      setPolicyDoubleConfirm(false);
+      const baseNotice = destructive
+        ? t('settings.storage.policy.executedDelete', {
+            files: result.deletedFiles,
+            size: formatStorageBytes(result.deletedBytes),
+          })
+        : t('settings.storage.policy.executed', {
+            files: result.archivedFiles,
+            size: formatStorageBytes(result.archivedBytes),
+          });
       setNotice(
-        t('settings.storage.policy.executed', {
-          files: result.archivedFiles,
-          size: formatStorageBytes(result.archivedBytes),
-        }),
+        result.skippedProtected > 0
+          ? `${baseNotice} ${t('settings.storage.policy.skippedProtected', { count: result.skippedProtected })}`
+          : baseNotice,
       );
     } catch (cause) {
-      setError(errMsg(cause, t('settings.storage.policy.errorExecute')));
+      setError(
+        errMsg(
+          cause,
+          t(destructive ? 'settings.storage.policy.errorDelete' : 'settings.storage.policy.errorExecute'),
+        ),
+      );
     } finally {
       setPolicyBusy(false);
     }
@@ -275,8 +304,35 @@ export function DeviceStoragePanel({
           <Archive size={13} aria-hidden="true" />
           <span>{t('settings.storage.policy.title')}</span>
         </div>
-        <p className="storage-policy__hint">{t('settings.storage.policy.hint')}</p>
+        <p className="storage-policy__hint">
+          {t(
+            policyAction === 'delete-archived'
+              ? 'settings.storage.policy.deleteHint'
+              : policyAction === 'delete-brain-artifacts'
+                ? 'settings.storage.policy.brainHint'
+                : 'settings.storage.policy.hint',
+          )}
+        </p>
         <div className="storage-policy__controls">
+          <label>
+            <span>{t('settings.storage.policy.action')}</span>
+            <select
+              data-testid="storage-policy-action"
+              value={policyAction}
+              onChange={(e) => {
+                const nextAction = e.target.value as StoragePolicyAction;
+                setPolicyAction(nextAction);
+                if (nextAction === 'delete-brain-artifacts') setPolicyAgent('agy');
+                setPolicyPreview(null);
+                setPolicyConfirm(false);
+                setPolicyDoubleConfirm(false);
+              }}
+            >
+              <option value="archive">{t('settings.storage.policy.actionArchive')}</option>
+              <option value="delete-archived">{t('settings.storage.policy.actionDeleteArchived')}</option>
+              <option value="delete-brain-artifacts">{t('settings.storage.policy.actionDeleteBrainArtifacts')}</option>
+            </select>
+          </label>
           <label>
             <span>{t('settings.storage.policy.agent')}</span>
             <select
@@ -285,11 +341,12 @@ export function DeviceStoragePanel({
                 setPolicyAgent(e.target.value as StoragePolicyAgent);
                 setPolicyPreview(null);
                 setPolicyConfirm(false);
+                setPolicyDoubleConfirm(false);
               }}
             >
               <option value="codex">Codex</option>
               <option value="claude">Claude Code</option>
-                <option value="agy">AGY</option>
+              <option value="agy">AGY</option>
             </select>
           </label>
           <label>
@@ -336,12 +393,17 @@ export function DeviceStoragePanel({
             <div className="storage-policy__summary">
               <span>{t('settings.storage.policy.root', { path: policyPreview.root ?? '—' })}</span>
               <strong>
-                {t('settings.storage.policy.summary', {
-                  total: policyPreview.totalFiles,
-                  keep: policyPreview.keepFiles,
-                  archive: policyPreview.archiveFiles,
-                  size: formatStorageBytes(policyPreview.archiveBytes),
-                })}
+                {t(
+                  policyPreview.action === 'archive'
+                    ? 'settings.storage.policy.summary'
+                    : 'settings.storage.policy.summaryDelete',
+                  {
+                    total: policyPreview.totalFiles,
+                    keep: policyPreview.keepFiles,
+                    archive: policyPreview.archiveFiles,
+                    size: formatStorageBytes(policyPreview.archiveBytes),
+                  },
+                )}
               </strong>
             </div>
             {policyPreview.excludedActive > 0 || policyPreview.excludedRecent > 0 ? (
@@ -369,27 +431,64 @@ export function DeviceStoragePanel({
                 {!policyConfirm ? (
                   <button
                     type="button"
-                    className="button button--accent button--small"
+                    className={`button button--small ${isDestructiveAction ? 'button--danger' : 'button--accent'}`}
                     onClick={() => setPolicyConfirm(true)}
                   >
-                    <Archive size={12} aria-hidden="true" />
-                    <span>{t('settings.storage.policy.execute')}</span>
+                    {isDestructiveAction ? <Trash2 size={12} aria-hidden="true" /> : <Archive size={12} aria-hidden="true" />}
+                    <span>
+                      {t(
+                        policyPreview.action === 'archive'
+                          ? 'settings.storage.policy.execute'
+                          : 'settings.storage.policy.executeDelete',
+                      )}
+                    </span>
                   </button>
                 ) : (
                   <>
+                    {policyPreview.action !== 'archive' ? (
+                      <label className="storage-policy__double-confirm">
+                        <input
+                          type="checkbox"
+                          data-testid="storage-policy-double-confirm"
+                          checked={policyDoubleConfirm}
+                          onChange={(e) => setPolicyDoubleConfirm(e.target.checked)}
+                        />
+                        <span>
+                          {t(
+                            policyPreview.action === 'delete-brain-artifacts'
+                              ? 'settings.storage.policy.doubleConfirmBrainLabel'
+                              : 'settings.storage.policy.doubleConfirmLabel',
+                          )}
+                        </span>
+                      </label>
+                    ) : null}
                     <button
                       type="button"
-                      className="button button--accent button--small"
-                      disabled={policyBusy}
+                      className={`button button--small ${policyPreview.action === 'archive' ? 'button--accent' : 'button--danger'}`}
+                      disabled={policyBusy || (policyPreview.action !== 'archive' && !policyDoubleConfirm)}
+                      data-testid="storage-policy-confirm-btn"
                       onClick={() => void handlePolicyExecute()}
                     >
-                      {policyBusy ? <Spinner size={12} /> : <Archive size={12} aria-hidden="true" />}
-                      <span>{t('settings.storage.policy.confirm')}</span>
+                      {(() => {
+                        if (policyBusy) return <Spinner size={12} />;
+                        if (policyPreview.action === 'archive') return <Archive size={12} aria-hidden="true" />;
+                        return <Trash2 size={12} aria-hidden="true" />;
+                      })()}
+                      <span>
+                        {t(
+                          policyPreview.action === 'archive'
+                            ? 'settings.storage.policy.confirm'
+                            : 'settings.storage.policy.confirmDelete',
+                        )}
+                      </span>
                     </button>
                     <button
                       type="button"
                       className="button button--ghost button--small"
-                      onClick={() => setPolicyConfirm(false)}
+                      onClick={() => {
+                        setPolicyConfirm(false);
+                        setPolicyDoubleConfirm(false);
+                      }}
                     >
                       {t('common.action.cancel')}
                     </button>

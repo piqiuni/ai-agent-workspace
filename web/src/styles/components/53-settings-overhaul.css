@@ -10,30 +10,25 @@
   background: var(--rail);
   border-bottom: 1px solid var(--line-subtle);
 }
-
 .settings-page-search input {
   min-height: 32px;
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
 }
-
 .settings-page-search input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--ring-focus);
 }
-
 .settings-body.settings-page-body {
   grid-template-columns: 220px minmax(0, 1fr);
   background: var(--bg);
 }
-
 .settings-sidebar {
   width: 220px;
   background: var(--rail);
   border-right: 1px solid var(--line-subtle);
 }
-
 .settings-groups {
   padding: 14px 10px;
   gap: 2px;
@@ -85,7 +80,7 @@
 
 .settings-page-content {
   width: 100%;
-  max-width: 840px;
+  max-width: min(1240px, 100%);
   margin: 0 auto;
   min-width: 0;
 }

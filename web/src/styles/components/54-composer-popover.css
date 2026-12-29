@@ -20,6 +20,40 @@
   flex: none;
 }
 
+.composer-chip--effort-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 112px;
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-weight: var(--fw-ui-strong, 450);
+}
+
+.composer-chip--effort-trigger.is-default {
+  color: var(--muted);
+}
+
+.composer-chip--effort-trigger:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-chip--effort-trigger.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.composer-menu--effort {
+  left: 0;
+  right: auto;
+  bottom: calc(100% + 6px);
+  width: min(220px, 100%);
+  max-height: min(280px, 48dvh);
+}
+
 .composer-model-effort-popover {
   position: absolute;
   left: 0;

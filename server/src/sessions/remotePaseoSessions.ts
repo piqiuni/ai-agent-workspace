@@ -85,7 +85,8 @@ import json, os, sys
 
 MAX_META_BYTES = 4 * 1024 * 1024
 MAX_AGENT_BYTES = 1024 * 1024
-MAX_DIRS = 500
+MAX_DIRS = 2000
+MAX_SCAN_FILES = 20000
 MAX_FILES = 4000
 
 def read_json_records(base_real, rel_path, list_keys):
@@ -139,10 +140,11 @@ if os.path.isdir(agents_root) and not os.path.islink(agents_root):
     if agents_real.startswith(base_real + os.sep):
         scanned_dirs = 0
         scanned_files = 0
+        candidates = []
         try:
             with os.scandir(agents_real) as outer:
                 for cwd_entry in outer:
-                    if scanned_dirs >= MAX_DIRS or scanned_files >= MAX_FILES:
+                    if scanned_dirs >= MAX_DIRS or scanned_files >= MAX_SCAN_FILES:
                         break
                     scanned_dirs += 1
                     try:
@@ -150,7 +152,7 @@ if os.path.isdir(agents_root) and not os.path.islink(agents_root):
                             continue
                         with os.scandir(cwd_entry.path) as inner:
                             for file_entry in inner:
-                                if scanned_files >= MAX_FILES:
+                                if scanned_files >= MAX_SCAN_FILES:
                                     break
                                 scanned_files += 1
                                 try:
@@ -166,16 +168,22 @@ if os.path.isdir(agents_root) and not os.path.islink(agents_root):
                                     st = os.stat(real_file)
                                     if st.st_size <= 0 or st.st_size > MAX_AGENT_BYTES:
                                         continue
-                                    with open(real_file, "r", encoding="utf-8-sig", errors="replace") as f:
-                                        data = json.load(f)
-                                    if isinstance(data, dict) and data.get("internal") is not True:
-                                        agents.append({"_mtimeMs": int(st.st_mtime * 1000), "data": data})
+                                    candidates.append((int(st.st_mtime * 1000), real_file))
                                 except Exception:
                                     continue
                     except Exception:
                         continue
         except OSError:
             pass
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        for mtime_ms, real_file in candidates[:MAX_FILES]:
+            try:
+                with open(real_file, "r", encoding="utf-8-sig", errors="replace") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("internal") is not True:
+                    agents.append({"_mtimeMs": mtime_ms, "data": data})
+            except Exception:
+                continue
 
 print(json.dumps({
     "present": True,
@@ -191,8 +199,16 @@ import base64, json, os, sqlite3, sys, urllib.parse, zlib
 agent_id = sys.argv[1]
 max_rows = max(1, min(int(sys.argv[2] or "4000"), 8000))
 max_text_rows = max(1, min(int(sys.argv[3] or "20000"), 40000))
+arg_home = sys.argv[4].strip() if len(sys.argv) > 4 else ""
 
-base = os.path.expanduser(os.environ.get("PASEO_HOME") or "~/.paseo")
+env_home = os.environ.get("PASEO_HOME")
+if env_home:
+    base = os.path.expanduser(env_home)
+elif arg_home:
+    candidate = os.path.join(os.path.expanduser(arg_home), ".paseo")
+    base = candidate if os.path.isdir(candidate) else os.path.expanduser("~/.paseo")
+else:
+    base = os.path.expanduser("~/.paseo")
 if not os.path.isdir(base) or os.path.islink(base):
     print(json.dumps({"found": False}))
     sys.exit(0)
@@ -246,6 +262,7 @@ if os.path.isdir(agents_root) and not os.path.islink(agents_root):
 
 rows = []
 text_rows = []
+truncated = False
 version = None
 db_present = False
 db_path = os.path.join(base_real, "paseo.db")
@@ -265,20 +282,25 @@ if os.path.isfile(db_path) and not os.path.islink(db_path):
             ).fetchone()
             if scope:
                 scope_id = scope[0]
-                for r in cur.execute(
-                    "SELECT seq_start, item_type, turn_id, row FROM timeline_rows WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start ASC LIMIT ?",
-                    (scope_id, max_rows),
-                ):
+                desc_rows = cur.execute(
+                    "SELECT seq_start, item_type, turn_id, row FROM timeline_rows WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start DESC LIMIT ?",
+                    (scope_id, max_rows + 1),
+                ).fetchall()
+                if len(desc_rows) > max_rows:
+                    truncated = True
+                    desc_rows = desc_rows[:max_rows]
+                for r in reversed(desc_rows):
                     rows.append({
                         "seqStart": int(r[0] or 0),
                         "itemType": str(r[1] or ""),
                         "turnId": None if r[2] is None else str(r[2]),
                         "rowJson": str(r[3] or ""),
                     })
+                min_seq = rows[0]["seqStart"] if rows else 0
                 try:
                     for tr in cur.execute(
-                        "SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start ASC, seq ASC LIMIT ?",
-                        (scope_id, max_text_rows),
+                        "SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? AND seq_start >= ? ORDER BY seq_start ASC, seq ASC LIMIT ?",
+                        (scope_id, min_seq, max_text_rows),
                     ):
                         text_rows.append([int(tr[0] or 0), str(tr[1] or "")])
                 except Exception:
@@ -302,6 +324,7 @@ while True:
 print(json.dumps({
     "found": True,
     "dbPresent": db_present,
+    "truncated": truncated,
     "version": version,
     "metadata": metadata,
     "payloadGz": compressed,
@@ -534,7 +557,7 @@ export async function readRemotePaseoSessionTranscript(
     config,
     runner,
     REMOTE_PASEO_READ_SCRIPT,
-    [agentId, String(MAX_TIMELINE_ROWS), String(MAX_TIMELINE_TEXT_ROWS)],
+    [agentId, String(MAX_TIMELINE_ROWS), String(MAX_TIMELINE_TEXT_ROWS), config.homePath || ""],
     {
       timeoutMs: options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
       signal: options.signal,
@@ -690,7 +713,11 @@ export async function readRemotePaseoSessionTranscript(
     session,
     turns: turns.slice(-turnLimit),
     nextCursor: null,
-    warning: payload.dbPresent === false ? "Paseo timeline database is unavailable" : null,
+    warning: payload.dbPresent === false
+      ? "Paseo timeline database is unavailable"
+      : payload.truncated === true
+        ? `Showing latest ${MAX_TIMELINE_ROWS} timeline rows (older rows omitted)`
+        : null,
     version: typeof payload.version === "string" ? payload.version : undefined,
     usage: null,
   };

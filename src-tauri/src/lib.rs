@@ -234,6 +234,7 @@ pub fn run() {
             trim_webview_memory,
             window_chrome::window_chrome_state,
             quick_window::update_quick_window_shortcut,
+            quick_window::confirm_quick_window_ready,
             quick_window::set_quick_window_pinned,
             quick_window::get_quick_window_state,
             quick_window::set_quick_window_behavior,
@@ -410,6 +411,7 @@ mod tests {
         );
         for cmd in [
             "update_quick_window_shortcut",
+            "confirm_quick_window_ready",
             "set_quick_window_pinned",
             "get_quick_window_state",
             "set_quick_window_behavior",

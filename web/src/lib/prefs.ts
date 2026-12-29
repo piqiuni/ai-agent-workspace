@@ -144,13 +144,13 @@ export const THEME_SKINS: readonly {
 
 export const UI_FONT_STACKS: Record<Exclude<UiFontPreset, 'custom'>, string> = {
   system:
-    '"MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif',
+    '"MiSans VF", "MiSans", "Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", system-ui, sans-serif',
   'cjk-sans':
-    '"MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif',
+    '"MiSans VF", "MiSans", "Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", system-ui, sans-serif',
   inter:
-    '"Inter", "MiSans", "Noto Sans SC", system-ui, sans-serif',
+    '"Inter", "MiSans VF", "MiSans", "Noto Sans SC", system-ui, sans-serif',
   'noto-sans':
-    '"Noto Sans SC", "Noto Sans", "MiSans", system-ui, sans-serif',
+    '"Noto Sans SC", "Noto Sans", "MiSans VF", "MiSans", system-ui, sans-serif',
 };
 
 export const UI_FONT_PRESETS: readonly UiFontPreset[] = [

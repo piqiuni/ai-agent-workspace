@@ -2,13 +2,15 @@ use crate::desktop_diagnostics::{QUICK_COMPOSE_SHORTCUT_SPEC, QuickComposeShortc
 use crate::gateway::{GatewayManager, GatewayState, GatewayStatus};
 use crate::quick_window_config::{
     MIN_HEIGHT, MIN_WIDTH, QuickWindowBounds, QuickWindowOpenSessionPayload,
-    QuickWindowRuntimeConfig, QuickWindowState, clamp_bounds_to_work_area, compute_aspect_ratio,
-    compute_resized_position, load_persisted_config, normalize_and_validate_hotkey,
-    persist_config, should_hide_on_blur,
+    QuickWindowRuntimeConfig, QuickWindowState, annotate_shortcut_registration_error,
+    clamp_bounds_to_work_area, compute_aspect_ratio, compute_resized_position,
+    load_persisted_config, normalize_and_validate_hotkey, persist_config, should_hide_on_blur,
 };
 use crate::webview_memory::{
-    HiddenSuspendState, QUICK_SUSPEND_DELAY, on_quick_window_hidden, on_quick_window_showing,
-    resolved_webview2_browser_args, set_webview_memory_target,
+    HiddenSuspendState, QUICK_SHOW_COLD_FALLBACK_DELAY, QUICK_SHOW_FALLBACK_DELAY,
+    QUICK_SUSPEND_DELAY, QuickShowGate, configure_webview2_defaults, on_quick_window_hidden,
+    on_quick_window_showing, present_quick_window_if_claimed, resolved_webview2_browser_args,
+    schedule_quick_window_show, set_webview_memory_target,
 };
 use crate::window_chrome::{self, MAIN_WINDOW_LABEL, QUICK_COMPOSE_WINDOW_LABEL};
 use std::{
@@ -45,6 +47,7 @@ pub struct QuickWindowManager {
     window_op_lock: Mutex<()>,
     persist_seq: AtomicU64,
     suspend_state: Arc<HiddenSuspendState>,
+    show_gate: Arc<QuickShowGate>,
 }
 
 impl Default for QuickWindowManager {
@@ -54,6 +57,7 @@ impl Default for QuickWindowManager {
             window_op_lock: Mutex::new(()),
             persist_seq: AtomicU64::new(0),
             suspend_state: Arc::new(HiddenSuspendState::default()),
+            show_gate: Arc::new(QuickShowGate::default()),
         }
     }
 }
@@ -270,6 +274,7 @@ fn apply_shortcut_internal(
                     .unwrap_or_else(|p| p.into_inner())
                     .registered_spec = None;
             }
+            let err = annotate_shortcut_registration_error(&next_label, err);
             QuickComposeShortcutStatus::from_registration_result_for(&next_label, Err(err))
         }
     }
@@ -325,6 +330,7 @@ fn build_quick_window_url<R: Runtime>(
 }
 
 pub fn notify_quick_window_hidden<R: Runtime>(app: &AppHandle<R>, mgr: &QuickWindowManager) {
+    mgr.show_gate.cancel();
     if let Some(win) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
         on_quick_window_hidden(app, &win, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
     }
@@ -369,9 +375,11 @@ fn build_quick_window_hidden<R: Runtime>(
     if skip_taskbar {
         builder = builder.skip_taskbar(true);
     }
-    builder
+    let win = builder
         .build()
-        .map_err(|e| format!("Could not open Quick Window: {e}"))
+        .map_err(|e| format!("Could not open Quick Window: {e}"))?;
+    configure_webview2_defaults(&win, window_chrome::SHELL_BACKGROUND_RGBA);
+    Ok(win)
 }
 
 pub fn prewarm_quick_window<R: Runtime>(
@@ -410,6 +418,7 @@ pub fn toggle_quick_window(
 
     if let Some(window) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
         if window.is_visible().unwrap_or(false) {
+            mgr.show_gate.cancel();
             let res = window.hide().map_err(|e| e.to_string());
             if res.is_ok() {
                 on_quick_window_hidden(app, &window, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
@@ -421,8 +430,8 @@ pub fn toggle_quick_window(
         window_chrome::apply_frameless_chrome(&window);
         mgr.suppress_blur(350);
         on_quick_window_showing(&window, &mgr.suspend_state);
-        window.show().map_err(|e| e.to_string())?;
-        return window.set_focus().map_err(|e| e.to_string());
+        schedule_quick_window_show(app, &mgr.show_gate, QUICK_SHOW_FALLBACK_DELAY);
+        return Ok(());
     }
 
     let status = gateway.status();
@@ -441,12 +450,14 @@ pub fn toggle_quick_window(
     let window = build_quick_window_hidden(app, &cfg, &status, mgr, true)?;
     window_chrome::apply_frameless_chrome(&window);
     on_quick_window_showing(&window, &mgr.suspend_state);
-    window.show().map_err(|e| e.to_string())?;
-    let _ = window.set_focus();
+    schedule_quick_window_show(app, &mgr.show_gate, QUICK_SHOW_COLD_FALLBACK_DELAY);
     Ok(())
 }
 
 pub fn hide_quick_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(mgr) = app.try_state::<QuickWindowManager>() {
+        mgr.show_gate.cancel();
+    }
     let window = app
         .get_webview_window(QUICK_COMPOSE_WINDOW_LABEL)
         .ok_or_else(|| "Quick Window is unavailable".to_string())?;
@@ -469,6 +480,7 @@ pub fn handle_quick_window_blur(app: &AppHandle, mgr: &QuickWindowManager) {
         mgr.is_blur_suppressed(),
     ) {
         if let Some(win) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) {
+            mgr.show_gate.cancel();
             let _ = win.hide();
             on_quick_window_hidden(app, &win, &mgr.suspend_state, QUICK_SUSPEND_DELAY);
         }
@@ -521,6 +533,11 @@ pub fn record_quick_window_geometry(app: &AppHandle, mgr: &QuickWindowManager) {
     if changed {
         mgr.schedule_persist(app);
     }
+}
+
+#[tauri::command]
+pub fn confirm_quick_window_ready(app: AppHandle, mgr: State<'_, QuickWindowManager>, seq: Option<u64>) -> Result<bool, String> {
+    present_quick_window_if_claimed(&app, &mgr.show_gate, seq)
 }
 
 #[tauri::command]
@@ -745,15 +762,11 @@ mod tests {
         manager.record_hotkey_result(Some("Gateway is not ready".to_string()));
         {
             let guard = manager.inner.lock().unwrap_or_else(|p| p.into_inner());
-            assert_eq!(
-                guard.last_hotkey_error.as_deref(),
-                Some("Gateway is not ready")
-            );
+            assert_eq!(guard.last_hotkey_error.as_deref(), Some("Gateway is not ready"));
             assert!(guard.last_hotkey_at.unwrap_or_default() > 0);
         }
         manager.record_hotkey_result(None);
-        let guard = manager.inner.lock().unwrap_or_else(|p| p.into_inner());
-        assert_eq!(guard.last_hotkey_error, None);
+        assert_eq!(manager.inner.lock().unwrap_or_else(|p| p.into_inner()).last_hotkey_error, None);
     }
 
     #[test]
@@ -771,5 +784,14 @@ mod tests {
         assert!(!should_prewarm(true, true, "ready"));
         assert!(!should_prewarm(true, false, "starting"));
         assert!(!should_prewarm(true, false, "failed"));
+    }
+
+    #[test]
+    fn manager_show_gate_cancels_pending_show_on_hide() {
+        let manager = QuickWindowManager::default();
+        let seq = manager.show_gate.begin_show();
+        assert!(manager.show_gate.is_pending(seq));
+        manager.show_gate.cancel();
+        assert!(!manager.show_gate.claim_show(seq));
     }
 }

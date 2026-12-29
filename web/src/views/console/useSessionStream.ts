@@ -72,6 +72,8 @@ import {
 } from './sessionEvents';
 import {
   mergeStreamSessionSummary,
+  normalizeStreamSessionSummary,
+  resolveSessionStreamTransport,
 } from './streamSessionSummary';
 
 import type {
@@ -178,7 +180,19 @@ export function useSessionStream({
       tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
     const isPaseo = sessionId.startsWith('paseo:');
     const agyId = !isPaseo ? resolveAgyConversationId(sessionId, indexedBaseline, ref.provider) : null;
-    const claude = !isPaseo && ref.provider === 'claude-code';
+    const transport = resolveSessionStreamTransport({
+      sessionId,
+      agyId,
+      provider: ref.provider,
+    });
+    const claude = transport === 'claude-rest';
+    const normalizeSummary = (incoming: SessionSummary): SessionSummary =>
+      normalizeStreamSessionSummary(incoming, {
+        sessionId,
+        isPaseo,
+        agyId,
+        fallbackProvider: indexedBaseline?.provider ?? ref.provider,
+      });
     const key = sessionKey(hostId, sessionId);
     let active = true;
     let handle: StreamHandle | null = null;
@@ -236,47 +250,6 @@ export function useSessionStream({
       }, SESSION_OPEN_TIMEOUT_MS);
     };
     startOpenTimeout();
-    if (isPaseo) {
-      setSessionLoading(true);
-      setStreamPhase('stopped');
-      setSessionOpen((current) =>
-        advanceSessionOpen(current, 'loading-transcript'),
-      );
-      void api
-        .session(hostId, sessionId, { turns: 80 })
-        .then((detail) => {
-          if (!active || openSettled) return;
-          const nextSession: SessionSummary = {
-            ...detail.session,
-            source: 'paseo',
-            nativeId: detail.session.nativeId ?? sessionId,
-          };
-          setSession(nextSession);
-          store.reset(detail.turns);
-          if (detail.usage) {
-            const parsed = readUsage(detail.usage);
-            if (parsed) setAcpUsage(parsed);
-          }
-          delivered = true;
-          markIndexedSessionRead(hostId, nextSession);
-          settleOpen('ready');
-        })
-        .catch((cause: unknown) => {
-          if (!active || openSettled) return;
-          const message = messageOf(cause, t('console.error.openSession'));
-          settleOpen('failed', message);
-          setError(message);
-        })
-        .finally(() => {
-          if (active) setSessionLoading(false);
-        });
-      return () => {
-        active = false;
-        history.close();
-        if (openTimeout !== null) window.clearTimeout(openTimeout);
-        markReadSession(key);
-      };
-    }
     if (claude) {
       setSessionLoading(true);
       setStreamPhase('stopped');
@@ -356,11 +329,7 @@ export function useSessionStream({
           const record = asRecord(data);
           const sessionRecord = record ? asRecord(record.session) : null;
           if (!sessionRecord) return;
-          const metaSession = {
-            ...(sessionRecord as unknown as SessionSummary),
-            provider: agyId ? 'agy' : 'codex',
-            nativeId: agyId ?? sessionId,
-          } satisfies SessionSummary;
+          const metaSession = normalizeSummary(sessionRecord as unknown as SessionSummary);
           const mergedMeta = mergeStreamSessionSummary(indexedBaseline, metaSession);
           indexedBaseline = mergedMeta;
           if (!openSettled) {
@@ -381,11 +350,7 @@ export function useSessionStream({
           delivered = true;
           setSessionLoading(false);
           settleOpen('ready');
-          const indexedSession = {
-            ...snapshot.session,
-            provider: agyId ? 'agy' : 'codex',
-            nativeId: agyId ?? sessionId,
-          } satisfies SessionSummary;
+          const indexedSession = normalizeSummary(snapshot.session);
           const mergedSnapshot = mergeStreamSessionSummary(indexedBaseline, indexedSession);
           indexedBaseline = mergedSnapshot;
           setSession((current) =>
@@ -424,11 +389,7 @@ export function useSessionStream({
           const sessionRecord = record ? asRecord(record.session) : null;
           if (sessionRecord) {
             delivered = true;
-            const patchedSession = {
-              ...(sessionRecord as unknown as SessionSummary),
-              provider: agyId ? 'agy' : 'codex',
-              nativeId: agyId ?? sessionId,
-            } satisfies SessionSummary;
+            const patchedSession = normalizeSummary(sessionRecord as unknown as SessionSummary);
             const mergedPatch = mergeStreamSessionSummary(indexedBaseline, patchedSession);
             indexedBaseline = mergedPatch;
             setSession((current) =>
@@ -673,11 +634,7 @@ export function useSessionStream({
                 const parsed = readUsage(detail.usage);
                 if (parsed) setAcpUsage(parsed);
               }
-              markIndexedSessionRead(hostId, {
-                ...detail.session,
-                provider: agyId ? 'agy' : 'codex',
-                nativeId: agyId ?? sessionId,
-              });
+              markIndexedSessionRead(hostId, normalizeSummary(detail.session));
               settleOpen('ready');
             })
             .catch((cause: unknown) => {

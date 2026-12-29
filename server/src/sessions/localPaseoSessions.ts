@@ -156,9 +156,12 @@ export function extractPaseoUnderlyingRef(
     pluginPersistData?.sessionId,
     pluginPersistData?.conversationId,
     persistence?.nativeHandle,
+    persistence?.conversationId,
+    persistence?.threadId,
     persistenceMeta?.threadId,
     persistenceMeta?.sessionId,
     persistenceMeta?.conversationId,
+    data.sessionId,
   ];
   for (const candidate of candidates) {
     const id = sanitizeUnderlyingSessionId(candidate);
@@ -465,6 +468,7 @@ function readTimelineRowsReadOnly(paseoDir: string, agentId: string): {
   rows: Array<{ seqStart: number; itemType: string; turnId: string | null; rowJson: string }>;
   textBySeq: Map<number, string>;
   version: string | undefined;
+  truncated: boolean;
 } | null {
   const dbPath = path.join(paseoDir, "paseo.db");
   let dbReal: string;
@@ -489,17 +493,20 @@ function readTimelineRowsReadOnly(paseoDir: string, agentId: string): {
     const scope = db
       .prepare("SELECT id FROM timeline_scopes WHERE agent_id = ? AND subagent_id IS NULL ORDER BY id DESC LIMIT 1")
       .get(agentId) as { id: number } | undefined;
-    if (!scope) return { rows: [], textBySeq: new Map(), version };
+    if (!scope) return { rows: [], textBySeq: new Map(), version, truncated: false };
 
-    const rawRows = db
-      .prepare("SELECT seq_start, item_type, turn_id, row FROM timeline_rows WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start ASC LIMIT ?")
-      .all(scope.id, MAX_TIMELINE_ROWS) as Array<Record<string, unknown>>;
+    const rawRowsDesc = db
+      .prepare("SELECT seq_start, item_type, turn_id, row FROM timeline_rows WHERE scope_id = ? AND retired_by IS NULL ORDER BY seq_start DESC LIMIT ?")
+      .all(scope.id, MAX_TIMELINE_ROWS + 1) as Array<Record<string, unknown>>;
+    const truncated = rawRowsDesc.length > MAX_TIMELINE_ROWS;
+    const rawRows = (truncated ? rawRowsDesc.slice(0, MAX_TIMELINE_ROWS) : rawRowsDesc).reverse();
+    const minSeqStart = rawRows.length > 0 ? Number(rawRows[0]?.seq_start ?? 0) : 0;
 
     const textBySeq = new Map<number, string>();
     try {
       const textRows = db
-        .prepare("SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start ASC, seq ASC LIMIT ?")
-        .all(scope.id, MAX_TIMELINE_TEXT_ROWS) as Array<{ seq_start: number; text_json: string }>;
+        .prepare("SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? AND seq_start >= ? ORDER BY seq_start ASC, seq ASC LIMIT ?")
+        .all(scope.id, minSeqStart, MAX_TIMELINE_TEXT_ROWS) as Array<{ seq_start: number; text_json: string }>;
       for (const entry of textRows) {
         const seq = Number(entry.seq_start);
         const existing = textBySeq.get(seq) ?? "";
@@ -528,6 +535,7 @@ function readTimelineRowsReadOnly(paseoDir: string, agentId: string): {
       })),
       textBySeq,
       version,
+      truncated,
     };
   } catch {
     return null;
@@ -607,7 +615,11 @@ export function readLocalPaseoSessionTranscript(
     session,
     turns: turns.slice(-turnLimit),
     nextCursor: null,
-    warning: timeline ? null : "Paseo timeline database is unavailable",
+    warning: !timeline
+      ? "Paseo timeline database is unavailable"
+      : timeline.truncated
+        ? `Showing latest ${MAX_TIMELINE_ROWS} timeline rows (older rows omitted)`
+        : null,
     version: timeline?.version,
     usage: null,
   };

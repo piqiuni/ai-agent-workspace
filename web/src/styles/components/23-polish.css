@@ -185,7 +185,7 @@ body {
 }
 
 .transcript-body {
-  width: min(100%, 880px);
+  width: min(100%, var(--chat-track-max-width, clamp(880px, 68vw, 1280px)));
   padding: 30px 38px 34px;
 }
 

@@ -624,11 +624,11 @@
 .swarm-token--done { border: 1px solid var(--ok-border); background: var(--ok-surface); color: var(--ok-text); }
 .swarm-token--stall { border: 1px solid var(--danger-border); background: var(--danger-soft); color: var(--danger-text); }
 
-/* Status Banner above Composer (aligned to 880px centered chat track) */
+/* Status Banner above Composer (aligned to centered chat track) */
 .swarm-banner-track {
   flex: none;
   width: 100%;
-  max-width: 880px;
+  max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px));
   margin: 0 auto;
   padding: 0 24px;
   box-sizing: border-box;
@@ -641,7 +641,7 @@
   gap: 10px;
   flex: none;
   width: 100%;
-  max-width: 880px;
+  max-width: var(--chat-track-max-width, clamp(880px, 68vw, 1280px));
   margin: 0 auto 8px;
   padding: 7px 10px;
   border: 1px solid var(--accent-border);

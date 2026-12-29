@@ -11,9 +11,10 @@ import {
 } from '../lib/sessionContextMenu';
 import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
+import { RailQuotaFooter } from './rail/RailQuotaFooter';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { PaseoHostTree } from './rail/PaseoHostTree';
-import { COLLAPSED_HOSTS_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
+import { COLLAPSED_HOSTS_KEY, EXPANDED_UNMANAGED_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
 import { findRailSessionForElement, useRailContextMenu } from './rail/useRailContextMenu';
 import { desktopBridge } from '../lib/desktop';
@@ -21,7 +22,7 @@ import { findWorkspaceKeyForElement, resolveWorkspaceKeyboardAction } from '../l
 import { EmptyState, IconButton } from './ui';
 import { HostStatusDot } from './HostStatusDot';
 import { useT } from '../i18n/store';
-import type { SidebarGrouping } from '../lib/uiAppearancePrefs';
+import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
 
 export interface RailProps {
   user: User;
@@ -90,6 +91,7 @@ export interface RailProps {
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
   onOpenProjectSettings?: () => void;
+  onOpenUsage?: () => void;
   onCloseDrawer?: () => void;
   onImportProjects?: () => void;
 }
@@ -102,6 +104,7 @@ export function Rail({
   logicalProjects,
   workspaces = [],
   archivedView = false,
+  sidebarGrouping,
   hostFilter,
   providerFilter,
   statusFilter,
@@ -147,9 +150,12 @@ export function Rail({
   onAddHost,
   onOpenSettings,
   onOpenProjectSettings,
+  onOpenUsage,
   onCloseDrawer,
 }: RailProps) {
   const { t } = useT();
+  const { studio } = useAppearanceStudioPrefs();
+  const effectiveGrouping = sidebarGrouping ?? studio.sidebarGrouping;
   const asideRef = useRef<HTMLElement | null>(null);
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
@@ -226,7 +232,9 @@ export function Rail({
     if (selectedHostId && selectedSessionId) next.delete(selectedHostId);
     return next;
   });
-  const emptyUnmanaged = useMemo(() => new Set<string>(), []);
+  const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(() =>
+    loadCollapsedSet(EXPANDED_UNMANAGED_KEY),
+  );
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const lastRevealedSessionRef = useRef<string | null>(
@@ -327,6 +335,7 @@ export function Rail({
     <aside
       ref={asideRef}
       className={`rail${drawer ? ' rail--drawer' : ''}`}
+      data-sidebar-grouping={effectiveGrouping}
       aria-label={t('shell.activity.sessions')}
     >
       <div className="rail-top">
@@ -613,8 +622,9 @@ export function Rail({
             logicalProjects={logicalProjects}
             workspaces={workspaces}
             taskWorkspaces={[]}
+            sidebarGrouping={effectiveGrouping}
             showSubtasks={false}
-            flattenUnmanaged={true}
+            flattenUnmanaged={false}
             hideAddWorkspace={true}
             selectedWorkspaceKey={selectedWorkspaceKey}
             archivedView={archivedView}
@@ -622,7 +632,7 @@ export function Rail({
             selectedSessionId={selectedSessionId}
             unread={unread}
             collapsedHosts={collapsedHosts}
-            expandedUnmanaged={emptyUnmanaged}
+            expandedUnmanaged={expandedUnmanaged}
             expandedWorkspaces={expandedWorkspaces}
             hostWarnings={hostWarnings}
             onToggleHost={(hostId) => {
@@ -630,7 +640,11 @@ export function Rail({
               setCollapsedHosts(next);
               saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
             }}
-            onToggleUnmanaged={() => {}}
+            onToggleUnmanaged={(hostId) => {
+              const next = toggled(expandedUnmanaged, hostId);
+              setExpandedUnmanaged(next);
+              saveCollapsedSet(EXPANDED_UNMANAGED_KEY, next);
+            }}
             onToggleWorkspace={(key) => {
               const next = toggled(expandedWorkspaces, key);
               setExpandedWorkspaces(next);
@@ -664,6 +678,7 @@ export function Rail({
         ) : null}
       </div>
 
+      <RailQuotaFooter onOpenUsage={onOpenUsage} />
       <footer
         className="rail-foot rail-hostbar"
         aria-label={t('common.label.hostStatus')}

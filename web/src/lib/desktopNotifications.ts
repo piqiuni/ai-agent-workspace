@@ -98,8 +98,14 @@ export function createTauriNotificationBridge(
     async sendTest() {
       try {
         return await invoke<NotificationTestResult>('send_test_notification');
-      } catch {
-        return null;
+      } catch (cause) {
+        const message =
+          cause instanceof Error && cause.message
+            ? cause.message
+            : typeof cause === 'string' && cause.trim()
+              ? cause.trim()
+              : 'notification_ipc_failed';
+        return { ok: false, error: message };
       }
     },
     async serveTarget(handler) {

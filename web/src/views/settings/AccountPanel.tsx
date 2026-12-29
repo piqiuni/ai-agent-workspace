@@ -18,7 +18,6 @@ import { shortId } from '../../lib/format';
 import { FieldError, Spinner } from '../../components/ui';
 import type { SettingsPanelProps } from './view';
 import { GitHubAuthCard } from './GitHubAuthCard';
-import { SovrelRelayConfigCard } from './SovrelRelayConfigCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/accountCatalogs';
 
@@ -197,8 +196,6 @@ export function AccountPanel({
         initialFlow={initialGitHubFlow}
         onLinkedChange={setLinkedGitHub}
       />
-
-      <SovrelRelayConfigCard />
 
       <section
         className="settings-section account-section"

@@ -13,6 +13,11 @@ import { discoverRemoteAgySessions } from "./sessions/remoteAgySessions.js";
 import { classifyHostError } from "./probe.js";
 import { listAllLocalPaseoSessions } from "./sessions/localPaseoSessions.js";
 import { fetchRemotePaseoSnapshot } from "./sessions/remotePaseoSessions.js";
+import {
+  resolveAllowedProjectCwdsForHost,
+  syncPaseoTaskWorkspacesFromSnapshot,
+} from "./sessions/paseoTaskWorkspaceSync.js";
+import { withTaskWorkspaceFence } from "./taskWorkspaceWorktrees.js";
 import { mergePaseoIntoNativeSessions } from "./sessions/paseoMerge.js";
 import {
   acpSessionSummaryForHost,
@@ -259,15 +264,36 @@ async function discoverForHost(
   if (host.config.kind === "local" || host.config.kind === "ssh") {
     try {
       const providerSet = new Set<ProviderId>(providers);
-      const allPaseo =
-        host.config.kind === "local"
-          ? listAllLocalPaseoSessions({ includeArchived: true })
-          : (
-              await fetchRemotePaseoSnapshot(host.config, {
-                timeoutMs: SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS,
-                signal,
-              })
-            ).agents;
+      let allPaseo;
+      if (host.config.kind === "local") {
+        allPaseo = listAllLocalPaseoSessions({ includeArchived: true });
+      } else {
+        const snapshot = await fetchRemotePaseoSnapshot(host.config, {
+          timeoutMs: SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS,
+          signal,
+        });
+        allPaseo = snapshot.agents;
+        if (snapshot.workspaces.length > 0 || snapshot.agents.length > 0) {
+          // Incrementally bind remote Paseo subtasks & sessions on the same SSH round-trip.
+          await withTaskWorkspaceFence(() => {
+            syncPaseoTaskWorkspacesFromSnapshot(
+              userId,
+              host,
+              {
+                projects: snapshot.projects,
+                workspaces: snapshot.workspaces,
+                agents: snapshot.agents,
+              },
+              {
+                allowedProjectCwds: resolveAllowedProjectCwdsForHost(userId, host.id),
+                verifyExistsOnDisk: false,
+              },
+            );
+          }).catch(() => {
+            /* keep session indexing resilient if task-workspace sync fails */
+          });
+        }
+      }
       const paseoSessions = allPaseo.filter(
         (entry) => providerSet.has(entry.underlyingProvider) || providerSet.has(entry.provider),
       );

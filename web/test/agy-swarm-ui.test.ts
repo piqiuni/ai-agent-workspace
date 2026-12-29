@@ -203,7 +203,7 @@ test('agySwarmModel derives lifecycle and suppresses ended live counts and silen
     summary: sampleSnapshot.summary,
     sessionStatus: 'idle',
   });
-  assert.equal(endedBanner.visible, true);
+  assert.equal(endedBanner.visible, false);
   assert.equal(endedBanner.lifecycle, 'ended');
   assert.equal(endedBanner.silentWait, false);
   assert.equal(endedBanner.activeCount, 0);
@@ -376,11 +376,7 @@ test('SwarmStatusBanner, SwarmToolSummary, and AgySwarmPanel render clean markup
       onOpenInspector: () => {},
     }),
   );
-  assert.match(endedBannerHtml, /data-swarm-lifecycle="ended"/);
-  assert.match(endedBannerHtml, /已结束 · 历史快照/);
-  assert.match(endedBannerHtml, /历史快照 · 计划 2\/4 · #12/);
-  assert.doesNotMatch(endedBannerHtml, /swarm-banner--silent-wait/);
-  assert.doesNotMatch(endedBannerHtml, /swarm_wait|后台 Worker 仍在执行|1 运行|1 等待/);
+  assert.equal(endedBannerHtml, '');
 
   const emptyBanner = renderToStaticMarkup(
     createElement(SwarmStatusBanner, {

@@ -21,13 +21,19 @@ import {
   taskWorkspaceHasActiveSession,
 } from './taskWorkspaceMatch';
 import { DEFAULT_VISIBLE_SESSIONS } from './WorkspaceCardSessionList';
-import { TaskWorkspaceWorktreeControl } from './TaskWorkspaceWorktree';
 
 const PROVIDER_LABELS: Record<string, string> = {
   codex: 'Codex',
   agy: 'AGY',
   'claude-code': 'Claude',
 };
+
+function formatShortWorktreePath(rawPath: string | null | undefined): string {
+  if (!rawPath) return '';
+  const parts = rawPath.replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) return rawPath;
+  return `…/${parts.slice(-2).join('/')}`;
+}
 
 export interface TaskWorkspaceListProps {
   listKey: string;
@@ -41,6 +47,8 @@ export interface TaskWorkspaceListProps {
   openTabCounts?: ReadonlyMap<string, number>;
   orphanLabel?: string | null;
   orphanCwd?: string | null;
+  hostName?: string;
+  projectName?: string;
   collapsed?: boolean;
   afterList?: React.ReactNode;
   onToggleCollapse?: () => void;
@@ -61,6 +69,8 @@ export function TaskWorkspaceList({
   includeArchivedSessions = false,
   orphanLabel = null,
   orphanCwd = null,
+  hostName,
+  projectName,
   collapsed = false,
   afterList = null,
   onToggleCollapse,
@@ -133,6 +143,29 @@ export function TaskWorkspaceList({
           )
           .slice(0, 2);
         const dir = tw.worktreePath || tw.projectCwd;
+        const resolvedHost = hostName || tw.hostId;
+        const resolvedProject =
+          projectName ||
+          orphanLabel ||
+          tw.projectCwd.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean).at(-1) ||
+          tw.projectCwd;
+        const worktreeHint = isWorktree
+          ? tw.branchName
+            ? t('workspace.worktree.tooltipBoundBranch', { branch: tw.branchName })
+            : t('workspace.worktree.tooltipBound')
+          : t('workspace.worktree.tooltipUnbound');
+        const taskTooltip = [
+          t('workspace.hierarchy.workspaceSubtask', {
+            host: resolvedHost,
+            project: resolvedProject,
+            subtask: tw.title,
+          }),
+          worktreeHint,
+          dir,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const shortWorktree = tw.worktreePath ? formatShortWorktreePath(tw.worktreePath) : '';
 
         const showAll = showAllByTask.has(tw.id);
         const activeIdx = boundSessions.findIndex((session) =>
@@ -202,7 +235,7 @@ export function TaskWorkspaceList({
                 type="button"
                 className="task-ws-item__main"
                 aria-current={selected ? 'true' : undefined}
-                title={`${tw.title}\n${dir}`}
+                title={taskTooltip}
                 onClick={() => onSelectTaskWorkspace?.(tw)}
               >
                 <span className="task-ws-item__top">
@@ -230,6 +263,20 @@ export function TaskWorkspaceList({
                     </span>
                   ) : null}
                 </span>
+                {isWorktree ? (
+                  <span className="task-ws-item__meta" data-task-ws-meta={tw.id}>
+                    {tw.branchName ? (
+                      <span className="task-ws-item__branch" data-task-ws-branch={tw.branchName}>
+                        {tw.branchName}
+                      </span>
+                    ) : null}
+                    {shortWorktree ? (
+                      <span className="task-ws-item__worktree" title={tw.worktreePath ?? undefined}>
+                        {shortWorktree}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </button>
 
               {pmRef ? (
@@ -253,7 +300,6 @@ export function TaskWorkspaceList({
               ) : null}
 
               <span className="task-ws-item__actions">
-                <TaskWorkspaceWorktreeControl workspace={tw} />
                 {onNewSessionForTaskWorkspace ? (
                   <IconButton
                     className="task-ws-item__new"
@@ -312,7 +358,18 @@ export function TaskWorkspaceList({
                       data-host-id={rowHostId}
                       data-session-id={session.id}
                       aria-current={sessionActive ? 'true' : undefined}
-                      title={title}
+                      title={[
+                        t('workspace.hierarchy.workspaceSession', {
+                          host: resolvedHost,
+                          project: resolvedProject,
+                          subtask: tw.title,
+                          session: title,
+                        }),
+                        worktreeHint,
+                        session.cwd || dir,
+                      ]
+                        .filter(Boolean)
+                        .join('\n')}
                       onClick={() => onSelectTaskSession?.(tw, session)}
                     >
                       <span

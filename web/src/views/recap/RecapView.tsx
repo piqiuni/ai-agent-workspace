@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, Copy, Download, RefreshCw, Settings2 } from 'lucide-react';
-import type { Host, LogicalProject } from '../../lib/api';
+import { Copy, Download, NotebookPen, RefreshCw, Settings2 } from 'lucide-react';
+import { ActivityCanvasHead } from '../../components/ActivityCanvasHead';
+import { api, type Host, type HostProviderCapability, type LogicalProject } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
+import '../../i18n/recapMirrorCatalogs';
 import { useRecapRollupT } from '../../i18n/recapRollupCatalogs';
 import { useRecapScheduleT } from '../../i18n/recapScheduleCatalogs';
 import {
   DEFAULT_RECAP_SCOPE,
   recapApi,
+  type RecapCliProvider,
   type RecapDocumentRecord,
   type RecapDocumentStatus,
   type RecapRevisionRecord,
@@ -27,10 +30,13 @@ import {
   type RecapScheduleRecord,
   type UpdateRecapScheduleInput,
 } from '../../lib/api/recapSchedule';
+import { RecapActivityHeatmap } from './RecapActivityHeatmap';
 import { RecapBackfillBanner } from './RecapBackfillBanner';
 import { RecapDocumentPane } from './RecapDocumentPane';
+import { RecapEmptyCard } from './RecapEmptyCard';
 import type { ParsedRecapSessionLink } from './recapMarkdown';
 import { RecapPeriodTabs } from './RecapPeriodTabs';
+import { RecapProviderSwitcher } from './RecapProviderSwitcher';
 import { RecapSettingsDrawer } from './RecapSettingsDrawer';
 import {
   isoWeekKeyForDate,
@@ -88,6 +94,7 @@ export interface RecapViewProps {
   defaultRevisionsOpen?: boolean;
   initialSchedule?: RecapScheduleRecord | null;
   initialBackfillCandidates?: BackfillCandidate[];
+  initialProviderCapabilities?: readonly HostProviderCapability[];
 }
 
 export function RecapView({
@@ -107,6 +114,7 @@ export function RecapView({
   defaultRevisionsOpen = false,
   initialSchedule = null,
   initialBackfillCandidates = [],
+  initialProviderCapabilities = [],
 }: RecapViewProps) {
   const { t } = useT();
   const { t: tr } = useRecapRollupT();
@@ -143,6 +151,8 @@ export function RecapView({
   const [scheduleMessage, setScheduleMessage] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [backfillCandidates, setBackfillCandidates] = useState<BackfillCandidate[]>(initialBackfillCandidates);
+  const [providerCapabilities, setProviderCapabilities] = useState<readonly HostProviderCapability[]>(initialProviderCapabilities);
+  const [switchingProvider, setSwitchingProvider] = useState(false);
   const [backfillingKey, setBackfillingKey] = useState<string | null>(null);
   const [backfillMessage, setBackfillMessage] = useState<string | null>(null);
   const [backfillError, setBackfillError] = useState<string | null>(null);
@@ -470,66 +480,141 @@ export function RecapView({
           ? tr('recap.rollup.emptyYearly')
           : t('recap.view.emptyStateBody');
 
+  const effectiveCliHostId = settings.cliHostId || hosts[0]?.id || null;
+  const effectiveCliHostName = useMemo(
+    () => hosts.find((host) => host.id === effectiveCliHostId)?.name ?? null,
+    [effectiveCliHostId, hosts],
+  );
+
+  useEffect(() => {
+    if (!autoLoad) return;
+    let active = true;
+    void api
+      .providerCapabilities(effectiveCliHostId ?? undefined)
+      .then((res) => {
+        if (active) setProviderCapabilities(res.providers ?? []);
+      })
+      .catch(() => {
+        if (active) setProviderCapabilities([]);
+      });
+    return () => { active = false; };
+  }, [autoLoad, effectiveCliHostId]);
+
+  const handleQuickSwitchProvider = async (nextProvider: RecapCliProvider) => {
+    if (nextProvider === settings.cliProvider) return;
+    const prev = settings;
+    const optimistic: RecapSettings = { ...settings, cliProvider: nextProvider, cliModel: null };
+    setSettings(optimistic);
+    setError(null);
+    if (!autoLoad) return;
+    setSwitchingProvider(true);
+    try {
+      const res = await recapApi.saveSettings({ cliProvider: nextProvider, cliModel: null });
+      setSettings(res.settings);
+    } catch (cause) {
+      setSettings(prev);
+      setError(errorMessageOf(cause, t('recap.settings.saveError')));
+    } finally {
+      setSwitchingProvider(false);
+    }
+  };
+
+  const handleJumpDailyFromHeatmap = (dateKey: string) => {
+    setSelectedByKind((prev) => ({ ...prev, daily: dateKey }));
+    setNotice(null);
+    if (activeKind !== 'daily') {
+      setActiveKind('daily');
+      if (autoLoad) {
+        void recapApi.listDocuments('daily', 90)
+          .then((res) => {
+            setDocuments((prev) => [...res.documents, ...prev.filter((d) => d.periodKind !== 'daily')]);
+            void loadPeriodDetails('daily', dateKey);
+          })
+          .catch(() => void loadPeriodDetails('daily', dateKey));
+      } else {
+        setSelectedDoc(documents.find((d) => d.periodKind === 'daily' && d.periodKey === dateKey) ?? null);
+        setGapReport(null);
+      }
+      return;
+    }
+    handleSelectPeriodKey(dateKey);
+  };
+
   const latestRun = runs[0] ?? null;
 
   return (
     <div className="recap-view" data-recap-view="true">
-      <header className="recap-toolbar">
-        <div className="recap-toolbar-heading">
-          <div className="recap-toolbar-title-row">
-            <h2 className="recap-toolbar-title">{selectedKey}</h2>
+      <ActivityCanvasHead
+        icon={<NotebookPen size={16} />}
+        title={t('shell.activity.recap')}
+        description={`${t('shell.activity.recapDesc')} · ${t('recap.view.boundaryHint')}`}
+        badge={
+          <span className="recap-head-meta">
+            <span className="recap-period-pill">{selectedKey}</span>
             <span className="recap-scope-badge recap-scope-badge--excluded">
               {statusLabel(selectedDoc?.status ?? 'missing')}
             </span>
-          </div>
-          <span className="recap-scope-muted">{t('recap.view.boundaryHint')}</span>
-        </div>
-
-        <div className="recap-toolbar-actions">
-          {selectedDoc ? (
+          </span>
+        }
+        actions={
+          <div className="recap-toolbar-actions">
+            {settings.executorKind === 'cli-agent' ? (
+              <RecapProviderSwitcher
+                value={settings.cliProvider}
+                hostId={effectiveCliHostId}
+                hostName={effectiveCliHostName}
+                providerCapabilities={providerCapabilities}
+                disabled={generating || switchingProvider}
+                compact
+                onChange={(provider) => void handleQuickSwitchProvider(provider)}
+                testId="recap-toolbar-provider-switcher"
+              />
+            ) : null}
+            {selectedDoc ? (
+              <button
+                type="button"
+                className="recap-btn recap-btn--primary"
+                data-recap-generate-btn="true"
+                disabled={generating}
+                onClick={() => void handleGenerate()}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>{generating ? t('recap.view.generating') : generateLabel}</span>
+              </button>
+            ) : null}
             <button
               type="button"
-              className="recap-btn recap-btn--primary"
-              data-recap-generate-btn="true"
-              disabled={generating}
-              onClick={() => void handleGenerate()}
+              className="recap-btn"
+              data-recap-settings-toggle="true"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((open) => !open)}
             >
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>{generating ? t('recap.view.generating') : generateLabel}</span>
+              <Settings2 size={14} aria-hidden="true" />
+              <span>{t('recap.view.settings')}</span>
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="recap-btn"
-            data-recap-settings-toggle="true"
-            aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((open) => !open)}
-          >
-            <Settings2 size={14} aria-hidden="true" />
-            <span>{t('recap.view.settings')}</span>
-          </button>
-          <button
-            type="button"
-            className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
-            data-recap-copy-btn="true"
-            disabled={!selectedDoc}
-            onClick={() => void handleCopyMd()}
-          >
-            <Copy size={14} aria-hidden="true" />
-            <span>{t('recap.view.copyMd')}</span>
-          </button>
-          <button
-            type="button"
-            className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
-            data-recap-download-btn="true"
-            disabled={!selectedDoc}
-            onClick={handleDownloadMd}
-          >
-            <Download size={14} aria-hidden="true" />
-            <span>{t('recap.view.downloadMd')}</span>
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
+              data-recap-copy-btn="true"
+              disabled={!selectedDoc}
+              onClick={() => void handleCopyMd()}
+            >
+              <Copy size={14} aria-hidden="true" />
+              <span>{t('recap.view.copyMd')}</span>
+            </button>
+            <button
+              type="button"
+              className={`recap-btn recap-btn--ghost${selectedDoc ? '' : ' recap-btn--tucked'}`}
+              data-recap-download-btn="true"
+              disabled={!selectedDoc}
+              onClick={handleDownloadMd}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>{t('recap.view.downloadMd')}</span>
+            </button>
+          </div>
+        }
+      />
 
       {unknownWarn ? (
         <div className="recap-banner recap-banner--warn" role="alert" data-recap-unknown-banner="true">
@@ -610,6 +695,12 @@ export function RecapView({
         </aside>
 
         <div className="recap-main">
+          <RecapActivityHeatmap
+            documents={documents}
+            selectedDateKey={selectedByKind.daily}
+            onSelectDate={handleJumpDailyFromHeatmap}
+          />
+
           {settingsOpen ? (
             <RecapSettingsDrawer
               settings={settings}
@@ -621,6 +712,7 @@ export function RecapView({
               hosts={hostOptions}
               workspaces={workspaceOptions}
               autoLoad={autoLoad}
+              initialProviderCapabilities={providerCapabilities}
               saving={savingSettings}
               message={settingsMessage}
               error={settingsError}
@@ -647,46 +739,19 @@ export function RecapView({
               defaultRevisionsOpen={defaultRevisionsOpen}
             />
           ) : (
-            <section className="recap-empty-card" data-recap-empty-state="true">
-              <div className="recap-empty-card__emblem" aria-hidden="true">
-                <Calendar size={20} />
-              </div>
-              <div className="recap-empty-card__head">
-                <h3 className="recap-card-title">{t('recap.view.emptyStateTitle')}</h3>
-                <p className="recap-scope-muted">{emptyStateBody}</p>
-              </div>
-
-              <div className="recap-empty-card__coverage" aria-label={t('recap.doc.coverageHeading')}>
-                <span className="recap-empty-card__chip">
-                  {t('recap.doc.executorBadge', { provider: settings.cliProvider })}
-                </span>
-                <span className="recap-empty-card__chip">
-                  {settings.timeZone}
-                </span>
-                {hostOptions.length > 0 ? (
-                  <span className="recap-empty-card__chip">
-                    {t('recap.scope.hostCoverageHeading')} · {hostOptions.length}
-                  </span>
-                ) : (
-                  <span className="recap-empty-card__chip">
-                    {t('recap.scope.noHosts')}
-                  </span>
-                )}
-              </div>
-
-              <div className="recap-empty-card__actions">
-                <button
-                  type="button"
-                  className="recap-btn recap-btn--primary recap-btn--lg"
-                  data-recap-generate-btn="true"
-                  disabled={generating}
-                  onClick={() => void handleGenerate()}
-                >
-                  <RefreshCw size={14} aria-hidden="true" />
-                  <span>{generating ? t('recap.view.generating') : generateLabel}</span>
-                </button>
-              </div>
-            </section>
+            <RecapEmptyCard
+              settings={settings}
+              emptyStateBody={emptyStateBody}
+              hostCount={hostOptions.length}
+              hostId={effectiveCliHostId}
+              hostName={effectiveCliHostName}
+              providerCapabilities={providerCapabilities}
+              generating={generating}
+              switchingProvider={switchingProvider}
+              generateLabel={generateLabel}
+              onSwitchProvider={(provider) => void handleQuickSwitchProvider(provider)}
+              onGenerate={() => void handleGenerate()}
+            />
           )}
         </div>
       </div>

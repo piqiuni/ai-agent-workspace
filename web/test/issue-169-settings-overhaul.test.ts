@@ -452,9 +452,9 @@ test('#22 & #26: 53-settings-overhaul.css enforces semantic tokens, zero literal
     }
   }
 
-  // Verify layout measurements: 220px sidebar & 840px content max-width
+  // Verify layout measurements: 220px sidebar & widened 1240px content max-width (Issue #663)
   assert.match(clean, /grid-template-columns:\s*220px\s+minmax\(0,\s*1fr\)/);
-  assert.match(clean, /max-width:\s*840px/);
+  assert.match(clean, /max-width:\s*min\(1240px,\s*100%\)/);
 
   // Wave 16 visual polish: segmented controls keep single-line Chinese labels & allow group wrapping
   assert.match(clean, /\.project-rule-row \.segmented\s*\{[^}]*flex-wrap:\s*wrap/);

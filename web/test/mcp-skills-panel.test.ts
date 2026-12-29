@@ -168,7 +168,7 @@ test('McpSkillsPanel renders Skills tab with global/project scopes, workspace pi
   assert.match(html, /新建技能/);
 });
 
-test('SettingsDrawer integrates MCP & Skills group and CSS keeps zero literal colors', () => {
+test('SettingsDrawer splits MCP and Skills into distinct groups and CSS keeps zero literal colors', () => {
   setLocale('en-US');
   configureDesktopBridge(createBrowserDesktopBridge());
   const html = renderToStaticMarkup(
@@ -186,13 +186,36 @@ test('SettingsDrawer integrates MCP & Skills group and CSS keeps zero literal co
       onSignedOut: () => {},
       onNewSession: () => {},
       onDelegateTask: () => {},
-      initialGroup: 'mcp-skills',
+      initialGroup: 'mcp',
     }),
   );
 
-  assert.match(html, /id="settings-group-mcp-skills"/);
-  assert.match(html, /aria-label="MCP &amp; Skills"/);
+  assert.match(html, /id="settings-group-mcp"/);
+  assert.match(html, /id="settings-group-skills"/);
+  assert.match(html, /aria-label="MCP Servers"/);
   assert.match(html, /data-settings-section="mcp-servers"/);
+  assert.doesNotMatch(html, /class="mcp-subtabs"/);
+
+  const skillsHtml = renderToStaticMarkup(
+    createElement(SettingsDrawer, {
+      user: { id: 'u1', username: 'alice', role: 'admin' },
+      hosts: [],
+      logicalProjects: [],
+      onLogicalProjectsChange: () => {},
+      onSetHostEnabled: async (h: Host) => h,
+      onAddHost: () => {},
+      onImportSshConfig: () => {},
+      onEditHost: () => {},
+      onClose: () => {},
+      onAttentionMutedChange: () => {},
+      onSignedOut: () => {},
+      onNewSession: () => {},
+      onDelegateTask: () => {},
+      initialGroup: 'skills',
+    }),
+  );
+  assert.match(skillsHtml, /data-settings-section="skills-manager"/);
+  assert.doesNotMatch(skillsHtml, /class="mcp-subtabs"/);
 
   const css = loadCss('components/12e-settings-mcp-skills.css');
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i);

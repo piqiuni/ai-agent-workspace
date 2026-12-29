@@ -102,4 +102,5 @@ export const rail = {
   'rail.hostWarning.retryHost': 'Retry {name}',
   'rail.hostWarning.retryAll': 'Retry all',
   'rail.hostWarning.close': 'Close warning details',
+  'rail.quota.openUsage': 'Open usage and quota details',
 } as const;

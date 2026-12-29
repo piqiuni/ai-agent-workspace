@@ -53,7 +53,7 @@ export const SIDEBAR_GROUPINGS: readonly SidebarGrouping[] = ['by-host', 'by-pro
 
 export const CHAT_WIDTH_MAP: Record<ChatWidthPreset, string> = {
   narrow: '740px',
-  standard: '880px',
+  standard: 'var(--chat-track-max-width, clamp(880px, 68vw, 1280px))',
   wide: '1080px',
   full: '1320px',
 };
@@ -76,6 +76,8 @@ export interface AppearanceStudioPrefs {
   compactSidebarIndent: boolean;
   sidebarGrouping: SidebarGrouping;
   sidebarWidth: number;
+  customAccentColor: string;
+  customSurfaceColor: string;
 }
 
 export const DEFAULT_APPEARANCE_STUDIO_PREFS: AppearanceStudioPrefs = {
@@ -87,6 +89,8 @@ export const DEFAULT_APPEARANCE_STUDIO_PREFS: AppearanceStudioPrefs = {
   compactSidebarIndent: true,
   sidebarGrouping: 'by-host',
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
+  customAccentColor: '',
+  customSurfaceColor: '',
 };
 
 const KEYS = {
@@ -99,7 +103,15 @@ const KEYS = {
   sidebarGrouping: 'sovrel.ui.sidebarGrouping',
   sidebarWidth: 'codex.prefs.railWidth',
   railMigrated: 'sovrel.railWidth.migratedV191',
+  customAccentColor: 'sovrel.ui.customAccentColor',
+  customSurfaceColor: 'sovrel.ui.customSurfaceColor',
 } as const;
+
+export function sanitizeHexColor(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : '';
+}
 
 const memoryStore = new Map<string, string>();
 
@@ -167,7 +179,15 @@ export function loadAppearanceStudioPrefs(): AppearanceStudioPrefs {
       ? (groupingRaw as SidebarGrouping)
       : DEFAULT_APPEARANCE_STUDIO_PREFS.sidebarGrouping,
     sidebarWidth: normalizedRail,
+    customAccentColor: sanitizeHexColor(readPref(KEYS.customAccentColor)),
+    customSurfaceColor: sanitizeHexColor(readPref(KEYS.customSurfaceColor)),
   };
+}
+
+function removeRootProp(root: HTMLElement, prop: string): void {
+  if (typeof root.style.removeProperty === 'function') {
+    root.style.removeProperty(prop);
+  }
 }
 
 export function applyAppearanceStudioPrefs(
@@ -193,12 +213,46 @@ export function applyAppearanceStudioPrefs(
   root.dataset.sidebarGrouping = prefs.sidebarGrouping;
 
   const radii = CORNER_RADIUS_MAP[prefs.cornerRadius];
-  root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
+  if (prefs.chatWidth === 'standard') {
+    removeRootProp(root, '--chat-max-width');
+  } else {
+    root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
+  }
   root.style.setProperty('--radius', radii.base);
   root.style.setProperty('--radius-sm', radii.sm);
   root.style.setProperty('--radius-lg', radii.lg);
   root.style.setProperty('--rail-row-indent', prefs.compactSidebarIndent ? '8px' : '16px');
   root.style.setProperty('--rail-row-gutter', prefs.compactSidebarIndent ? '22px' : '28px');
+
+  const customAccent = sanitizeHexColor(prefs.customAccentColor);
+  if (customAccent) {
+    root.style.setProperty('--accent', customAccent);
+    root.style.setProperty('--accent-strong', customAccent);
+    root.style.setProperty('--accent-hover', customAccent);
+    root.style.setProperty('--line-accent', customAccent);
+    root.style.setProperty('--accent-soft', `color-mix(in srgb, ${customAccent} 14%, transparent)`);
+    root.style.setProperty('--accent-border', `color-mix(in srgb, ${customAccent} 36%, transparent)`);
+    root.dataset.customAccent = 'true';
+  } else {
+    delete root.dataset.customAccent;
+    for (const prop of ['--accent', '--accent-strong', '--accent-hover', '--line-accent', '--accent-soft', '--accent-border']) {
+      removeRootProp(root, prop);
+    }
+  }
+
+  const customSurface = sanitizeHexColor(prefs.customSurfaceColor);
+  if (customSurface) {
+    root.style.setProperty('--bg', customSurface);
+    root.style.setProperty('--surface', customSurface);
+    root.style.setProperty('--surface-raised', `color-mix(in srgb, ${customSurface} 92%, var(--text))`);
+    root.style.setProperty('--surface-recessed', `color-mix(in srgb, ${customSurface} 90%, var(--topbar-bg))`);
+    root.dataset.customSurface = 'true';
+  } else {
+    delete root.dataset.customSurface;
+    for (const prop of ['--bg', '--surface', '--surface-raised', '--surface-recessed']) {
+      removeRootProp(root, prop);
+    }
+  }
   return prefs;
 }
 
@@ -224,6 +278,14 @@ export function setAppearanceStudioPrefs(
       patch.sidebarWidth !== undefined
         ? clampSidebarWidth(patch.sidebarWidth)
         : current.sidebarWidth,
+    customAccentColor:
+      patch.customAccentColor !== undefined
+        ? sanitizeHexColor(patch.customAccentColor)
+        : current.customAccentColor,
+    customSurfaceColor:
+      patch.customSurfaceColor !== undefined
+        ? sanitizeHexColor(patch.customSurfaceColor)
+        : current.customSurfaceColor,
   };
 
   writePref(KEYS.accentPreset, next.accentPreset);
@@ -233,6 +295,8 @@ export function setAppearanceStudioPrefs(
   writePref(KEYS.messageStyle, next.messageStyle);
   writePref(KEYS.compactSidebarIndent, next.compactSidebarIndent ? '1' : '0');
   writePref(KEYS.sidebarGrouping, next.sidebarGrouping);
+  writePref(KEYS.customAccentColor, next.customAccentColor);
+  writePref(KEYS.customSurfaceColor, next.customSurfaceColor);
   if (patch.sidebarWidth !== undefined) {
     writePref(KEYS.sidebarWidth, String(next.sidebarWidth));
     writePref(KEYS.railMigrated, '1');

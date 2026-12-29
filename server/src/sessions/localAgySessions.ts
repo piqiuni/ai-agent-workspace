@@ -521,7 +521,7 @@ export function discoverLocalAgySessions(
   const files: ResolvedTranscriptFile[] = [];
   let scanned = 0;
   try {
-    while (scanned < MAX_SCAN_ENTRIES && files.length < MAX_CONVERSATIONS) {
+    while (scanned < MAX_SCAN_ENTRIES) {
       const entry = dirHandle.readSync();
       if (!entry) break;
       scanned += 1;
@@ -534,12 +534,13 @@ export function discoverLocalAgySessions(
   }
 
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const topFiles = files.slice(0, MAX_CONVERSATIONS);
   const dbMetaMap = loadAgySummariesDbMap(brainRoot);
   const needle = options.search?.trim().toLowerCase() ?? "";
   const limit = Math.min(Math.max(Number(options.limit ?? 200) || 200, 1), MAX_CONVERSATIONS);
   const sessions: LocalAgySessionSummary[] = [];
 
-  for (const file of files) {
+  for (const file of topFiles) {
     const cacheKey = `${rootReal}\0${file.conversationId}\0${path.basename(file.filePath)}`;
     const cached = summaryCache.get(cacheKey);
     let summary: LocalAgySessionSummary | null;

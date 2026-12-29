@@ -340,7 +340,11 @@ export function importPaseoSnapshotForHost(
     const taskSync = syncPaseoTaskWorkspacesFromSnapshot(
       userId,
       host,
-      { workspaces: snapshot.workspaces, agents: snapshot.agents },
+      {
+        projects: snapshot.projects,
+        workspaces: snapshot.workspaces,
+        agents: snapshot.agents,
+      },
       { verifyExistsOnDisk: verifyExists },
     );
 

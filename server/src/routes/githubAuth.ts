@@ -16,6 +16,7 @@ import {
 } from "../auth.js";
 import { createUser, db as defaultDb, findUserById, findUserByName, type User } from "../db.js";
 import {
+  DEFAULT_SOVREL_GITHUB_CLIENT_ID,
   deleteGitHubLinkByUserId,
   ensureGitHubAuthSchema,
   getGitHubAuthConfig,
@@ -37,12 +38,7 @@ import {
   type GitHubProfile,
 } from "../auth/githubOAuth.js";
 
-/**
- * Public Client ID of the official "Sovrel" GitHub OAuth App (Device Flow).
- * Leave empty until registered; NEVER embed a `client_secret` here.
- * Precedence: saved DB `clientId` -> `CODEX_HUB_GITHUB_CLIENT_ID` env -> this constant.
- */
-export const DEFAULT_SOVREL_GITHUB_CLIENT_ID = "";
+export { DEFAULT_SOVREL_GITHUB_CLIENT_ID };
 
 const execFileAsync = promisify(execFile);
 

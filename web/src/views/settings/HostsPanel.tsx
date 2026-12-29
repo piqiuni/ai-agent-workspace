@@ -31,14 +31,10 @@ import {
 } from '../../lib/agentAssistPrompts';
 import { formatRelative } from '../../lib/format';
 import { localizeHostError } from '../../lib/hostErrorLocale';
-import {
-  PROVIDER_AUTH_LABELS,
-  providerAuthBadge,
-  shouldShowProviderAuthStaleBadge,
-} from '../../lib/providerAuth';
 import type { Host } from '../../lib/api';
 import { type SettingsPanelProps, shortVersion } from './view';
 import { ClaudeModeSettingsCard } from './ClaudeModeSettingsCard';
+import { HostCliReadinessList } from './HostCliReadinessList';
 import { RemoteAgentsDisclosure } from './RemoteAgentsDisclosure';
 import { TelemetryIntervalBar } from '../nodes/TelemetryIntervalBar';
 import { telemetryGraceMs, useTelemetryPrefs } from '../../lib/telemetryPrefs';
@@ -96,7 +92,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
         {snapshot.displayHosts.length === 0 ? (
           <div className="settings-loading">{t('settings.hosts.empty')}</div>
         ) : (
-          <div className="host-list hosts-card-list">
+          <div className="host-list hosts-card-list hosts-card-grid" data-settings-hosts-grid="auto-fit">
             {snapshot.displayHosts.map((current, index) => {
               const host: Host = snapshot.hosts[index] ?? current;
               const enabled = current.enabled !== false;
@@ -419,6 +415,18 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                       ) : null}
                     </div>
                   ) : null}
+                  {enabled ? (
+                    <HostCliReadinessList
+                      hostId={host.id}
+                      hostName={current.name}
+                      hostKind={current.kind}
+                      cliGroup={cliGroup}
+                      busy={snapshot.providerAuthBusy}
+                      busyTarget={snapshot.providerAuthBusyTarget}
+                      loading={snapshot.providerAuth === null}
+                      actions={actions}
+                    />
+                  ) : null}
                 </article>
               );
             })}
@@ -473,142 +481,33 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
           </div>
         ) : snapshot.providerAuth.groups.length === 0 ? (
           <p className="settings-note">{t('settings.providerAuth.empty')}</p>
-        ) : (
-          <div className="provider-auth-list">
-            {snapshot.providerAuth.groups.map((group) => {
-              const refreshingHost =
-                snapshot.providerAuthBusyTarget === group.hostId ||
-                snapshot.providerAuthBusyTarget === 'all';
-              const matchingHost =
-                snapshot.displayHosts?.find((entry) => entry.id === group.hostId) ??
-                snapshot.hosts?.find((entry) => entry.id === group.hostId) ??
-                null;
-              const groupAssist = detectHostAssistIssue({
-                host: matchingHost ?? { name: group.name, kind: group.kind },
-                cliGroup: group,
-              });
-
-              return (
+        ) : (() => {
+          const displayedIds = new Set(snapshot.displayHosts.map((h, i) => (snapshot.hosts[i] ?? h).id));
+          const orphanGroups = snapshot.providerAuth.groups.filter((g) => !displayedIds.has(g.hostId));
+          if (orphanGroups.length === 0) return null;
+          return (
+            <div className="provider-auth-list">
+              {orphanGroups.map((group) => (
                 <div className="provider-auth-group" key={group.hostId}>
                   <div className="provider-auth-group-head">
                     <span className="provider-auth-host">{group.name}</span>
                     <span className="chip">{group.kind}</span>
-                    {groupAssist ? (
-                      <button
-                        type="button"
-                        className="button button--small button--ghost host-assist-btn"
-                        data-provider-auth-assist={group.hostId}
-                        onClick={() =>
-                          dispatchLaunchAssistSession({
-                            prompt: groupAssist.prompt,
-                            hostName: groupAssist.hostName,
-                            kind: groupAssist.kind,
-                          })
-                        }
-                      >
-                        <Sparkles size={11} aria-hidden="true" />
-                        <span>{t('settings.hosts.aiAssistShort')}</span>
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="button button--small button--ghost"
-                      aria-label={t('common.action.refreshProviderAuthNamed', {
-                        name: group.name,
-                      })}
-                      disabled={snapshot.providerAuthBusy}
-                      data-provider-auth-refresh={group.hostId}
-                      onClick={() => actions.refreshProviderAuth([group.hostId])}
-                    >
-                      {refreshingHost ? (
-                        <Spinner size={11} />
-                      ) : (
-                        <RefreshCw size={11} aria-hidden="true" />
-                      )}
-                      <span>
-                        {refreshingHost
-                          ? t('settings.providerAuth.refreshing')
-                          : t('settings.providerAuth.refreshButton')}
-                      </span>
-                    </button>
                   </div>
-                  <div className="provider-auth-grid">
-                    {group.providers
-                      .filter((row) => row.availability === 'available')
-                      .map((row) => {
-                      const badge = providerAuthBadge(row);
-                      const showStale = shouldShowProviderAuthStaleBadge(row);
-
-                      return (
-                        <div
-                          className="provider-auth-row"
-                          key={row.provider}
-                          data-provider-auth={row.provider}
-                          data-provider-auth-host={group.hostId}
-                          data-provider-auth-tone={badge.tone}
-                        >
-                          <span className="provider-auth-provider">
-                            {PROVIDER_AUTH_LABELS[row.provider]}
-                          </span>
-                          <span
-                            className={`chip provider-auth-badge provider-auth-badge--${badge.tone}`}
-                            title={t(badge.detailKey)}
-                          >
-                            {t(badge.labelKey)}
-                          </span>
-                          {row.version ? (
-                            <span className="provider-auth-version">v{row.version}</span>
-                          ) : null}
-                          {row.cachedAt ? (
-                            <span className="provider-auth-age">
-                              {t('settings.providerAuth.checkedAt', {
-                                value: formatRelative(row.cachedAt),
-                              })}
-                            </span>
-                          ) : null}
-                          {showStale ? (
-                            <span className="chip chip--warn" data-provider-auth-stale="true">
-                              {t('settings.providerAuth.stale')}
-                            </span>
-                          ) : null}
-                          <IconButton
-                            icon={RefreshCw}
-                            label={t('common.action.refreshProviderAuthNamed', {
-                              name: `${group.name} · ${PROVIDER_AUTH_LABELS[row.provider]}`,
-                            })}
-                            className="provider-auth-row__refresh"
-                            disabled={snapshot.providerAuthBusy}
-                            onClick={() => actions.refreshProviderAuth([group.hostId])}
-                          />
-                        </div>
-                      );
-                      })}
-                  </div>
-                  {group.providers.some((row) => row.availability !== 'available') ? (
-                    <p
-                      className="provider-auth-unavailable"
-                      data-provider-auth-unavailable={group.hostId}
-                      title={group.providers
-                        .filter((row) => row.availability !== 'available')
-                        .map((row) => {
-                          const badge = providerAuthBadge(row);
-                          return `${PROVIDER_AUTH_LABELS[row.provider]}: ${t(badge.labelKey)}`;
-                        })
-                        .join(' · ')}
-                    >
-                      {t('settings.providerAuth.unavailableSummary', {
-                        providers: group.providers
-                          .filter((row) => row.availability !== 'available')
-                          .map((row) => PROVIDER_AUTH_LABELS[row.provider])
-                          .join(' · '),
-                      })}
-                    </p>
-                  ) : null}
+                  <HostCliReadinessList
+                    hostId={group.hostId}
+                    hostName={group.name}
+                    hostKind={group.kind}
+                    cliGroup={group}
+                    busy={snapshot.providerAuthBusy}
+                    busyTarget={snapshot.providerAuthBusyTarget}
+                    loading={false}
+                    actions={actions}
+                  />
                 </div>
-              );
-            })}
-          </div>
-        )}
+              ))}
+            </div>
+          );
+        })()}
         <ClaudeModeSettingsCard />
       </section>
 

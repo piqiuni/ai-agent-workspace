@@ -172,9 +172,10 @@
   --radius-sm: 5px;
   --radius-lg: 12px;
   --radius-pill: 999px;
-  --ui-font: "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
-  --mono-font: "Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
-    monospace;
+  --ui-font: "MiSans VF", "MiSans", "Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", system-ui, sans-serif;
+  --mono-font: "Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fw-body: 330; --fw-ui-strong: 450;
+  --chat-track-max-width: clamp(880px, 68vw, 1280px);
   --ui-scale: 1;
   --fs-2xs: calc(11px * var(--ui-scale));
   --fs-xs: calc(12.5px * var(--ui-scale));
@@ -380,6 +381,7 @@ body,
 html,
 body {
   background: var(--bg);
+  overscroll-behavior-x: none;
 }
 
 body {
@@ -387,7 +389,7 @@ body {
   color: var(--text);
   font-family: var(--ui-font);
   font-size: var(--fs-body);
-  font-weight: 400;
+  font-weight: var(--fw-body);
   line-height: 1.55;
   letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
@@ -743,11 +745,7 @@ code {
   font-feature-settings: "calt" 0, "liga" 0;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1023px) {
   .console {
