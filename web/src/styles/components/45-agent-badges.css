@@ -71,23 +71,10 @@
 .paseo-session-row__status--running {
   background: var(--ok-solid);
   box-shadow: 0 0 0 2px var(--ok-glow);
-  animation: agent-status-pulse 1.8s ease-in-out infinite;
 }
 
 .paseo-session-row__status--error {
   background: var(--danger);
-}
-
-@keyframes agent-status-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.55;
-    transform: scale(0.84);
-  }
 }
 
 /* Unread dot stays crisp on the right edge, visually distinct from filled Agent pills */
@@ -304,10 +291,4 @@
 
 .session-tag-picker__section + .session-tag-picker__section {
   margin-top: 12px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .paseo-session-row__status--running {
-    animation: none;
-  }
 }

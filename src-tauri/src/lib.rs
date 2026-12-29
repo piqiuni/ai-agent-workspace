@@ -335,6 +335,11 @@ pub fn run() {
                 if window.label() != window_chrome::MAIN_WINDOW_LABEL {
                     return;
                 }
+                let _ = window.app_handle().emit_to(
+                    window_chrome::MAIN_WINDOW_LABEL,
+                    "sovrel:window-focus",
+                    *focused,
+                );
                 let trim_state = window.app_handle().state::<MemoryTrimState>();
                 if *focused {
                     trim_state.on_focus();

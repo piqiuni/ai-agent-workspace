@@ -363,10 +363,6 @@
 .usage-inspector-card__note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .usage-inspector-card__note--error { color: var(--danger-text); }
 /* Agent Speed Header Pill, Popover & Explicit Panel (Wave 10A + Wave 11 Issue 128) */
-@keyframes agent-speed-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.6; transform: scale(0.84); }
-}
 .agent-speed-root { position: relative; display: inline-flex; align-items: center; }
 .agent-speed-pill {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
@@ -381,7 +377,7 @@
 .agent-speed-pill__icon { flex: none; color: var(--accent-cyan); }
 .agent-speed-pill.is-slowdown .agent-speed-pill__icon { color: var(--warn); }
 .agent-speed-pill__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--faint); }
-.agent-speed-pill__dot.is-active { background: var(--ok-solid); box-shadow: 0 0 0 2px var(--ok-glow); animation: agent-speed-pulse 1.8s ease-in-out infinite; }
+.agent-speed-pill__dot.is-active { background: var(--ok-solid); box-shadow: 0 0 0 2px var(--ok-glow); }
 .agent-speed-pill__dot.is-slowdown { background: var(--warn); }
 .agent-speed-popover {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 320px; max-width: calc(100vw - 24px);
@@ -476,7 +472,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .usage-segmented__btn, .usage-meter__fill, .usage-sort-btn, .usage-table__row--clickable, .agent-speed-pill, .usage-settings-chevron { transition: none; }
-  .agent-speed-pill__dot.is-active { animation: none; }
 }
 /* Round 10: designed usage error state (tokens only) */
 .usage-error-state {
