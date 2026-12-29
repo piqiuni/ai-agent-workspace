@@ -49,6 +49,9 @@ import {
 import {
   discoverRemoteAgySessions,
   readRemoteAgySessionTranscript,
+  recordRemoteAgySpeedEvent,
+  REMOTE_AGY_ACTIVE_POLL_MS,
+  REMOTE_AGY_IDLE_POLL_MS,
 } from "../sessions/remoteAgySessions.js";
 import { findLocalPaseoAgentForUnderlying } from "../sessions/localPaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../sessions/paseoMerge.js";
@@ -503,11 +506,15 @@ agyRouter.get(
       let closed = false;
       let timer: NodeJS.Timeout | null = null;
       let lastSig = JSON.stringify([initial.session, initial.turns.length, initial.turns.at(-1) ?? null]);
+      let lastRunning = initial.session.status === "running";
+      const recordSpeed = (snap: NonNullable<typeof initial>, isInitial: boolean): void =>
+        recordRemoteAgySpeedEvent({ userId: context.userId, hostId: context.host!.id, hostName: hostConfig.name, sessionId: `agy:${cid}`, snapshot: snap as unknown as { session: Record<string, unknown>; usage?: unknown }, isInitial });
       const send = (event: string, data: unknown): void => {
         if (closed || res.writableEnded || res.destroyed) return;
         nextId += 1;
         res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
+      recordSpeed(initial, true);
       send("meta", { session: initial.session });
       send("snapshot", { ...initial, provider: "agy" });
       const schedule = (): void => {
@@ -517,17 +524,14 @@ agyRouter.get(
             const snap = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
             if (closed) return;
             if (snap) {
+              lastRunning = snap.session.status === "running";
+              recordSpeed(snap, false);
               const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
-              if (sig !== lastSig) {
-                lastSig = sig;
-                send("snapshot", { ...snap, provider: "agy" });
-              }
+              if (sig !== lastSig) { lastSig = sig; send("snapshot", { ...snap, provider: "agy" }); }
             }
-          } catch {
-            /* transient SSH read failure; retry on next tick */
-          }
+          } catch { /* transient SSH read failure; retry on next tick */ }
           if (!closed) schedule();
-        }, 8_000);
+        }, lastRunning ? REMOTE_AGY_ACTIVE_POLL_MS : REMOTE_AGY_IDLE_POLL_MS);
       };
       req.on("close", () => {
         closed = true;

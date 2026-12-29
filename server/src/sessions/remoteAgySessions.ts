@@ -8,19 +8,24 @@ import {
 } from "../rpc/host-remote-exec.js";
 import { isPythonMissingResult, runRemotePython } from "../rpc/windowsSsh.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
+import { recordSpeedEvent } from "../usage/speedTracker.js";
 import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
 } from "./localAgyTranscript.js";
 import type { AgySummaryDbRow } from "./localSessionUtils.js";
+import type { SessionExternalActivityEvidence } from "./ownershipEvidence.js";
 import type { SessionReadResult, SessionSummary } from "./types.js";
 
 export const REMOTE_SSH_AGY_SOURCE = "agy-remote-ssh";
+export const REMOTE_AGY_ACTIVE_WINDOW_MS = 10_000;
+export const REMOTE_AGY_ACTIVE_POLL_MS = 3_000;
+export const REMOTE_AGY_IDLE_POLL_MS = 8_000;
 
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 const MAX_CONVERSATIONS = 200;
-const DISCOVERY_CACHE_TTL_MS = 20_000;
+const DISCOVERY_CACHE_TTL_MS = 10_000;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 18_000;
 const DEFAULT_TRANSCRIPT_TIMEOUT_MS = 25_000;
 const REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -44,12 +49,113 @@ export interface RemoteAgySessionSummary extends SessionSummary {
   canDirectResume: false;
 }
 
+interface RemoteAgyObservedState {
+  size: number;
+  mtimeMs: number;
+  lastGrowthAt: number | null;
+}
+
 const discoveryCache = new BoundedCache<string, { at: number; items: RemoteAgySessionSummary[] }>({
   maxEntries: 64,
+});
+const observedGrowthCache = new BoundedCache<string, RemoteAgyObservedState>({
+  maxEntries: 512,
 });
 
 export function clearRemoteAgyDiscoveryCache(): void {
   discoveryCache.clear();
+  observedGrowthCache.clear();
+}
+
+export function evaluateRemoteAgyRuntimeActivity(options: {
+  fileMtimeMs: number;
+  fileSize?: number;
+  hasOpenTurn: boolean;
+  serverNowMs?: number | null;
+  previous?: RemoteAgyObservedState | null;
+  now?: number;
+}): {
+  status: "running" | "idle";
+  liveOwner: "external" | null;
+  externalBusy: boolean;
+  externalActivity: SessionExternalActivityEvidence | null;
+  nextObserved: RemoteAgyObservedState;
+} {
+  const localNow = options.now ?? Date.now();
+  const refNow =
+    typeof options.serverNowMs === "number" && Number.isFinite(options.serverNowMs) && options.serverNowMs > 0
+      ? options.serverNowMs
+      : localNow;
+  const size = typeof options.fileSize === "number" && Number.isFinite(options.fileSize) && options.fileSize >= 0
+    ? options.fileSize
+    : 0;
+  const prev = options.previous ?? null;
+  const grew =
+    prev !== null &&
+    ((size > 0 && prev.size > 0 && size > prev.size) || options.fileMtimeMs > prev.mtimeMs);
+  const lastGrowthAt = grew ? localNow : (prev?.lastGrowthAt ?? null);
+  const recentGrowth =
+    lastGrowthAt !== null && localNow - lastGrowthAt >= 0 && localNow - lastGrowthAt < REMOTE_AGY_ACTIVE_WINDOW_MS;
+  const ageMs = refNow - options.fileMtimeMs;
+  const recentMtime = ageMs >= -5_000 && ageMs < REMOTE_AGY_ACTIVE_WINDOW_MS;
+  const isRunning = recentGrowth || (recentMtime && options.hasOpenTurn);
+  const nextObserved: RemoteAgyObservedState = {
+    size: size || (prev?.size ?? 0),
+    mtimeMs: options.fileMtimeMs,
+    lastGrowthAt,
+  };
+  if (isRunning) {
+    const observedAt = recentGrowth && lastGrowthAt !== null ? lastGrowthAt : localNow;
+    return {
+      status: "running",
+      liveOwner: "external",
+      externalBusy: true,
+      externalActivity: {
+        source: "agy-transcript",
+        observedAt,
+        expiresAt: observedAt + REMOTE_AGY_ACTIVE_WINDOW_MS,
+      },
+      nextObserved,
+    };
+  }
+  return {
+    status: "idle",
+    liveOwner: null,
+    externalBusy: false,
+    externalActivity: null,
+    nextObserved,
+  };
+}
+
+export function recordRemoteAgySpeedEvent(params: {
+  userId: string;
+  hostId: string;
+  hostName: string;
+  sessionId: string;
+  snapshot: { session: Record<string, unknown>; usage?: unknown };
+  isInitial: boolean;
+}): void {
+  const usage = params.snapshot.usage as Record<string, unknown> | null | undefined;
+  const sessionObj = params.snapshot.session;
+  const outputTokens = typeof usage?.outputTokens === "number" ? usage.outputTokens : null;
+  const totalTokens = typeof usage?.totalTokens === "number" ? usage.totalTokens : null;
+  const model =
+    (typeof usage?.model === "string" ? usage.model : null) ??
+    (typeof sessionObj.model === "string" ? sessionObj.model : null);
+  const isRunning = sessionObj.status === "running";
+  recordSpeedEvent({
+    userId: params.userId,
+    hostId: params.hostId,
+    hostName: params.hostName,
+    provider: "agy",
+    sessionId: params.sessionId,
+    model,
+    cumulativeOutputTokens: outputTokens,
+    cumulativeTotalTokens: totalTokens,
+    ...(params.isInitial ? { seedBaseline: true } : {}),
+    active: isRunning,
+    inOpenTurn: isRunning,
+  });
 }
 
 export const AGY_DECODE_URI_PY = String.raw`
@@ -71,15 +177,42 @@ def decode_uri(u):
 `;
 
 const REMOTE_AGY_DISCOVER_SCRIPT = String.raw`
-import json, os, re, sqlite3, sys, urllib.parse
+import json, os, re, sqlite3, sys, time, urllib.parse
 
-SWARM_RE = re.compile(r"\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b", re.I)
-SUBAGENT_MSG_RE = re.compile(r"\[Message\]\s+timestamp=\S+(?:\s+sender=\S+)?(?:\s+priority=\S+)?\s+content=", re.I)
-SUBAGENT_REM_RE = re.compile(r"<subagent_reminder\b", re.I)
-SUBAGENT_PROSE_RE = re.compile(r"\bYou are running as a subagent\b", re.I)
+MAX_SCAN_DIRS = 20000
+SWARM_ENVELOPE_RE = re.compile(r"^\s*(?:You have just started\.\s+Your assignment\s*\()?recorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b", re.I)
+SUBAGENT_MSG_RE = re.compile(r"^\s*\[Message\]\s+timestamp=\S+(?:\s+sender=\S+)?(?:\s+priority=\S+)?\s+content=", re.I)
+SUBAGENT_REM_RE = re.compile(r"^\s*<subagent_reminder\b", re.I)
+SUBAGENT_PROSE_RE = re.compile(r"^\s*You are running as a subagent\b", re.I)
 
 def is_truthy(val):
     return val in (1, True, "1") or str(val or "").lower() == "true"
+
+def extract_system_envelope(content):
+    s = content.strip()
+    lower = s.lower()
+    open_tag = "<system_message>"
+    close_tag = "</system_message>"
+    if lower.startswith("the following is a <system_message>"):
+        idx = lower.rfind(open_tag)
+    elif lower.startswith(open_tag):
+        idx = 0
+    else:
+        # Ignore embedded <SYSTEM_MESSAGE> blocks quoted inside ordinary prose.
+        return "" if open_tag in lower else s
+    if idx >= 0:
+        body_start = idx + len(open_tag)
+        close_idx = lower.find(close_tag, body_start)
+        return (s[body_start:close_idx] if close_idx >= 0 else s[body_start:]).strip()
+    return ""
+
+def has_structured_internal_meta(obj):
+    if is_truthy(obj.get("is_subagent")) or is_truthy(obj.get("internal")) or is_truthy(obj.get("is_internal")):
+        return True
+    for key in ("parent_conversation_id", "parentConversationId", "parent_id"):
+        if str(obj.get(key) or "").strip():
+            return True
+    return False
 
 def is_internal_transcript(fpath):
     has_sub = False
@@ -97,17 +230,64 @@ def is_internal_transcript(fpath):
                     obj = json.loads(s)
                 except Exception:
                     continue
+                if not isinstance(obj, dict):
+                    continue
+                if has_structured_internal_meta(obj):
+                    return True
                 src = str(obj.get("source") or "").upper()
                 typ = str(obj.get("type") or "").upper()
                 if src in ("USER_EXPLICIT", "USER") or typ == "USER_INPUT":
                     return False
+                if typ in ("PLANNER_RESPONSE", "ERROR_MESSAGE") or (typ == "GENERIC" and src == "MODEL"):
+                    break
                 if (src == "SYSTEM" or typ == "SYSTEM_MESSAGE") and isinstance(obj.get("content"), str):
-                    c = obj["content"]
-                    if SWARM_RE.search(c) or SUBAGENT_MSG_RE.search(c) or SUBAGENT_REM_RE.search(c) or SUBAGENT_PROSE_RE.search(c):
+                    envelope = extract_system_envelope(obj["content"])
+                    if envelope and (
+                        SWARM_ENVELOPE_RE.search(envelope)
+                        or SUBAGENT_MSG_RE.search(envelope)
+                        or SUBAGENT_REM_RE.search(envelope)
+                        or SUBAGENT_PROSE_RE.search(envelope)
+                    ):
                         has_sub = True
     except Exception:
         return False
     return has_sub
+
+def tail_has_open_turn(fpath, size):
+    try:
+        with open(fpath, "rb") as f:
+            if size > 16384:
+                f.seek(size - 16384)
+            data = f.read().decode("utf-8", errors="replace")
+        for line in reversed(data.splitlines()):
+            s = line.strip()
+            if not s or s[0] != "{":
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            status = str(obj.get("status") or "")
+            if re.search(r"active|running|pending|in_?progress", status, re.I):
+                return True
+            src = str(obj.get("source") or "").upper()
+            typ = str(obj.get("type") or "").upper()
+            if src in ("USER_EXPLICIT", "USER") or typ == "USER_INPUT":
+                return True
+            if typ == "PLANNER_RESPONSE":
+                tcs = obj.get("tool_calls")
+                has_tc = isinstance(tcs, list) and len(tcs) > 0
+                ans = obj.get("content") or obj.get("response")
+                has_ans = isinstance(ans, str) and len(ans.strip()) > 0
+                return has_tc or (not has_ans)
+            if typ == "GENERIC" and src == "MODEL":
+                return True
+            return False
+    except Exception:
+        return False
+    return False
 
 ${AGY_DECODE_URI_PY}
 limit = max(1, min(int(sys.argv[1] or "200"), 400))
@@ -169,12 +349,13 @@ if os.path.isfile(db_path):
 
 items = []
 seen = set()
+server_now_ms = int(time.time() * 1000)
 if os.path.isdir(brain):
     try:
         with os.scandir(brain) as it:
             dirs = []
             for idx, entry in enumerate(it):
-                if idx >= 4000:
+                if idx >= MAX_SCAN_DIRS:
                     break
                 if not entry.is_dir():
                     continue
@@ -190,22 +371,26 @@ if os.path.isdir(brain):
                 try:
                     st = os.stat(chosen)
                     mtime = int(st.st_mtime * 1000)
+                    fsize = int(st.st_size)
                 except OSError:
                     continue
                 m = meta.get(cid, {})
                 if m.get("parent") or m.get("internal"):
                     continue
                 seen.add(cid)
-                dirs.append((mtime, cid, m, chosen))
-            dirs.sort(reverse=True)
-            for mtime, cid, m, chosen in dirs:
+                dirs.append((mtime, fsize, cid, m, chosen))
+            dirs.sort(key=lambda row: row[0], reverse=True)
+            for mtime, fsize, cid, m, chosen in dirs:
                 if len(items) >= limit:
                     break
                 if is_internal_transcript(chosen):
                     continue
+                open_turn = tail_has_open_turn(chosen, fsize) if (server_now_ms - mtime) < 120000 else False
                 items.append({
                     "cid": cid,
                     "updatedAt": mtime,
+                    "size": fsize,
+                    "hasOpenTurn": open_turn,
                     "title": m.get("title") or ("AGY · " + cid[:8]),
                     "preview": m.get("preview") or None,
                     "cwd": m.get("cwd"),
@@ -214,11 +399,11 @@ if os.path.isdir(brain):
     except OSError:
         pass
 
-print(json.dumps({"sessions": items[:limit]}, ensure_ascii=False))
+print(json.dumps({"serverNowMs": server_now_ms, "sessions": items[:limit]}, ensure_ascii=False))
 `;
 
 const REMOTE_AGY_READ_SCRIPT = String.raw`
-import base64, json, os, re, sqlite3, sys, urllib.parse, zlib
+import base64, json, os, re, sqlite3, sys, time, urllib.parse, zlib
 ${AGY_DECODE_URI_PY}
 
 cid = sys.argv[1]
@@ -304,6 +489,7 @@ if os.path.isfile(db_path):
 
 print(json.dumps({
     "found": True,
+    "serverNowMs": int(time.time() * 1000),
     "mtimeMs": int(mtime * 1000),
     "size": size,
     "linesGz": b64,
@@ -350,7 +536,10 @@ export async function discoverRemoteAgySessions(
       }
       throw new Error(result.timedOut ? "Remote AGY discovery timed out" : result.stderr.trim() || "Remote AGY discovery failed");
     }
-    const parsed = JSON.parse(result.stdout || "{}") as { sessions?: Array<Record<string, unknown>> };
+    const parsed = JSON.parse(result.stdout || "{}") as {
+      serverNowMs?: number;
+      sessions?: Array<Record<string, unknown>>;
+    };
     const hostName = config.name || "ssh";
     baseItems = (parsed.sessions ?? [])
       .filter((row) => typeof row.cid === "string" && SAFE_ID_RE.test(row.cid))
@@ -360,6 +549,17 @@ export async function discoverRemoteAgySessions(
         const preview = typeof row.preview === "string" ? sanitizeUsageText(row.preview, 180) : null;
         const cwd = typeof row.cwd === "string" && row.cwd.trim() ? row.cwd.trim() : null;
         const updatedAt = typeof row.updatedAt === "number" ? row.updatedAt : null;
+        const fileSize = typeof row.size === "number" ? row.size : 0;
+        const obsKey = `${key}\0${cid}`;
+        const activity = evaluateRemoteAgyRuntimeActivity({
+          fileMtimeMs: updatedAt ?? 0,
+          fileSize,
+          hasOpenTurn: row.hasOpenTurn === true,
+          serverNowMs: typeof parsed.serverNowMs === "number" ? parsed.serverNowMs : null,
+          previous: observedGrowthCache.get(obsKey),
+          now,
+        });
+        if (updatedAt !== null) observedGrowthCache.set(obsKey, activity.nextObserved);
         return {
           id: `agy:${cid}`,
           conversationId: cid,
@@ -372,16 +572,17 @@ export async function discoverRemoteAgySessions(
           source: REMOTE_SSH_AGY_SOURCE,
           updatedAt,
           createdAt: updatedAt,
-          status: "idle" as const,
+          status: activity.status,
           model: null,
           reasoningEffort: null,
           preview,
-          liveOwner: null,
+          liveOwner: activity.liveOwner,
           ownership: "linked-readonly" as const,
           rolloutPath: null,
           archived: Boolean(row.archived),
           internal: false,
-          externalBusy: false,
+          externalBusy: activity.externalBusy,
+          externalActivity: activity.externalActivity,
           canDirectResume: false as const,
           modelProvider: hostName,
         };
@@ -438,6 +639,7 @@ export async function readRemoteAgySessionTranscript(
   }
   const payload = JSON.parse(result.stdout || "{}") as {
     found?: boolean;
+    serverNowMs?: number;
     mtimeMs?: number;
     size?: number;
     lines?: string[];
@@ -458,19 +660,41 @@ export async function readRemoteAgySessionTranscript(
   for (const line of lines) {
     applyLocalAgyTranscriptLine(state, line);
   }
+  const now = Date.now();
+  const fileMtimeMs = payload.mtimeMs ?? now;
+  const fileSize = payload.size ?? 0;
+  const obsKey = `${sshTargetKey(config)}\0${cid}`;
+  const activity = evaluateRemoteAgyRuntimeActivity({
+    fileMtimeMs,
+    fileSize,
+    hasOpenTurn: state.hasOpenTurn,
+    serverNowMs: typeof payload.serverNowMs === "number" ? payload.serverNowMs : null,
+    previous: observedGrowthCache.get(obsKey),
+    now,
+  });
+  observedGrowthCache.set(obsKey, activity.nextObserved);
   const read = buildLocalAgyReadResult(
     state,
-    { mtimeMs: payload.mtimeMs ?? Date.now(), size: payload.size ?? 0 },
-    { turns: options.turns ?? 80 },
+    { mtimeMs: fileMtimeMs, size: fileSize },
+    { turns: options.turns ?? 80, now },
   );
+  const turns = read.turns.map((turn, idx, arr) => {
+    if (idx !== arr.length - 1 || turn.status === "error") return turn;
+    if (activity.status === "running") return { ...turn, status: "running" };
+    return turn.status === "running" ? { ...turn, status: "completed" } : turn;
+  });
   return {
     ...read,
+    turns,
+    version: `${fileMtimeMs}:${fileSize}:${activity.status}:${activity.externalBusy ? "ext" : "int"}`,
     session: {
       ...read.session,
       source: REMOTE_SSH_AGY_SOURCE,
       ownership: "linked-readonly",
-      externalBusy: false,
-      status: "idle",
+      externalBusy: activity.externalBusy,
+      externalActivity: activity.externalActivity,
+      liveOwner: activity.liveOwner,
+      status: activity.status,
       cwd: read.session.cwd || payload.dbMeta?.cwd || null,
     },
   };

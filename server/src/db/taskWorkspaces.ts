@@ -10,6 +10,13 @@ export interface TaskWorkspaceSessionRow {
   provider: ProviderId; sortOrder: number; addedAt: number;
 }
 
+/**
+ * Subtask (task workspace) row.
+ *
+ * Data model invariant: each subtask maps 1:1 to at most one Git worktree
+ * (`branchName` + `worktreePath`). Users needing multiple concurrent worktrees
+ * should create separate subtasks rather than binding multiple worktrees here.
+ */
 export interface TaskWorkspaceRow {
   id: string; userId: string; hostId: string; projectCwd: string; title: string;
   branchName: string | null; worktreePath: string | null; tags: string[];

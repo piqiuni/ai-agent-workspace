@@ -27,9 +27,15 @@ import {
   LocalPaseoSessionError,
   readLocalPaseoSessionTranscript,
 } from "../../sessions/localPaseoSessions.js";
+import { readRemotePaseoSessionTranscript } from "../../sessions/remotePaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../../sessions/localAgyTail.js";
-import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions.js";
+import {
+  readRemoteAgySessionTranscript,
+  recordRemoteAgySpeedEvent,
+  REMOTE_AGY_ACTIVE_POLL_MS,
+  REMOTE_AGY_IDLE_POLL_MS,
+} from "../../sessions/remoteAgySessions.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -135,7 +141,7 @@ function startReadOnlyTranscriptStream(
   req: Request,
   res: Response,
   loadSnapshot: () => Promise<{ session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }>,
-  pollIntervalMs: number,
+  pollIntervalMs: number | ((snap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }) => number),
   formatError: (error: unknown) => string,
   onSnapshot?: (snap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }, isInitial: boolean) => void,
 ): void {
@@ -148,6 +154,7 @@ function startReadOnlyTranscriptStream(
   let closed = false;
   let timer: NodeJS.Timeout | null = null;
   let lastSig = "";
+  let lastSnap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown } | null = null;
   const sendEvent = (event: string, data: unknown): void => {
     if (closed || res.writableEnded || res.destroyed) return;
     nextId += 1;
@@ -162,6 +169,7 @@ function startReadOnlyTranscriptStream(
     try {
       const snap = await loadSnapshot();
       if (closed) return false;
+      lastSnap = snap;
       onSnapshot?.(snap, isInitial);
       const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
       if (isInitial) {
@@ -185,6 +193,11 @@ function startReadOnlyTranscriptStream(
     }
   };
 
+  const nextDelay = (): number =>
+    typeof pollIntervalMs === "function"
+      ? (lastSnap ? pollIntervalMs(lastSnap) : REMOTE_AGY_IDLE_POLL_MS)
+      : pollIntervalMs;
+
   void emitOnce(true).then((ok) => {
     if (!ok || closed) return;
     const schedule = (): void => {
@@ -192,7 +205,7 @@ function startReadOnlyTranscriptStream(
         if (closed) return;
         await emitOnce(false);
         if (!closed) schedule();
-      }, pollIntervalMs);
+      }, nextDelay());
     };
     schedule();
   });
@@ -206,6 +219,24 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   const threadId = String(req.params.sid);
 
   if (isPaseoSessionId(threadId)) {
+    if (context.host.config.kind === "ssh") {
+      const hostConfig = context.host.config;
+      startReadOnlyTranscriptStream(
+        req,
+        res,
+        async () => {
+          const result = await readRemotePaseoSessionTranscript(hostConfig, threadId, { turns: 80 });
+          if (!result) throw new LocalPaseoSessionError("Paseo session not found", 404, "not_found");
+          return result as unknown as { session: Record<string, unknown>; turns: unknown[] };
+        },
+        (snap) => (snap.session.status === "running" ? 4_000 : REMOTE_AGY_IDLE_POLL_MS),
+        (error) =>
+          error instanceof LocalPaseoSessionError
+            ? error.message
+            : (error as Error).message || "could not read remote Paseo session transcript",
+      );
+      return;
+    }
     if (context.host.config.kind !== "local") {
       res.status(404).json({ error: "Paseo session not found", code: "not_found" });
       return;
@@ -369,27 +400,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
           turns: unknown[];
         };
       },
-      8_000,
+      (snap) =>
+        snap.session.status === "running" ? REMOTE_AGY_ACTIVE_POLL_MS : REMOTE_AGY_IDLE_POLL_MS,
       (error) => (error as Error).message || "could not read remote AGY session transcript",
       (snap, isInitial) => {
-        const usage = snap.usage as Record<string, unknown> | null | undefined;
-        const sessionObj = snap.session;
-        const outputTokens = typeof usage?.outputTokens === "number" ? usage.outputTokens : null;
-        const totalTokens = typeof usage?.totalTokens === "number" ? usage.totalTokens : null;
-        const model =
-          (typeof usage?.model === "string" ? usage.model : null) ??
-          (typeof sessionObj.model === "string" ? sessionObj.model : null);
-        recordSpeedEvent({
+        recordRemoteAgySpeedEvent({
           userId: user.id,
           hostId,
           hostName: hostConfig.name,
-          provider: "agy",
           sessionId: threadId,
-          model,
-          cumulativeOutputTokens: outputTokens,
-          cumulativeTotalTokens: totalTokens,
-          ...(isInitial ? { seedBaseline: true } : {}),
-          active: sessionObj.status === "running",
+          snapshot: snap,
+          isInitial,
         });
       },
     );

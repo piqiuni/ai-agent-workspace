@@ -395,6 +395,11 @@
 .agent-speed-spark__svg { width: 100%; height: 32px; display: block; }
 .agent-speed-spark__bar { fill: var(--meter-track); }
 .agent-speed-spark__bar.is-lit { fill: var(--accent-cyan); }
+.agent-speed-spark__line { stroke: var(--accent-cyan); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.agent-speed-spark__area { pointer-events: none; }
+.agent-speed-spark__dot { fill: var(--faint); stroke: var(--surface-recessed); stroke-width: 1.25; }
+.agent-speed-spark__dot.is-lit { fill: var(--accent-cyan); }
+.agent-speed-spark__hit { fill: transparent; }
 .agent-speed-section { display: flex; flex-direction: column; gap: 4px; }
 .agent-speed-section__title { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .agent-speed-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
