@@ -571,7 +571,8 @@ pub fn send_test_notification(app: AppHandle) -> NotificationTestResult {
             NotificationTestResult { ok: true, error: None }
         }
         Err(error) => {
-            let message = bounded_text(&error.to_string(), 300);
+            let raw = bounded_text(&error.to_string(), 300);
+            let message = if raw.trim().is_empty() { "notification_send_failed".to_string() } else { raw };
             state.set_last_error(Some(message.clone()));
             NotificationTestResult {
                 ok: false,

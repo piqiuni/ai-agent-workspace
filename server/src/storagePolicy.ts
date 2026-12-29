@@ -8,7 +8,7 @@ import {
 } from "./deviceStoragePaths.js";
 
 export type StoragePolicyAgent = "codex" | "claude" | "agy";
-export type StoragePolicyAction = "archive";
+export type StoragePolicyAction = "archive" | "delete-archived" | "delete-brain-artifacts";
 
 export interface StorageRetentionPolicy {
   agent: StoragePolicyAgent;
@@ -49,9 +49,13 @@ export interface StoragePolicyPreview {
 export interface StoragePolicyExecuteResult {
   hostId: string;
   agent: StoragePolicyAgent;
+  action: StoragePolicyAction;
   archivedFiles: number;
   archivedBytes: number;
+  deletedFiles: number;
+  deletedBytes: number;
   skippedActive: number;
+  skippedProtected: number;
   archiveDir: string | null;
   warnings: string[];
 }
@@ -68,6 +72,43 @@ const MAX_PREVIEW_FILES = 200;
 const RECENT_GUARD_MS = 15 * 60_000;
 const MAX_RETAIN_DAYS = 3_650;
 const MAX_HISTORY = 100_000;
+
+const NON_CRITICAL_BRAIN_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|tmp|log|cache|bak)$/i;
+
+/** Strictly protect credential files, private keys, tokens, and SQLite databases. */
+export function isStrictlyProtectedStorageFile(filePath: string): boolean {
+  const base = path.basename(filePath).toLowerCase();
+  if (
+    base === "auth.json" ||
+    base === "credentials.json" ||
+    base === ".credentials.json" ||
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base === "config.json" ||
+    base === "config.toml" ||
+    base === "settings.json" ||
+    base === "id_rsa" ||
+    base === "id_ed25519" ||
+    base === "known_hosts"
+  ) {
+    return true;
+  }
+  if (/\.(db|sqlite|sqlite3)(-wal|-shm|-journal)?$/i.test(base)) return true;
+  if (/\.(pem|key|p12|pfx|crt|cer|keystore)$/i.test(base)) return true;
+  if (/(^|[._-])(secret|token|credential|auth|apikey|api_key)([._-]|$)/i.test(base)) return true;
+  return false;
+}
+
+function isNonCriticalBrainArtifact(relativePath: string): boolean {
+  const norm = relativePath.replace(/\\/g, "/").toLowerCase();
+  if (norm.includes("/.system_generated/") || norm.startsWith(".system_generated/")) return false;
+  if (norm.includes("/logs/") && norm.endsWith(".jsonl")) return false;
+  if (/transcript/i.test(norm)) return false;
+  if (isStrictlyProtectedStorageFile(norm)) return false;
+  if (norm.endsWith(".md") || norm.endsWith(".markdown")) return false;
+  if (norm.includes("/scratch/") || norm.startsWith("scratch/")) return true;
+  return NON_CRITICAL_BRAIN_EXT_RE.test(norm);
+}
 
 interface PolicyFile {
   absolutePath: string;
@@ -115,18 +156,22 @@ export function parseStorageRetentionPolicy(raw: unknown): StorageRetentionPolic
       "Policy agent must be codex, claude, or agy",
     );
   }
-  if (raw.action !== "archive") {
+  if (
+    raw.action !== "archive" &&
+    raw.action !== "delete-archived" &&
+    raw.action !== "delete-brain-artifacts"
+  ) {
     throw new StoragePolicyError(
       400,
       "unsupported_action",
-      "Only non-destructive archive is supported for provider history",
+      "Policy action must be archive, delete-archived, or delete-brain-artifacts",
     );
   }
   return {
     agent: raw.agent,
     retainDays: boundedInteger(raw.retainDays, "retainDays", 0, MAX_RETAIN_DAYS),
     maxHistory: boundedInteger(raw.maxHistory, "maxHistory", 0, MAX_HISTORY),
-    action: "archive",
+    action: raw.action,
   };
 }
 
@@ -161,11 +206,46 @@ function sessionIdFromFile(agent: StoragePolicyAgent, filePath: string): string 
   return base || null;
 }
 
+function resolvePolicyRoot(
+  host: HostRow,
+  policy: StorageRetentionPolicy,
+  overrides?: StorageScanOverrides,
+): { root: string | null; homeDir: string } {
+  const paths = resolveLocalStoragePaths(overrides);
+  if (policy.action === "delete-archived") {
+    const baseDataDir = overrides?.dataDir ?? env.dataDir;
+    const candidate = path.join(baseDataDir, "storage-archive", host.id, policy.agent);
+    try {
+      return {
+        root: fs.statSync(candidate).isDirectory() ? candidate : null,
+        homeDir: baseDataDir,
+      };
+    } catch {
+      return { root: null, homeDir: baseDataDir };
+    }
+  }
+  if (policy.action === "delete-brain-artifacts") {
+    if (policy.agent !== "agy") return { root: null, homeDir: paths.homeDir };
+    const candidates = paths.roots.agy.map((root) => path.join(root, "brain"));
+    const existing = candidates.filter((candidate) => {
+      try {
+        return fs.statSync(candidate).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    return { root: existing[0] ?? null, homeDir: paths.homeDir };
+  }
+  return historyRoot(policy.agent, overrides);
+}
+
 function scanHistoryFiles(
   agent: StoragePolicyAgent,
   root: string,
-): PolicyFile[] {
+  action: StoragePolicyAction = "archive",
+): { files: PolicyFile[]; skippedProtected: number } {
   const files: PolicyFile[] = [];
+  let skippedProtected = 0;
   let visited = 0;
   const walk = (dir: string): void => {
     if (visited >= MAX_SCAN_FILES) return;
@@ -184,7 +264,12 @@ function scanHistoryFiles(
         walk(absolute);
         continue;
       }
-      if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".jsonl")) continue;
+      if (!entry.isFile()) continue;
+      if (action === "archive" && !entry.name.toLowerCase().endsWith(".jsonl")) continue;
+      if (isStrictlyProtectedStorageFile(entry.name)) {
+        skippedProtected += 1;
+        continue;
+      }
       try {
         const realRoot = fs.realpathSync(root);
         const realFile = fs.realpathSync(absolute);
@@ -197,12 +282,17 @@ function scanHistoryFiles(
         ) {
           continue;
         }
+        const relPosix = relative.replace(/\\/g, "/");
+        if (action === "delete-brain-artifacts" && !isNonCriticalBrainArtifact(relPosix)) {
+          skippedProtected += 1;
+          continue;
+        }
         const stat = fs.lstatSync(realFile);
         if (!stat.isFile() || stat.isSymbolicLink()) continue;
         files.push({
           absolutePath: realFile,
-          relativePath: relative.replace(/\\/g, "/"),
-          sessionId: sessionIdFromFile(agent, realFile),
+          relativePath: relPosix,
+          sessionId: action === "archive" ? sessionIdFromFile(agent, realFile) : null,
           bytes: stat.size,
           modifiedAt: Math.round(stat.mtimeMs),
         });
@@ -212,7 +302,7 @@ function scanHistoryFiles(
     }
   };
   walk(root);
-  return files;
+  return { files, skippedProtected };
 }
 
 function partitionFiles(
@@ -307,20 +397,39 @@ export function previewStoragePolicy(
   if (host.config.kind !== "local") {
     return unsupportedPreview(host, policy, "platform_unsupported");
   }
-  if (policy.agent === "agy") {
+  if (policy.action === "archive" && policy.agent === "agy") {
     return unsupportedPreview(host, policy, "native_compaction_unsupported");
   }
-  const now = options.now ?? Date.now();
-  const { root, homeDir } = historyRoot(policy.agent, options.overrides);
-  if (!root) {
-    return unsupportedPreview(host, policy, "history_not_found");
+  if (policy.action === "delete-brain-artifacts" && policy.agent !== "agy") {
+    return unsupportedPreview(host, policy, "brain_artifacts_agy_only");
   }
-  const files = scanHistoryFiles(policy.agent, root);
+  const now = options.now ?? Date.now();
+  const { root, homeDir } = resolvePolicyRoot(host, policy, options.overrides);
+  if (!root) {
+    return unsupportedPreview(
+      host,
+      policy,
+      policy.action === "delete-archived"
+        ? "archive_not_found"
+        : policy.action === "delete-brain-artifacts"
+          ? "brain_not_found"
+          : "history_not_found",
+    );
+  }
+  const scanned = scanHistoryFiles(policy.agent, root, policy.action);
+  const files = scanned.files;
   const active = normalizeActiveIds(options.activeSessionIds ?? []);
   const result = partitionFiles(files, policy, active, now);
   const totalBytes = files.reduce((acc, file) => acc + file.bytes, 0);
   const keepBytes = result.keep.reduce((acc, file) => acc + file.bytes, 0);
   const archiveBytes = result.archive.reduce((acc, file) => acc + file.bytes, 0);
+  const displayRoot = root.startsWith(homeDir)
+    ? `${policy.action === "delete-archived" ? "~data" : "~"}${root.slice(homeDir.length).replace(/\\/g, "/")}`
+    : root.replace(/\\/g, "/");
+  const warnings: string[] = [];
+  if (files.length >= MAX_SCAN_FILES) warnings.push("scan_limit_reached");
+  if (result.excludedRecent > 0) warnings.push("recent_files_excluded");
+  if (scanned.skippedProtected > 0) warnings.push("protected_files_skipped");
   return {
     hostId: host.id,
     agent: policy.agent,
@@ -330,9 +439,7 @@ export function previewStoragePolicy(
     retainDays: policy.retainDays,
     maxHistory: policy.maxHistory,
     scannedAt: now,
-    root: root.startsWith(homeDir)
-      ? `~${root.slice(homeDir.length).replace(/\\/g, "/")}`
-      : root.replace(/\\/g, "/"),
+    root: displayRoot,
     totalFiles: files.length,
     totalBytes,
     keepFiles: result.keep.length,
@@ -347,12 +454,7 @@ export function previewStoragePolicy(
       modifiedAt: file.modifiedAt,
       sessionId: file.sessionId,
     })),
-    warnings:
-      files.length >= MAX_SCAN_FILES
-        ? ["scan_limit_reached"]
-        : result.excludedRecent > 0
-          ? ["recent_files_excluded"]
-          : [],
+    warnings,
   };
 }
 
@@ -374,6 +476,7 @@ export function executeStoragePolicy(
   rawPolicy: unknown,
   options: {
     confirmed?: boolean;
+    doubleConfirmed?: boolean;
     now?: number;
     overrides?: StorageScanOverrides;
     activeSessionIds?: readonly string[];
@@ -386,6 +489,16 @@ export function executeStoragePolicy(
       "Storage policy execution requires explicit confirmation",
     );
   }
+  const policy = parseStorageRetentionPolicy(rawPolicy);
+  const isDestructive =
+    policy.action === "delete-archived" || policy.action === "delete-brain-artifacts";
+  if (isDestructive && options.doubleConfirmed !== true) {
+    throw new StoragePolicyError(
+      400,
+      "double_confirmation_required",
+      "Permanent retention cleanup requires explicit double confirmation",
+    );
+  }
   const preview = previewStoragePolicy(host, rawPolicy, options);
   if (!preview.supported) {
     throw new StoragePolicyError(
@@ -394,29 +507,34 @@ export function executeStoragePolicy(
       "Storage policy is not supported for this Host or history layout",
     );
   }
-  const policy = parseStorageRetentionPolicy(rawPolicy);
   const now = options.now ?? Date.now();
-  const { root } = historyRoot(policy.agent, options.overrides);
+  const { root } = resolvePolicyRoot(host, policy, options.overrides);
   if (!root) {
-    throw new StoragePolicyError(409, "history_not_found", "Provider history directory was not found");
+    throw new StoragePolicyError(409, "history_not_found", "Target storage directory was not found");
   }
-  const files = scanHistoryFiles(policy.agent, root);
+  const scanned = scanHistoryFiles(policy.agent, root, policy.action);
   const active = normalizeActiveIds(options.activeSessionIds ?? []);
-  const selected = partitionFiles(files, policy, active, now).archive;
+  const selected = partitionFiles(scanned.files, policy, active, now).archive;
+  const baseDataDir = options.overrides?.dataDir ?? env.dataDir;
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
-  const archiveDir = path.join(
-    env.dataDir,
-    "storage-archive",
-    host.id,
-    policy.agent,
-    stamp,
-  );
+  const archiveDir = path.join(baseDataDir, "storage-archive", host.id, policy.agent, stamp);
   let archivedFiles = 0;
   let archivedBytes = 0;
+  let deletedFiles = 0;
+  let deletedBytes = 0;
   let skippedActive = 0;
+  let skippedProtected = scanned.skippedProtected;
   const warnings: string[] = [];
   for (const file of selected) {
-    const absolute = path.join(root, file.relativePath);
+    if (isStrictlyProtectedStorageFile(file.relativePath)) {
+      skippedProtected += 1;
+      continue;
+    }
+    if (policy.action === "delete-brain-artifacts" && !isNonCriticalBrainArtifact(file.relativePath)) {
+      skippedProtected += 1;
+      continue;
+    }
+    const absolute = safeArchiveTarget(root, file.relativePath);
     try {
       const stat = fs.lstatSync(absolute);
       if (!stat.isFile() || stat.isSymbolicLink()) {
@@ -427,30 +545,41 @@ export function executeStoragePolicy(
         skippedActive += 1;
         continue;
       }
-      const target = safeArchiveTarget(archiveDir, file.relativePath);
-      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-      try {
-        fs.renameSync(absolute, target);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-        fs.copyFileSync(absolute, target);
+      if (isDestructive) {
         fs.unlinkSync(absolute);
+        deletedFiles += 1;
+        deletedBytes += stat.size;
+      } else {
+        const target = safeArchiveTarget(archiveDir, file.relativePath);
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        try {
+          fs.renameSync(absolute, target);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+          fs.copyFileSync(absolute, target);
+          fs.unlinkSync(absolute);
+        }
+        archivedFiles += 1;
+        archivedBytes += stat.size;
       }
-      archivedFiles += 1;
-      archivedBytes += stat.size;
     } catch {
-      warnings.push("move_failed");
+      warnings.push(isDestructive ? "delete_failed" : "move_failed");
     }
   }
   return {
     hostId: host.id,
     agent: policy.agent,
+    action: policy.action,
     archivedFiles,
     archivedBytes,
+    deletedFiles,
+    deletedBytes,
     skippedActive,
-    archiveDir: archiveDir.startsWith(env.dataDir)
-      ? `~data/storage-archive/${path.relative(env.dataDir, archiveDir).replace(/\\/g, "/")}`
-      : null,
+    skippedProtected,
+    archiveDir:
+      !isDestructive && archiveDir.startsWith(baseDataDir)
+        ? `~data/storage-archive/${path.relative(baseDataDir, archiveDir).replace(/\\/g, "/")}`
+        : null,
     warnings: [...new Set(warnings)],
   };
 }

@@ -34,9 +34,14 @@ export const storageApi = {
   executeHostStoragePolicy: (
     hostId: string,
     policy: StorageRetentionPolicy,
+    options?: { doubleConfirmed?: boolean },
   ): Promise<StoragePolicyExecuteResponse> =>
     request(`/hosts/${encodeURIComponent(hostId)}/storage/policy/execute`, {
       method: 'POST',
-      body: JSON.stringify({ policy, confirmed: true }),
+      body: JSON.stringify({
+        policy,
+        confirmed: true,
+        ...(options?.doubleConfirmed ? { doubleConfirmed: true } : {}),
+      }),
     }),
 };

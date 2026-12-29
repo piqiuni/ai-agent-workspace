@@ -56,12 +56,13 @@ export interface DeviceStorageCleanupResponse {
 }
 
 export type StoragePolicyAgent = 'codex' | 'claude' | 'agy';
+export type StoragePolicyAction = 'archive' | 'delete-archived' | 'delete-brain-artifacts';
 
 export interface StorageRetentionPolicy {
   agent: StoragePolicyAgent;
   retainDays: number;
   maxHistory: number;
-  action: 'archive';
+  action: StoragePolicyAction;
 }
 
 export interface StoragePolicyFilePreview {
@@ -76,7 +77,7 @@ export interface StoragePolicyPreview {
   agent: StoragePolicyAgent;
   supported: boolean;
   reason: string | null;
-  action: 'archive';
+  action: StoragePolicyAction;
   retainDays: number;
   maxHistory: number;
   scannedAt: number;
@@ -96,9 +97,13 @@ export interface StoragePolicyPreview {
 export interface StoragePolicyExecuteResponse {
   hostId: string;
   agent: StoragePolicyAgent;
+  action: StoragePolicyAction;
   archivedFiles: number;
   archivedBytes: number;
+  deletedFiles: number;
+  deletedBytes: number;
   skippedActive: number;
+  skippedProtected: number;
   archiveDir: string | null;
   warnings: string[];
   report: DeviceStorageReport;
