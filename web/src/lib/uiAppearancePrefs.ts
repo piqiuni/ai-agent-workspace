@@ -214,7 +214,7 @@ export function applyAppearanceStudioPrefs(
 
   const radii = CORNER_RADIUS_MAP[prefs.cornerRadius];
   if (prefs.chatWidth === 'standard') {
-    root.style.removeProperty('--chat-max-width');
+    removeRootProp(root, '--chat-max-width');
   } else {
     root.style.setProperty('--chat-max-width', CHAT_WIDTH_MAP[prefs.chatWidth]);
   }

@@ -85,6 +85,7 @@ test('#191 uiAppearancePrefs applies DOM datasets, CSS variables, and migrates u
       dataset,
       style: {
         setProperty: (k: string, v: string) => styleProps.set(k, v),
+        removeProperty: (k: string) => styleProps.delete(k),
       },
     },
   };
@@ -119,7 +120,8 @@ test('#191 uiAppearancePrefs applies DOM datasets, CSS variables, and migrates u
     const reset = resetAppearanceStudioPrefs();
     assert.deepEqual(reset, DEFAULT_APPEARANCE_STUDIO_PREFS);
     assert.equal(dataset.accent, undefined);
-    assert.equal(styleProps.get('--chat-max-width'), '880px');
+    assert.equal(dataset.chatWidth, undefined);
+    assert.equal(styleProps.get('--chat-max-width'), undefined);
     assert.equal(styleProps.get('--rail-row-indent'), '8px');
   } finally {
     if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
