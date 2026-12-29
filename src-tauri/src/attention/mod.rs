@@ -22,7 +22,7 @@ use crate::notifications::{
     select_fresh_intents,
 };
 
-use cookie::{CookieRead, JsonRead, gateway_address, get_json, read_session_cookie};
+use cookie::{CookieRead, JsonRead, KeepAliveClient, gateway_address, read_session_cookie};
 use memory::MonitorMemory;
 use snapshot::{
     actionable_request_keys, completion_keys, completion_sources, failure_keys, online_host_ids,
@@ -329,8 +329,10 @@ pub fn start_monitor(app: &AppHandle) {
             return;
         }
         let mut memory = MonitorMemory::new();
+        let mut client = KeepAliveClient::new();
+        let mut cached_cookie: Option<String> = None;
         while !thread_stop.load(Ordering::Acquire) {
-            poll_once(&worker, &mut memory, &thread_stop);
+            poll_once(&worker, &mut memory, &mut client, &mut cached_cookie, &thread_stop);
             if wait_for_monitor(&thread_stop, POLL_INTERVAL) {
                 break;
             }
@@ -348,7 +350,13 @@ pub fn stop_monitor(app: &AppHandle) {
     }
 }
 
-fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
+fn poll_once(
+    app: &AppHandle,
+    memory: &mut MonitorMemory,
+    client: &mut KeepAliveClient,
+    cached_cookie: &mut Option<String>,
+    stop: &AtomicBool,
+) {
     let state = app.state::<AttentionState>();
     let ack_version = state.completion_ack_version();
     memory.apply_completion_ack(ack_version);
@@ -357,13 +365,22 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
     if stop.load(Ordering::Acquire) {
         return;
     }
-    let cookie = match read_session_cookie(app) {
-        CookieRead::Found(cookie) => cookie,
-        CookieRead::Missing => {
-            clear_attention(app, memory, muted);
-            return;
+    let cookie = if let Some(existing) = cached_cookie.clone() {
+        existing
+    } else {
+        match read_session_cookie(app) {
+            CookieRead::Found(cookie) => {
+                *cached_cookie = Some(cookie.clone());
+                cookie
+            }
+            CookieRead::Missing => {
+                *cached_cookie = None;
+                client.reset();
+                clear_attention(app, memory, muted);
+                return;
+            }
+            CookieRead::Unavailable => return,
         }
-        CookieRead::Unavailable => return,
     };
 
     let Some(address) = gateway_address(app) else {
@@ -372,9 +389,11 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
 
     // Unreadable snapshot: keep the previous tray state instead of presenting
     // an unobserved zero.
-    let hosts = match get_json(address, "/api/hosts", &cookie) {
+    let hosts = match client.get_json(address, "/api/hosts", &cookie) {
         JsonRead::Ok(value) => value,
         JsonRead::Unauthorized => {
+            *cached_cookie = None;
+            client.reset();
             clear_attention(app, memory, muted);
             return;
         }
@@ -389,7 +408,7 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
         if stop.load(Ordering::Acquire) {
             return;
         }
-        match get_json(address, &requests_path(&host_id), &cookie) {
+        match client.get_json(address, &requests_path(&host_id), &cookie) {
             JsonRead::Ok(requests) => {
                 approval_keys.extend(actionable_request_keys(&requests, &host_id));
                 let host_name = host_names.get(&host_id).cloned().unwrap_or_default();
@@ -398,6 +417,8 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
                 );
             }
             JsonRead::Unauthorized => {
+                *cached_cookie = None;
+                client.reset();
                 clear_attention(app, memory, muted);
                 return;
             }
@@ -410,12 +431,14 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
     let new_approvals = memory.observe_approvals_detailed(approval_keys);
 
     let (new_failures, failure_intents) =
-        match get_json(address, "/api/sessions/failures?limit=50", &cookie) {
+        match client.get_json(address, "/api/sessions/failures?limit=50", &cookie) {
         JsonRead::Ok(value) => (
             memory.observe_failures_detailed(failure_keys(&value)),
             failure_intents(&value, now),
         ),
         JsonRead::Unauthorized => {
+            *cached_cookie = None;
+            client.reset();
             clear_attention(app, memory, muted);
             return;
         }
@@ -426,7 +449,7 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
     };
 
     let (new_completions, completion_intents) =
-        match get_json(address, "/api/sessions/activity?limit=50", &cookie) {
+        match client.get_json(address, "/api/sessions/activity?limit=50", &cookie) {
         JsonRead::Ok(value) => {
             memory.observe_running(running_count(&value));
             (
@@ -438,6 +461,8 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
             )
         }
         JsonRead::Unauthorized => {
+            *cached_cookie = None;
+            client.reset();
             clear_attention(app, memory, muted);
             return;
         }

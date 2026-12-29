@@ -424,6 +424,13 @@ export async function createOrAttach(
   }
 }
 
+export function hasActiveCodexTerminalsForHost(hostId: string): boolean {
+  for (const session of sessions.values()) {
+    if (session.host.id === hostId) return true;
+  }
+  return false;
+}
+
 export function findSession(
   userId: string,
   hostId: string,

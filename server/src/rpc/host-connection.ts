@@ -13,7 +13,7 @@ import {
   type HostRow,
 } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
-import { classifyHostError, redactAbsolutePaths, type HostErrorKind } from "../probe.js";
+import { classifyHostError, redactAbsolutePaths } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
 import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
@@ -54,55 +54,12 @@ import {
   type ObservedReplayResult,
 } from "./host-observed-replay.js";
 
-export {
-  managedCodexAppServerPort,
-  runRemote,
-  runRemoteAsync,
-  runRemoteInput,
-  type RemoteAsyncLimits,
-  type RemoteAsyncResult,
-} from "./host-remote-exec.js";
-export {
-  MANAGED_REMOTE_CLEANUP_BUDGET_MS,
-  type HostConnectionRuntime,
-  type ManagedRemoteCleanup,
-} from "./host-managed-process.js";
-export {
-  MAX_OBSERVED_REPLAY_EVENTS,
-  type ObservedReplayEntry,
-  type ObservedReplayResetReason,
-  type ObservedReplayResult,
-  type ObservedReplayStatus,
-} from "./host-observed-replay.js";
+export { managedCodexAppServerPort, runRemote, runRemoteAsync, runRemoteInput, type RemoteAsyncLimits, type RemoteAsyncResult } from "./host-remote-exec.js";
+export { MANAGED_REMOTE_CLEANUP_BUDGET_MS, type HostConnectionRuntime, type ManagedRemoteCleanup } from "./host-managed-process.js";
+export { MAX_OBSERVED_REPLAY_EVENTS, type ObservedReplayEntry, type ObservedReplayResetReason, type ObservedReplayResult, type ObservedReplayStatus } from "./host-observed-replay.js";
 
-export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
-
-export interface HostState {
-  status: HostStatus;
-  lastSeenAt: number | null;
-  lastAttemptAt: number | null;
-  lastErrorAt: number | null;
-  errorKind: HostErrorKind | null;
-  error: string | null;
-  serverVersion: string | null;
-  codexHome: string | null;
-}
-
-export type HostEvent = Notification | ServerRequest;
-
-/**
- * Transport-level result of answering a pending server request. `accepted`
- * means the frame was written to the live transport, not that the Provider
- * executed or confirmed the requested action.
- */
-export type RequestResponseOutcome = "accepted" | "stale" | "outcome_unknown";
-
-export interface PendingRequest extends ServerRequest {
-  id: string;
-  hostId: string;
-  userId: string;
-  at: number;
-}
+import type { HostEvent, HostState, HostStatus, PendingRequest, RequestResponseOutcome } from "./host-connection-types.js";
+export type { HostEvent, HostState, HostStatus, PendingRequest, RequestResponseOutcome };
 
 const INIT_TIMEOUT_MS = Number(process.env.CODEX_HUB_INIT_TIMEOUT_MS || 25_000);
 
@@ -138,6 +95,7 @@ export class HostConnection {
     nativeId: ServerRequest["id"];
     transport: Transport;
   }>();
+  private activeTurnKeys = new Set<string>();
   private connecting: Promise<void> | null = null;
   private disposed = false;
   private lastUsedAt = Date.now();
@@ -393,6 +351,7 @@ export class HostConnection {
     if (this.transport === transport) {
       this.transport = null;
       this.activeConnectionEpoch = null;
+      this.activeTurnKeys.clear();
     }
     if (epochToRevoke) {
       this.revokeCapabilityEvidence(epochToRevoke);
@@ -404,6 +363,7 @@ export class HostConnection {
 
   private receiveRequest(transport: Transport, native: ServerRequest): void {
     if (this.transport !== transport || transport.closed) return;
+    this.lastUsedAt = Date.now();
     const prior = [...this.pendingRequests.values()].find((entry) => entry.nativeId === native.id);
     if (prior) this.invalidateRequest(prior.request);
     const request: PendingRequest = {
@@ -419,6 +379,7 @@ export class HostConnection {
 
   private receiveNotification(transport: Transport, notification: Notification): void {
     if (this.transport !== transport || transport.closed) return;
+    this.lastUsedAt = Date.now();
     try {
       const failure = terminalTurnFailureFromNotification(notification);
       if (failure) {
@@ -447,6 +408,9 @@ export class HostConnection {
     const observed = observeCodexNotification(notification);
     if (observed) {
       if (observed.kind === "turn") {
+        const turnKey = `${observed.threadId}:${observed.turnId}`;
+        if (observed.status === "started") this.activeTurnKeys.add(turnKey);
+        else this.activeTurnKeys.delete(turnKey);
         if (getHost(this.host.userId, this.host.id)) {
           try {
             recordTurnActivity({
@@ -723,7 +687,36 @@ export class HostConnection {
     }
     const transport = await this.ensureConnected();
     signal?.throwIfAborted();
+    this.lastUsedAt = Date.now();
     return transport.request<T>(method, params, timeoutMs, signal);
+  }
+
+  canSleepForIdle(now: number, idleMs: number): boolean {
+    if (idleMs <= 0) return false;
+    if (this.disposed || this.host.config.kind !== "local" || !this.connected) return false;
+    if (this.connecting) return false;
+    if (this.pendingRequests.size > 0 || this.listeners.size > 0 || this.activeTurnKeys.size > 0) {
+      return false;
+    }
+    return now - this.lastUsedAt >= idleMs;
+  }
+
+  sleepForIdle(): void {
+    const transport = this.transport;
+    if (!transport || this.disposed) return;
+    const epochToRevoke = this.activeConnectionEpoch ?? this.lastConnectionEpoch;
+    this.activeConnectionEpoch = null;
+    this.state.status = "unknown";
+    this.state.error = null;
+    this.state.errorKind = null;
+    this.detachTransport(transport, epochToRevoke);
+    try {
+      clearHostActiveSpeedSessions(this.host.userId, this.host.id, "codex");
+    } catch {
+      /* best-effort speed cleanup */
+    }
+    transport.close();
+    void this.managedProcesses.stopManagedChildren();
   }
 
   respond(id: string, result: unknown, expectedThreadId?: string): RequestResponseOutcome {

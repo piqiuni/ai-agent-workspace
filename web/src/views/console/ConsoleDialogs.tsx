@@ -17,7 +17,12 @@ import { LazyPanel, preloadLazyPanel } from '../../components/LazyPanel';
 import type { SettingsTargetRequest } from './useConsoleDialogs';
 
 const loadSettingsDrawer = () =>
-  import('../SettingsDrawer').then((module) => ({
+  Promise.all([
+    import('../SettingsDrawer'),
+    typeof document !== 'undefined'
+      ? import('../../styles/components/12b-settings-pairing.css').catch(() => undefined)
+      : Promise.resolve(),
+  ]).then(([module]) => ({
     default: module.SettingsDrawer,
   }));
 

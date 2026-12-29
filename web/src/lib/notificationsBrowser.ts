@@ -290,8 +290,10 @@ export function startBrowserAttentionMonitor(
   let disposed = false;
   let running = false;
 
+  const isDocHidden = () => typeof document !== 'undefined' && document.hidden;
+
   const poll = async () => {
-    if (disposed || running) return;
+    if (disposed || running || isDocHidden()) return;
     running = true;
     try {
       const result = await boundedScan();
@@ -315,10 +317,20 @@ export function startBrowserAttentionMonitor(
     }
   };
 
-  void poll();
+  const onVisibilityChange = () => {
+    if (!isDocHidden()) void poll();
+  };
+
+  if (!isDocHidden()) void poll();
   const timer = window.setInterval(() => void poll(), POLL_INTERVAL_MS);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
   return () => {
     disposed = true;
     window.clearInterval(timer);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
   };
 }

@@ -116,6 +116,41 @@ export function connectionFor(userId: string, host: HostRow): HostConnection {
   return created;
 }
 
+export const DEFAULT_IDLE_LOCAL_CODEX_MS = 10 * 60 * 1000;
+
+export function resolveIdleLocalCodexMs(): number {
+  const raw = process.env.SOVREL_LOCAL_CODEX_IDLE_MS;
+  if (raw !== undefined && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return DEFAULT_IDLE_LOCAL_CODEX_MS;
+}
+
+export function reapIdleLocalConnections(
+  now = Date.now(),
+  idleMs = resolveIdleLocalCodexMs(),
+  hasActiveTerminal?: (hostId: string) => boolean,
+): number {
+  if (idleMs <= 0) return 0;
+  let reaped = 0;
+  for (const connection of connections.values()) {
+    if (hasActiveTerminal?.(connection.host.id)) continue;
+    if (!connection.canSleepForIdle(now, idleMs)) continue;
+    connection.sleepForIdle();
+    reaped += 1;
+  }
+  return reaped;
+}
+
+export function observedLocalConnectedCount(): number {
+  let count = 0;
+  for (const connection of connections.values()) {
+    if (connection.host.config.kind === "local" && connection.connected) count += 1;
+  }
+  return count;
+}
+
 export function dropConnection(userId: string, hostId: string): void {
   const cacheKey = key(userId, hostId);
   const existing = connections.get(cacheKey);

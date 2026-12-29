@@ -37,6 +37,9 @@ export function useAgentSpeedStream(options: {
     let fallbackTimer: number | null = null;
     let streamFailed = false;
 
+    const isDocHidden = () => typeof document !== 'undefined' && document.hidden;
+    let unsubscribeStream: (() => void) | null = null;
+
     const clearFallback = () => {
       if (fallbackTimer !== null) {
         window.clearTimeout(fallbackTimer);
@@ -46,7 +49,7 @@ export function useAgentSpeedStream(options: {
 
     const scheduleFallback = () => {
       clearFallback();
-      if (cancelled || document.hidden || !streamFailed) return;
+      if (cancelled || isDocHidden() || !streamFailed) return;
       fallbackTimer = window.setTimeout(
         () => void refreshAndSchedule(),
         activeRef.current ? Math.max(2, refreshSec) * 1_000 : FALLBACK_POLL_MS,
@@ -54,35 +57,56 @@ export function useAgentSpeedStream(options: {
     };
 
     const refreshAndSchedule = async () => {
-      if (cancelled || document.hidden) return;
+      if (cancelled || isDocHidden()) return;
       controller?.abort();
       controller = new AbortController();
       await fetchSpeed(controller.signal);
       scheduleFallback();
     };
 
+    const connectStream = () => {
+      if (unsubscribeStream || cancelled || isDocHidden()) return;
+      unsubscribeStream = subscribeSharedSpeedStream({
+        onSnapshot: (snapshot) => {
+          if (!cancelled) setSpeed(normalizeSpeedSnapshot(snapshot));
+        },
+        onPhase: (phase) => {
+          streamFailed = phase === 'failed';
+          if (streamFailed) scheduleFallback();
+          else clearFallback();
+        },
+        onReconnect: () => {
+          if (!cancelled && !isDocHidden()) void refreshAndSchedule();
+        },
+      });
+    };
+
+    const disconnectStream = () => {
+      unsubscribeStream?.();
+      unsubscribeStream = null;
+      streamFailed = false;
+    };
+
     // Bootstrap immediately over REST, then keep live via the shared SSE stream.
-    void refreshAndSchedule();
-    const unsubscribe = subscribeSharedSpeedStream({
-      onSnapshot: (snapshot) => {
-        if (!cancelled) setSpeed(normalizeSpeedSnapshot(snapshot));
-      },
-      onPhase: (phase) => {
-        streamFailed = phase === 'failed';
-        if (streamFailed) scheduleFallback();
-        else clearFallback();
-      },
-      onReconnect: () => {
-        if (!cancelled && !document.hidden) void refreshAndSchedule();
-      },
-    });
+    if (!isDocHidden()) {
+      void refreshAndSchedule();
+      connectStream();
+    }
 
     const onFocus = () => {
-      if (!document.hidden) void refreshAndSchedule();
+      if (isDocHidden()) return;
+      connectStream();
+      void refreshAndSchedule();
     };
     const onVisibility = () => {
-      if (document.hidden) clearFallback();
-      else void refreshAndSchedule();
+      if (isDocHidden()) {
+        clearFallback();
+        controller?.abort();
+        disconnectStream();
+      } else {
+        connectStream();
+        void refreshAndSchedule();
+      }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
@@ -90,7 +114,7 @@ export function useAgentSpeedStream(options: {
       cancelled = true;
       clearFallback();
       controller?.abort();
-      unsubscribe();
+      disconnectStream();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };

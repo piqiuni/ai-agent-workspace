@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getSessionSpeed, recordSpeedEvent } from "../usage/speedTracker.js";
-import { loadAgySummariesDbMap } from "./localSessionUtils.js";
+import { loadAgySummaryDbRow } from "./localSessionUtils.js";
 import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
+  evaluateLocalAgyRuntimeActivity,
   isLocalAgyHubTurnActive,
   isWithinLocalAgyHubGraceWindow,
   MAX_AGY_FULL_TRANSCRIPT_BYTES,
@@ -25,6 +26,7 @@ const INITIAL_MAX_BYTES = MAX_AGY_FULL_TRANSCRIPT_BYTES;
 const INCREMENTAL_CHUNK_BYTES = 64 * 1024;
 const MAX_INCREMENTAL_READ_BYTES = 4 * 1024 * 1024;
 const DEFAULT_POLL_INTERVAL_MS = 1_200;
+const IDLE_STATUS_CHECK_INTERVAL_MS = 6_000;
 const WATCH_DEBOUNCE_MS = 120;
 
 export interface LocalAgyTailOptions {
@@ -69,6 +71,7 @@ export class LocalAgyTranscriptTailer {
   private decoder = new StringDecoder("utf8");
   private lastStatusKey = "";
   private lastUsageSig = "";
+  private lastIdleStatusCheckAt = 0;
 
   constructor(options: LocalAgyTailOptions) {
     this.turnsLimit = Math.min(Math.max(Number(options.turns ?? 80) || 80, 1), 200);
@@ -111,7 +114,7 @@ export class LocalAgyTranscriptTailer {
   private loadFull(): void {
     const stat = fs.statSync(this.file.filePath);
     const brainRoot = resolveLocalAgyBrainDir(this.brainDir);
-    const dbMeta = loadAgySummariesDbMap(brainRoot).get(this.file.conversationId);
+    const dbMeta = loadAgySummaryDbRow(brainRoot, this.file.conversationId);
     this.state = createLocalAgyTranscriptState(this.file.conversationId, dbMeta);
     this.carry = "";
     this.decoder = new StringDecoder("utf8");
@@ -147,6 +150,7 @@ export class LocalAgyTranscriptTailer {
     const snap = this.buildSnapshot();
     this.lastStatusKey = `${snap.session.status}:${snap.session.liveOwner ?? ""}:${snap.session.externalBusy ? "1" : "0"}`;
     this.lastUsageSig = snap.usage ? JSON.stringify(snap.usage) : "";
+    this.lastIdleStatusCheckAt = this.nowFn();
     return snap;
   }
 
@@ -237,14 +241,41 @@ export class LocalAgyTranscriptTailer {
       this.lastSize = size;
       this.recordGrowth(this.nowFn());
       grew = true;
-    } else if (mtimeMs !== this.lastMtimeMs) {
+    }
+
+    const fileChanged = reset || grew || mtimeMs !== this.lastMtimeMs;
+    if (mtimeMs !== this.lastMtimeMs) {
       this.lastMtimeMs = mtimeMs;
+    }
+
+    if (!fileChanged) {
+      const now = this.nowFn();
+      const wasIdle =
+        !this.lastStatusKey.startsWith("running:") &&
+        !this.lastStatusKey.endsWith(":1");
+      if (wasIdle && now - this.lastIdleStatusCheckAt < IDLE_STATUS_CHECK_INTERVAL_MS) {
+        return null;
+      }
+      const activity = evaluateLocalAgyRuntimeActivity({
+        conversationId: this.state.conversationId,
+        fileMtimeMs: this.lastMtimeMs,
+        hasOpenTurn: this.state.hasOpenTurn,
+        lastExternalGrowthAt: this.lastExternalGrowthAt,
+        paseoDir: this.paseoDir,
+        now,
+      });
+      this.lastIdleStatusCheckAt = now;
+      const nextStatusKey = `${activity.status}:${activity.liveOwner ?? ""}:${activity.externalBusy ? "1" : "0"}`;
+      if (nextStatusKey === this.lastStatusKey) {
+        return null;
+      }
     }
 
     const snapshot = this.buildSnapshot();
     const statusKey = `${snapshot.session.status}:${snapshot.session.liveOwner ?? ""}:${snapshot.session.externalBusy ? "1" : "0"}`;
     const statusChanged = statusKey !== this.lastStatusKey;
     this.lastStatusKey = statusKey;
+    this.lastIdleStatusCheckAt = this.nowFn();
 
     const usageSig = snapshot.usage ? JSON.stringify(snapshot.usage) : "";
     const usageChanged = usageSig !== this.lastUsageSig;

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import {
   assertVersionAgreement,
+  cleanStaleTargetGatewayDirs,
   detectHostLibc,
   normalizeBundleVersion,
   shouldBundleProductionPackage,
@@ -119,4 +121,23 @@ test("package-lock.json preserves libc metadata for Linux @node-datachannel preb
   assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-x64-musl"].libc, ["musl"]);
   assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-arm64-gnu"].libc, ["glibc"]);
   assert.deepEqual(lock.packages["node_modules/@node-datachannel/linux-arm64-musl"].libc, ["musl"]);
+});
+
+test("cleanStaleTargetGatewayDirs removes stale hashed assets under target gateway profiles", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-prep-clean-"));
+  try {
+    const staleRelease = path.join(temp, "src-tauri", "target", "release", "gateway", "web", "assets");
+    const staleTriple = path.join(temp, "src-tauri", "target", "x86_64-pc-windows-msvc", "release", "gateway", "web", "assets");
+    fs.mkdirSync(staleRelease, { recursive: true });
+    fs.mkdirSync(staleTriple, { recursive: true });
+    fs.writeFileSync(path.join(staleRelease, "ConsoleView-old.js"), "old");
+    fs.writeFileSync(path.join(staleTriple, "ConsoleView-old2.js"), "old2");
+
+    const removed = cleanStaleTargetGatewayDirs(temp, {});
+    assert.equal(removed.length, 2);
+    assert.equal(fs.existsSync(path.join(temp, "src-tauri", "target", "release", "gateway")), false);
+    assert.equal(fs.existsSync(path.join(temp, "src-tauri", "target", "x86_64-pc-windows-msvc", "release", "gateway")), false);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

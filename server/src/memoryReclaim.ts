@@ -18,12 +18,12 @@ export interface MemoryReclaimBudgets {
 }
 
 export const DEFAULT_MEMORY_RECLAIM_BUDGETS: MemoryReclaimBudgets = {
-  maxCachedDiffs: 64,
-  maxCachedDiffBytes: 16 * 1024 * 1024,
-  staleEntryTtlMs: 30 * 60 * 1000,
-  pruneIntervalMs: 5 * 60 * 1000,
-  maxGzipCacheEntries: 128,
-  maxGzipCacheBytes: 32 * 1024 * 1024,
+  maxCachedDiffs: 32,
+  maxCachedDiffBytes: 8 * 1024 * 1024,
+  staleEntryTtlMs: 10 * 60 * 1000,
+  pruneIntervalMs: 2 * 60 * 1000,
+  maxGzipCacheEntries: 64,
+  maxGzipCacheBytes: 12 * 1024 * 1024,
 };
 
 export interface MemoryReclaimContext {

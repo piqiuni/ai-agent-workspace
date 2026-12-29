@@ -74,59 +74,13 @@ import {
   mergeStreamSessionSummary,
 } from './streamSessionSummary';
 
+import type {
+  SessionStreamController,
+  UseSessionStreamOptions,
+} from './useSessionStreamTypes';
+
 export { mergeStreamSessionSummary };
-
-export interface UseSessionStreamOptions {
-  store: TranscriptStore;
-  streamRef: SessionStreamRef | null;
-  tabSessionsByHost: Map<string, SessionSummary[]>;
-  selectedHostId: string | null;
-  selectedClaude: boolean;
-  streamRetryKey: number;
-  markReadSession: (key: string) => void;
-  markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
-  patchSessionSummary: (
-    hostId: string,
-    sessionId: string,
-    next: SessionSummary,
-  ) => void;
-  patchSessionStatus: (
-    hostId: string,
-    sessionId: string,
-    status: SessionStatus,
-  ) => void;
-  patchSessionSwarmSummary?: (
-    hostId: string,
-    sessionId: string,
-    swarmSummary: AgySwarmSummary | null,
-  ) => void;
-  setSession: Dispatch<SetStateAction<SessionSummary | null>>;
-  setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
-  setError: Dispatch<SetStateAction<string>>;
-}
-
-export interface SessionStreamController {
-  structure: TurnView[];
-  streamPhase: StreamPhase;
-  streamAttempt: number;
-  sessionOpen: SessionOpenProgress;
-  approvals: ApprovalEvent[];
-  acpUsage: AcpUsage | null;
-  acpConfigOptions: AcpConfigOption[];
-  swarmEvent: AgySwarmUpdateEvent | null;
-  swarmSnapshot: AgySwarmSnapshot | null;
-  sessionLoading: boolean;
-  hasServerOlder: boolean;
-  loadingOlderHistory: boolean;
-  loadFullHistory: () => Promise<void>;
-  claudeCapability: BoundCapabilityDescriptor | undefined;
-  claudeDetail: ClaudeTranscriptDetail | null;
-  claudeSetup: ClaudeSetupState | null;
-  removeApproval: (approvalId: string) => void;
-  reloadClaudeCapability: () => void;
-  setAcpConfigOptions: Dispatch<SetStateAction<AcpConfigOption[]>>;
-  setClaudeSetup: Dispatch<SetStateAction<ClaudeSetupState | null>>;
-}
+export type { SessionStreamController, UseSessionStreamOptions };
 
 function addApproval(
   current: ApprovalEvent[],
@@ -241,28 +195,47 @@ export function useSessionStream({
     let openSettled = false;
     let openTimeout: number | null = null;
     let fallback: number | null = null;
+    const isDocHidden = () => typeof document !== 'undefined' && document.hidden;
     setSessionOpen(beginSessionOpen(startedAt));
+    const clearOpenTimeout = () => {
+      if (openTimeout !== null) {
+        window.clearTimeout(openTimeout);
+        openTimeout = null;
+      }
+    };
+    const clearFallback = () => {
+      if (fallback !== null) {
+        window.clearTimeout(fallback);
+        fallback = null;
+      }
+    };
     const settleOpen = (
       phase: SessionOpenProgress['phase'],
       detail = '',
     ): boolean => {
       if (!active || openSettled) return false;
       openSettled = true;
-      if (openTimeout !== null) window.clearTimeout(openTimeout);
+      clearOpenTimeout();
       setSessionOpen((current) =>
         advanceSessionOpen(current, phase, { detail, at: Date.now() }),
       );
       setSessionLoading(false);
       return true;
     };
-    openTimeout = window.setTimeout(() => {
-      if (!active || openSettled) return;
-      openSettled = true;
-      setSessionOpen((current) => timeoutSessionOpen(current, Date.now()));
-      setSessionLoading(false);
-      if (fallback !== null) window.clearTimeout(fallback);
-      handle?.close();
-    }, SESSION_OPEN_TIMEOUT_MS);
+    const startOpenTimeout = () => {
+      clearOpenTimeout();
+      if (openSettled) return;
+      openTimeout = window.setTimeout(() => {
+        if (!active || openSettled) return;
+        openSettled = true;
+        setSessionOpen((current) => timeoutSessionOpen(current, Date.now()));
+        setSessionLoading(false);
+        clearFallback();
+        handle?.close();
+        handle = null;
+      }, SESSION_OPEN_TIMEOUT_MS);
+    };
+    startOpenTimeout();
     if (isPaseo) {
       setSessionLoading(true);
       setStreamPhase('stopped');
@@ -655,52 +628,96 @@ export function useSessionStream({
         }
       },
     };
-    handle = agyId
-      ? connectAgyStream(hostId, agyId, streamCallbacks)
-      : connectSessionStream(hostId, sessionId, streamCallbacks);
+    const closeStream = () => {
+      if (active) itemBatcher.flush();
+      clearOpenTimeout();
+      clearFallback();
+      if (handle) {
+        const closing = handle;
+        handle = null;
+        closing.close();
+      }
+      if (active) setStreamPhase('stopped');
+    };
 
-    // Fall back to REST transcript read if SSE delivers nothing within 8s.
-    fallback = window.setTimeout(() => {
-      if (!active || openSettled || delivered) return;
-      void api
-        .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
-        .then((detail) => {
+    const openStream = () => {
+      if (!active || handle || isDocHidden()) return;
+      if (!delivered) {
+        setSessionLoading(true);
+        startOpenTimeout();
+      }
+      setStreamPhase('connecting');
+      handle = agyId
+        ? connectAgyStream(hostId, agyId, streamCallbacks)
+        : connectSessionStream(hostId, sessionId, streamCallbacks);
+
+      if (!openSettled && !delivered) {
+        clearFallback();
+        // Fall back to REST transcript read if SSE delivers nothing within 8s.
+        fallback = window.setTimeout(() => {
           if (!active || openSettled || delivered) return;
-          setSession((current) =>
-            mergeStreamSessionSummary(
-              current?.id === sessionId ? current : indexedBaseline,
-              detail.session,
-            ),
-          );
-          itemBatcher.flush();
-          store.reset(detail.turns);
-          setHasServerOlder(detail.hasOlder === true);
-          if (detail.usage) {
-            const parsed = readUsage(detail.usage);
-            if (parsed) setAcpUsage(parsed);
-          }
-          markIndexedSessionRead(hostId, {
-            ...detail.session,
-            provider: agyId ? 'agy' : 'codex',
-            nativeId: agyId ?? sessionId,
-          });
-          settleOpen('ready');
-        })
-        .catch((cause: unknown) => {
-          if (!active || openSettled || delivered) return;
-          const message = messageOf(cause, t('console.error.openSession'));
-          settleOpen('failed', message);
-          setError(message);
-        });
-    }, 8_000);
+          void api
+            .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
+            .then((detail) => {
+              if (!active || openSettled || delivered) return;
+              setSession((current) =>
+                mergeStreamSessionSummary(
+                  current?.id === sessionId ? current : indexedBaseline,
+                  detail.session,
+                ),
+              );
+              itemBatcher.flush();
+              store.reset(detail.turns);
+              setHasServerOlder(detail.hasOlder === true);
+              if (detail.usage) {
+                const parsed = readUsage(detail.usage);
+                if (parsed) setAcpUsage(parsed);
+              }
+              markIndexedSessionRead(hostId, {
+                ...detail.session,
+                provider: agyId ? 'agy' : 'codex',
+                nativeId: agyId ?? sessionId,
+              });
+              settleOpen('ready');
+            })
+            .catch((cause: unknown) => {
+              if (!active || openSettled || delivered) return;
+              const message = messageOf(cause, t('console.error.openSession'));
+              settleOpen('failed', message);
+              setError(message);
+            });
+        }, 8_000);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!active) return;
+      if (isDocHidden()) {
+        closeStream();
+      } else {
+        openStream();
+      }
+    };
+
+    if (isDocHidden()) {
+      clearOpenTimeout();
+      setSessionLoading(false);
+      setStreamPhase('stopped');
+    } else {
+      openStream();
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     return () => {
       active = false;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      closeStream();
       itemBatcher.dispose();
       history.close();
-      if (openTimeout !== null) window.clearTimeout(openTimeout);
-      if (fallback !== null) window.clearTimeout(fallback);
-      handle?.close();
       markReadSession(key);
     };
   }, [streamRef?.key ?? null, streamRetryKey]);

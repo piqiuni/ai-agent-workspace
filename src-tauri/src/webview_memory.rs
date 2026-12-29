@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
 pub(crate) const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
 pub(crate) const QUICK_SUSPEND_DELAY: Duration = Duration::from_secs(15);
+pub(crate) const MAIN_SUSPEND_DELAY: Duration = Duration::from_secs(120);
 
 /// Safe Chromium/WebView2 low-memory flags that preserve sandbox, CSP, GPU acceleration,
 /// and wry's default WebView2 feature/autoplay settings.
@@ -28,8 +29,8 @@ const WEBVIEW2_LOW_MEMORY_FLAGS: &[(&str, &str)] = &[
     ("--autoplay-policy=", "--autoplay-policy=no-user-gesture-required"),
     ("--disk-cache-size=", "--disk-cache-size=33554432"),
     ("--media-cache-size=", "--media-cache-size=16777216"),
-    ("--renderer-process-limit=", "--renderer-process-limit=6"),
-    ("--js-flags=", "--js-flags=--max-old-space-size=512"),
+    ("--renderer-process-limit=", "--renderer-process-limit=3"),
+    ("--js-flags=", "--js-flags=--max-old-space-size=320"),
 ];
 
 pub(crate) fn build_webview2_browser_args(existing: Option<&str>) -> String {
@@ -162,16 +163,18 @@ pub(crate) fn resume_webview<R: Runtime>(win: &WebviewWindow<R>) {
 pub(crate) fn resume_webview<R: Runtime>(_win: &WebviewWindow<R>) {}
 
 /// Tracks whether the main window's WebView2 controller is currently visible so
-/// resize/focus events skip redundant COM calls.
+/// resize/focus events skip redundant COM calls, and guards delayed TrySuspend.
 #[derive(Debug)]
 pub(crate) struct MainWebviewVisibilityState {
     visible: AtomicBool,
+    suspend_state: Arc<HiddenSuspendState>,
 }
 
 impl Default for MainWebviewVisibilityState {
     fn default() -> Self {
         Self {
             visible: AtomicBool::new(true),
+            suspend_state: Arc::new(HiddenSuspendState::default()),
         }
     }
 }
@@ -181,9 +184,22 @@ impl MainWebviewVisibilityState {
         self.visible.swap(next_visible, Ordering::SeqCst) != next_visible
     }
 
+    pub(crate) fn on_hidden(&self) -> u64 {
+        self.suspend_state.on_hide()
+    }
+
+    pub(crate) fn on_shown(&self) {
+        self.suspend_state.on_show();
+    }
+
     #[cfg(test)]
     pub(crate) fn is_visible(&self) -> bool {
         self.visible.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn should_suspend(&self, expected_seq: u64) -> bool {
+        self.suspend_state.should_suspend(expected_seq)
     }
 }
 
@@ -200,8 +216,9 @@ fn set_webview_controller_visible<R: Runtime>(win: &WebviewWindow<R>, visible: b
 #[cfg(not(target_os = "windows"))]
 fn set_webview_controller_visible<R: Runtime>(_win: &WebviewWindow<R>, _visible: bool) {}
 
-/// Toggle main-window WebView2 visibility and memory target without calling
-/// TrySuspend, keeping background SSE streams and notifications responsive.
+/// Toggle main-window WebView2 visibility and memory target. When hidden or
+/// minimized past `MAIN_SUSPEND_DELAY`, schedules a sequence-guarded TrySuspend
+/// while the Rust attention worker continues delivering tray notifications.
 pub(crate) fn set_main_webview_visible<R: Runtime>(app: &AppHandle<R>, visible: bool) {
     let Some(state) = app.try_state::<MainWebviewVisibilityState>() else {
         return;
@@ -212,8 +229,31 @@ pub(crate) fn set_main_webview_visible<R: Runtime>(app: &AppHandle<R>, visible: 
     if !state.transition(visible) {
         return;
     }
-    set_webview_controller_visible(&win, visible);
-    set_webview_memory_target(&win, !visible);
+    if visible {
+        state.on_shown();
+        resume_webview(&win);
+        set_webview_controller_visible(&win, true);
+        set_webview_memory_target(&win, false);
+        return;
+    }
+    set_webview_controller_visible(&win, false);
+    set_webview_memory_target(&win, true);
+    let _ = app.emit_to(MAIN_WINDOW_LABEL, MEMORY_TRIM_EVENT_NAME, ());
+    let seq = state.on_hidden();
+    let app_clone = app.clone();
+    let state_clone = Arc::clone(&state.suspend_state);
+    thread::spawn(move || {
+        thread::sleep(MAIN_SUSPEND_DELAY);
+        if !state_clone.should_suspend(seq) {
+            return;
+        }
+        let Some(target) = app_clone.get_webview_window(MAIN_WINDOW_LABEL) else {
+            return;
+        };
+        if !target.is_visible().unwrap_or(true) || target.is_minimized().unwrap_or(false) {
+            try_suspend_webview_if_current(&target, state_clone, seq);
+        }
+    });
 }
 
 /// Sequence-guarded visibility tracker so rapid hide/show toggles cancel stale suspend timers.
@@ -291,8 +331,8 @@ mod tests {
         assert!(args.contains("--autoplay-policy=no-user-gesture-required"));
         assert!(args.contains("--disk-cache-size=33554432"));
         assert!(args.contains("--media-cache-size=16777216"));
-        assert!(args.contains("--renderer-process-limit=6"));
-        assert!(args.contains("--js-flags=--max-old-space-size=512"));
+        assert!(args.contains("--renderer-process-limit=3"));
+        assert!(args.contains("--js-flags=--max-old-space-size=320"));
         assert!(!args.contains("--no-sandbox"));
         assert!(!args.contains("--disable-web-security"));
         assert!(!args.contains("--disable-gpu"));
@@ -305,9 +345,9 @@ mod tests {
         ));
         assert_eq!(args.matches("--custom-flag").count(), 1);
         assert!(args.contains("--renderer-process-limit=8"));
-        assert!(!args.contains("--renderer-process-limit=6"));
+        assert!(!args.contains("--renderer-process-limit=3"));
         assert!(args.contains("--js-flags=--max-old-space-size=1024"));
-        assert!(!args.contains("--js-flags=--max-old-space-size=512"));
+        assert!(!args.contains("--js-flags=--max-old-space-size=320"));
         assert!(args.contains("--disk-cache-size=67108864"));
         assert!(!args.contains("--disk-cache-size=33554432"));
         assert!(args.contains("--disable-background-networking"));
@@ -331,6 +371,22 @@ mod tests {
         state.on_show();
         assert!(!state.should_suspend(seq1));
         let seq2 = state.on_hide();
+        assert!(!state.should_suspend(seq1));
+        assert!(state.should_suspend(seq2));
+    }
+
+    #[test]
+    fn main_visibility_state_cancels_pending_suspend_on_rapid_toggle() {
+        let state = MainWebviewVisibilityState::default();
+        assert!(state.is_visible());
+        assert!(state.transition(false));
+        let seq1 = state.on_hidden();
+        assert!(state.should_suspend(seq1));
+        assert!(state.transition(true));
+        state.on_shown();
+        assert!(!state.should_suspend(seq1));
+        assert!(state.transition(false));
+        let seq2 = state.on_hidden();
         assert!(!state.should_suspend(seq1));
         assert!(state.should_suspend(seq2));
     }

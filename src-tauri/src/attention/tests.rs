@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{
     AttentionSnapshot, AttentionState, POLL_INTERVAL,
-    cookie::{JsonRead, get_json, is_safe_cookie_value, response_status},
+    cookie::{JsonRead, KeepAliveClient, get_json, is_safe_cookie_value, response_status},
     memory::{COMPLETION_TTL, MAX_COMPLETION_KEYS, MonitorMemory},
     snapshot::{
         APPROVAL_METHODS, MAX_COUNT, actionable_request_keys, completion_keys, completion_sources,
@@ -503,4 +503,85 @@ fn http_request_times_out_without_hanging_the_worker() {
     ));
     assert!(started.elapsed() < Duration::from_secs(2));
     handle.join().unwrap();
+}
+
+#[test]
+fn keep_alive_client_reuses_socket_for_content_length_and_chunked() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut req_buf = [0u8; 4096];
+        let _ = stream.read(&mut req_buf);
+        let body1 = "{\"step\":1}";
+        let resp1 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body1}",
+            body1.len()
+        );
+        stream.write_all(resp1.as_bytes()).unwrap();
+        let _ = stream.read(&mut req_buf);
+        let resp2 = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n8\r\n{\"step\":\r\n2\r\n2}\r\n0\r\n\r\n";
+        stream.write_all(resp2.as_bytes()).unwrap();
+        let _ = done_tx.send(());
+    });
+
+    let mut client = KeepAliveClient::new();
+    assert!(matches!(
+        client.get_json(address, "/api/one", "session"),
+        JsonRead::Ok(value) if value["step"] == 1
+    ));
+    assert!(matches!(
+        client.get_json(address, "/api/two", "session"),
+        JsonRead::Ok(value) if value["step"] == 2
+    ));
+    wait_for_server(done_rx);
+}
+
+#[test]
+fn keep_alive_client_reconnects_transparently_after_server_eof() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        // First connection responds and immediately closes.
+        let (mut s1, _) = listener.accept().unwrap();
+        let mut req_buf = [0u8; 4096];
+        let _ = s1.read(&mut req_buf);
+        let b1 = "{\"conn\":1}";
+        s1.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b1}",
+                b1.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        drop(s1);
+
+        // Second connection handles the transparent retry.
+        let (mut s2, _) = listener.accept().unwrap();
+        let _ = s2.read(&mut req_buf);
+        let b2 = "{\"conn\":2}";
+        s2.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b2}",
+                b2.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let _ = done_tx.send(());
+    });
+
+    let mut client = KeepAliveClient::new();
+    assert!(matches!(
+        client.get_json(address, "/api/first", "session"),
+        JsonRead::Ok(value) if value["conn"] == 1
+    ));
+    assert!(matches!(
+        client.get_json(address, "/api/second", "session"),
+        JsonRead::Ok(value) if value["conn"] == 2
+    ));
+    wait_for_server(done_rx);
 }

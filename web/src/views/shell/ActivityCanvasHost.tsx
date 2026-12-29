@@ -92,7 +92,12 @@ export function ActivityCanvasHost({
         cacheKey="canvas:plan"
         label={t('shell.activity.plan')}
         load={() =>
-          import('../plan/PlanView').then((module) => ({
+          Promise.all([
+            import('../plan/PlanView'),
+            typeof document !== 'undefined'
+              ? import('../plan/plan-lazy.css').catch(() => undefined)
+              : Promise.resolve(),
+          ]).then(([module]) => ({
             default: module.PlanView,
           }))
         }
