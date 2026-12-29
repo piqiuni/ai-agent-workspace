@@ -1,3 +1,4 @@
+import { memo, useMemo, useState } from 'react';
 import { ChevronRight, FileDiff, X } from 'lucide-react';
 import type {
   ApprovalDecision,
@@ -86,36 +87,42 @@ export function ArtifactPanel({
         ? mediaTabIdOf(preview)
         : null;
 
-  const safeStructure = Array.isArray(structure) ? structure : [];
   const safeApprovals = Array.isArray(approvals) ? approvals : [];
-  const media: MediaRef[] = [];
-  const fileDiffs = new Map<string, string>();
-  const seenMedia = new Set<string>();
+  const { media, files } = useMemo(() => {
+    const safeStructure = Array.isArray(structure) ? structure : [];
+    const nextMedia: MediaRef[] = [];
+    const fileDiffs = new Map<string, string>();
+    const seenMedia = new Set<string>();
 
-  for (const turn of safeStructure) {
-    const itemIds = Array.isArray(turn?.itemIds) ? turn.itemIds : [];
-    for (const itemId of itemIds) {
-      const item = store?.getItem?.(itemId);
-      if (!item) continue;
-      const normalized = String(item.type ?? '').toLowerCase().replace(/[_\s-]/g, '');
-      if (normalized === 'filechange') {
-        for (const file of readFileChanges(item)) {
-          const previous = fileDiffs.get(file.path);
-          fileDiffs.set(
-            file.path,
-            previous ? `${previous}\n${file.diff}` : file.diff,
-          );
+    for (const turn of safeStructure) {
+      const itemIds = Array.isArray(turn?.itemIds) ? turn.itemIds : [];
+      for (const itemId of itemIds) {
+        const item = store?.getItem?.(itemId);
+        if (!item) continue;
+        const normalized = String(item.type ?? '').toLowerCase().replace(/[_\s-]/g, '');
+        if (normalized === 'filechange') {
+          for (const file of readFileChanges(item)) {
+            const previous = fileDiffs.get(file.path);
+            fileDiffs.set(
+              file.path,
+              previous ? `${previous}\n${file.diff}` : file.diff,
+            );
+          }
+        }
+        for (const entry of collectMedia(item)) {
+          if (seenMedia.has(entry.url)) continue;
+          seenMedia.add(entry.url);
+          nextMedia.push(entry);
         }
       }
-      for (const entry of collectMedia(item)) {
-        if (seenMedia.has(entry.url)) continue;
-        seenMedia.add(entry.url);
-        media.push(entry);
-      }
     }
-  }
 
-  const files = [...fileDiffs].map(([path, diff]) => ({ path, diff }));
+    return {
+      media: nextMedia,
+      files: [...fileDiffs].map(([path, diff]) => ({ path, diff })),
+    };
+  }, [structure, store]);
+
   const count = safeApprovals.length + media.length + files.length;
 
   return (
@@ -211,30 +218,7 @@ export function ArtifactPanel({
                 <h3 className="artifact-section-title">{t('console.artifact.changes')}</h3>
                 <div className="artifact-files">
                   {files.map((file, index) => (
-                    <details className="artifact-file" key={`${file.path}-${index}`}>
-                      <summary data-local-path={file.path}>
-                        <FileDiff size={13} aria-hidden="true" />
-                        <ChevronRight size={12} aria-hidden="true" className="summary-chevron" />
-                        <span className="file-path" title={file.path}>{file.path}</span>
-                      </summary>
-                      <pre className="diff-block">
-                        {file.diff.split('\n').map((line, lineIndex) => (
-                          <span
-                            className={
-                              line.startsWith('+') && !line.startsWith('+++')
-                                ? 'diff-line diff-line--add'
-                                : line.startsWith('-') && !line.startsWith('---')
-                                  ? 'diff-line diff-line--del'
-                                  : 'diff-line'
-                            }
-                            key={lineIndex}
-                          >
-                            {line || ' '}
-                            {'\n'}
-                          </span>
-                        ))}
-                      </pre>
-                    </details>
+                    <ArtifactDiffFile file={file} key={`${file.path}-${index}`} />
                   ))}
                 </div>
               </section>
@@ -245,6 +229,51 @@ export function ArtifactPanel({
     </aside>
   );
 }
+
+const ArtifactDiffFile = memo(function ArtifactDiffFile({
+  file,
+}: {
+  file: { path: string; diff: string };
+}) {
+  const [open, setOpen] = useState(false);
+  const lines = useMemo(
+    () => (open ? file.diff.split('\n') : null),
+    [open, file.diff],
+  );
+
+  return (
+    <details
+      className="artifact-file"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary data-local-path={file.path}>
+        <FileDiff size={13} aria-hidden="true" />
+        <ChevronRight size={12} aria-hidden="true" className="summary-chevron" />
+        <span className="file-path" title={file.path}>{file.path}</span>
+      </summary>
+      {lines !== null ? (
+        <pre className="diff-block">
+          {lines.map((line, lineIndex) => (
+            <span
+              className={
+                line.startsWith('+') && !line.startsWith('+++')
+                  ? 'diff-line diff-line--add'
+                  : line.startsWith('-') && !line.startsWith('---')
+                    ? 'diff-line diff-line--del'
+                    : 'diff-line'
+              }
+              key={lineIndex}
+            >
+              {line || ' '}
+              {'\n'}
+            </span>
+          ))}
+        </pre>
+      ) : null}
+    </details>
+  );
+});
 
 function onCloseOtherTabsFallback(
   handler?: (keepTabId: string) => void,

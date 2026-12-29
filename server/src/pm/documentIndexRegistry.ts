@@ -22,6 +22,14 @@ export function closeProjectDocumentIndex(userId: string, projectId: string): vo
   indexes.delete(key);
 }
 
+export function closeAllProjectDocumentIndexes(): void {
+  for (const entry of indexes.values()) {
+    clearTimeout(entry.idle);
+    entry.index.close();
+  }
+  indexes.clear();
+}
+
 export function getProjectDocumentIndex(userId: string, projectId: string): ProjectDocumentIndex {
   const key = keyFor(userId, projectId);
   let context;

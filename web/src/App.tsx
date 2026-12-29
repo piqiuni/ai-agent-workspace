@@ -225,6 +225,18 @@ export default function App() {
     };
   }, [user]);
 
+  useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.classList.toggle('is-doc-hidden', document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      document.documentElement.classList.remove('is-doc-hidden');
+    };
+  }, []);
+
   const renderView = () => {
     if (popoutRequest.requested && !popoutRoute) {
       return <PopoutRouteErrorView error={popoutRequest.error} />;

@@ -32,7 +32,20 @@ interface CachedDocument {
   fingerprint: string;
 }
 
-const IGNORED = new Set([".git", "node_modules", "dist", "build", "target", ".next", "coverage"]);
+const IGNORED = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  "target",
+  ".next",
+  "coverage",
+  ".vite",
+  ".turbo",
+  ".cache",
+  "out",
+  "tmp",
+]);
 const MAX_DOCUMENTS = 5000;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 
@@ -63,7 +76,7 @@ export class ProjectDocumentIndex {
     this.reconcile(true);
     if (options.watch !== false) {
       this.installWatchers();
-      this.recovery = setInterval(() => this.recover(), options.recoveryMs ?? 30_000);
+      this.recovery = setInterval(() => this.periodicReconcile(), options.recoveryMs ?? 30_000);
       this.recovery.unref();
     }
   }
@@ -106,6 +119,14 @@ export class ProjectDocumentIndex {
     this.debounce = undefined;
     this.reconcile(true);
     if (this.options.watch !== false) this.installWatchers();
+  }
+
+  private periodicReconcile(): void {
+    if (this.closed) return;
+    clearTimeout(this.debounce);
+    this.debounce = undefined;
+    this.reconcile(false);
+    if (this.options.watch !== false && !this.watching) this.installWatchers();
   }
 
   read(relativePath: string): { path: string; content: string; digest: string; updatedAt: number } | null {

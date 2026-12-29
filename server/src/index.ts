@@ -69,6 +69,7 @@ import {
 } from "./windowsPinnedImageReader.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { startProjectAutomation, stopProjectAutomation } from "./pm/automation/runtime.js";
+import { closeAllProjectDocumentIndexes } from "./pm/documentIndexRegistry.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
@@ -726,6 +727,7 @@ const shutdown = (): void => {
   stopAutoSwitchDaemon();
   stopScheduleEngine();
   stopProjectAutomation();
+  closeAllProjectDocumentIndexes();
   stopMemoryReclaimLoop();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();

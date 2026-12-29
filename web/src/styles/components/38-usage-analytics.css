@@ -364,8 +364,8 @@
 .usage-inspector-card__note--error { color: var(--danger-text); }
 /* Agent Speed Header Pill, Popover & Explicit Panel (Wave 10A + Wave 11 Issue 128) */
 @keyframes agent-speed-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 var(--ok-glow); opacity: 1; }
-  50% { box-shadow: 0 0 0 5px transparent; opacity: 0.75; }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(0.84); }
 }
 .agent-speed-root { position: relative; display: inline-flex; align-items: center; }
 .agent-speed-pill {
@@ -381,7 +381,7 @@
 .agent-speed-pill__icon { flex: none; color: var(--accent-cyan); }
 .agent-speed-pill.is-slowdown .agent-speed-pill__icon { color: var(--warn); }
 .agent-speed-pill__dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--faint); }
-.agent-speed-pill__dot.is-active { background: var(--ok-solid); animation: agent-speed-pulse 1.8s ease-in-out infinite; }
+.agent-speed-pill__dot.is-active { background: var(--ok-solid); box-shadow: 0 0 0 2px var(--ok-glow); animation: agent-speed-pulse 1.8s ease-in-out infinite; }
 .agent-speed-pill__dot.is-slowdown { background: var(--warn); }
 .agent-speed-popover {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 320px; max-width: calc(100vw - 24px);

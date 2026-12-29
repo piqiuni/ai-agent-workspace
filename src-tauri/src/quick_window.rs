@@ -428,6 +428,7 @@ pub fn toggle_quick_window(
     let status = gateway.status();
     if status.phase != "ready" {
         if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            crate::webview_memory::set_main_webview_visible(app, true);
             let _ = main.unminimize();
             main.show().map_err(|e| e.to_string())?;
             main.set_focus().map_err(|e| e.to_string())?;
@@ -718,6 +719,7 @@ pub fn open_in_main_window(
         return Err("Invalid host or session identifier".to_string());
     }
     if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        crate::webview_memory::set_main_webview_visible(&app, true);
         let _ = main.unminimize();
         main.show().map_err(|e| e.to_string())?;
         main.set_focus().map_err(|e| e.to_string())?;

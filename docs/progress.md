@@ -1,5 +1,13 @@
 # 开发进度
 
+## 当前状态（2026-12-29）
+
+- 2026-12-29 `v0.1.78` 桌面性能与内存修复（`#637`，含 PR `#635` 修复基线）：
+  - 主窗口最小化/隐藏至托盘时切换 WebView2 `SetIsVisible(false)` + 低内存目标并在恢复/聚焦/通知/Quick Window 唤起时立即还原（不对主窗口调用 `TrySuspend` 以保持 SSE 在线）。
+  - 将 `agent-speed-pulse` 改为仅 GPU 合成的 `opacity` + `transform`，并在 `document.hidden` 时通过 `:root.is-doc-hidden` 暂停全部 CSS 动画。
+  - 新增 `itemBatcher.ts` 对 SSE `item` 事件做 rAF 合批，`Markdown` 增加 `memo` + `useMemo`，`ArtifactPanel` 缓存派生并按需渲染展开的 Diff 行。
+  - `ProjectDocumentIndex` 30 秒定时改为增量 `periodicReconcile()`（保留显式 `recover()` 强制行为），扩展 `IGNORED` 目录并在 Gateway `shutdown()` 关闭全部索引。
+
 ## 当前状态（2026-12-26）
 
 | 里程碑 | 状态 | 摘要 |

@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createItemBatcher } from '../src/views/console/itemBatcher';
+import { TranscriptStore } from '../src/lib/transcriptStore';
+
+Object.assign(globalThis, { React });
+
+const { ArtifactPanel } = await import('../src/components/ArtifactPanel');
+
+const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('createItemBatcher coalesces updates per item within one animation frame and preserves order', () => {
+  const originalRaf = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  const callbacks = new Map<number, FrameRequestCallback>();
+  const cancelled: number[] = [];
+  let nextId = 1;
+
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId++;
+    callbacks.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelled.push(id);
+    callbacks.delete(id);
+  };
+
+  try {
+    const applied: Array<{ turnId: string; id: string; text: string }> = [];
+    const batcher = createItemBatcher<{ id: string; text: string }>((turnId, item) => {
+      applied.push({ turnId, id: item.id, text: item.text });
+    });
+
+    batcher.enqueue('t1', { id: 'a', text: '1' });
+    batcher.enqueue('t1', { id: 'b', text: 'x' });
+    batcher.enqueue('t1', { id: 'a', text: '2' });
+    assert.equal(applied.length, 0);
+    assert.equal(callbacks.size, 1);
+
+    const [[, cb]] = [...callbacks.entries()];
+    cb(16);
+    assert.deepEqual(applied, [
+      { turnId: 't1', id: 'a', text: '2' },
+      { turnId: 't1', id: 'b', text: 'x' },
+    ]);
+
+    batcher.enqueue('t2', { id: 'c', text: 'now' });
+    batcher.flush();
+    assert.equal(applied.length, 3);
+    assert.deepEqual(applied[2], { turnId: 't2', id: 'c', text: 'now' });
+    assert.equal(cancelled.length >= 1, true);
+
+    batcher.enqueue('t2', { id: 'd', text: 'dropped' });
+    batcher.dispose();
+    batcher.flush();
+    assert.equal(applied.length, 3);
+  } finally {
+    globalThis.requestAnimationFrame = originalRaf;
+    globalThis.cancelAnimationFrame = originalCancel;
+  }
+});
+
+test('createItemBatcher falls back synchronously when requestAnimationFrame is unavailable', () => {
+  const originalRaf = globalThis.requestAnimationFrame;
+  // @ts-expect-error simulating SSR/Node environment without rAF
+  globalThis.requestAnimationFrame = undefined;
+  try {
+    const applied: string[] = [];
+    const batcher = createItemBatcher<{ id: string; text: string }>((_turnId, item) => {
+      applied.push(`${item.id}:${item.text}`);
+    });
+    batcher.enqueue('t1', { id: 'a', text: 'sync' });
+    assert.deepEqual(applied, ['a:sync']);
+  } finally {
+    globalThis.requestAnimationFrame = originalRaf;
+  }
+});
+
+test('agent-speed-pulse uses GPU-composited properties and hidden document pauses animations', () => {
+  const usageCss = fs.readFileSync(
+    path.join(webRoot, 'src/styles/components/38-usage-analytics.css'),
+    'utf8',
+  );
+  const pulseMatch = /@keyframes\s+agent-speed-pulse\s*\{([\s\S]*?)\}/m.exec(usageCss);
+  assert.ok(pulseMatch, 'agent-speed-pulse keyframes must exist');
+  assert.equal(/box-shadow/i.test(pulseMatch[1] ?? ''), false);
+  assert.match(pulseMatch[1] ?? '', /opacity/i);
+  assert.match(pulseMatch[1] ?? '', /transform/i);
+
+  const foundationsCss = fs.readFileSync(
+    path.join(webRoot, 'src/styles/components/03-foundations.css'),
+    'utf8',
+  );
+  assert.match(foundationsCss, /:root\.is-doc-hidden/);
+  assert.match(foundationsCss, /animation-play-state:\s*paused\s*!important/);
+
+  const appSrc = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /is-doc-hidden/);
+  assert.match(appSrc, /visibilitychange/);
+});
+
+test('ArtifactPanel keeps collapsed file diff lines unmounted until toggled open', () => {
+  const store = new TranscriptStore();
+  store.reset([
+    {
+      id: 'turn-1',
+      status: 'completed',
+      startedAt: null,
+      completedAt: null,
+      items: [
+        {
+          id: 'item-fc-1',
+          type: 'fileChange',
+          text: '',
+          raw: {
+            changes: [
+              {
+                path: 'src/example.ts',
+                diff: '--- a/src/example.ts\n+++ b/src/example.ts\n-old line\n+new line',
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+
+  const html = renderToStaticMarkup(
+    createElement(ArtifactPanel, {
+      session: null,
+      structure: store.getStructure(),
+      store,
+      approvals: [],
+      approvalBusyId: null,
+      onApprovalDecision: () => {},
+      onClose: () => {},
+      hostId: 'host-1',
+      preview: null,
+      onClearPreview: () => {},
+      onOpenMedia: () => {},
+    }),
+  );
+
+  assert.match(html, /<summary[^>]*data-local-path="src\/example\.ts"/);
+  assert.equal(html.includes('diff-block'), false);
+  assert.equal(html.includes('diff-line'), false);
+});

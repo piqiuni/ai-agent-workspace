@@ -144,6 +144,7 @@ fn trim_webview_memory(app: tauri::AppHandle) -> bool {
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    webview_memory::set_main_webview_visible(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -218,6 +219,7 @@ pub fn run() {
         .manage(AttentionState::default())
         .manage(notifications::NotificationState::default())
         .manage(MemoryTrimState::default())
+        .manage(webview_memory::MainWebviewVisibilityState::default())
         .manage(window_chrome::WindowChromeTracker::default())
         .manage(window_chrome::MainWindowStateManager::default())
         .manage(quick_window::QuickWindowManager::default())
@@ -287,6 +289,7 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
+                    webview_memory::set_main_webview_visible(window.app_handle(), false);
                     let _ = trigger_memory_trim(window.app_handle());
                 } else if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
                     let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
@@ -297,11 +300,19 @@ pub fn run() {
                 window_chrome::handle_window_resized(window);
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
                     window_chrome::handle_main_window_geometry_event(window);
+                    if window.is_minimized().unwrap_or(false) {
+                        webview_memory::set_main_webview_visible(window.app_handle(), false);
+                        let _ = trigger_memory_trim(window.app_handle());
+                    } else if window.is_visible().unwrap_or(true) {
+                        webview_memory::set_main_webview_visible(window.app_handle(), true);
+                    }
                 }
                 if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
                     let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
                     quick_window::record_quick_window_geometry(window.app_handle(), &mgr);
-                } else if window.is_minimized().unwrap_or(false) {
+                } else if window.label() != window_chrome::MAIN_WINDOW_LABEL
+                    && window.is_minimized().unwrap_or(false)
+                {
                     let _ = trigger_memory_trim(window.app_handle());
                 }
             }
@@ -327,6 +338,10 @@ pub fn run() {
                 let trim_state = window.app_handle().state::<MemoryTrimState>();
                 if *focused {
                     trim_state.on_focus();
+                    if !window.is_minimized().unwrap_or(false) && window.is_visible().unwrap_or(true)
+                    {
+                        webview_memory::set_main_webview_visible(window.app_handle(), true);
+                    }
                 } else {
                     let seq = trim_state.on_blur();
                     let app_handle = window.app_handle().clone();

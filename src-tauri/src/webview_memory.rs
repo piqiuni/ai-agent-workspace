@@ -1,4 +1,4 @@
-use crate::window_chrome::QUICK_COMPOSE_WINDOW_LABEL;
+use crate::window_chrome::{MAIN_WINDOW_LABEL, QUICK_COMPOSE_WINDOW_LABEL};
 use std::{
     sync::{
         Arc,
@@ -161,6 +161,61 @@ pub(crate) fn resume_webview<R: Runtime>(win: &WebviewWindow<R>) {
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn resume_webview<R: Runtime>(_win: &WebviewWindow<R>) {}
 
+/// Tracks whether the main window's WebView2 controller is currently visible so
+/// resize/focus events skip redundant COM calls.
+#[derive(Debug)]
+pub(crate) struct MainWebviewVisibilityState {
+    visible: AtomicBool,
+}
+
+impl Default for MainWebviewVisibilityState {
+    fn default() -> Self {
+        Self {
+            visible: AtomicBool::new(true),
+        }
+    }
+}
+
+impl MainWebviewVisibilityState {
+    pub(crate) fn transition(&self, next_visible: bool) -> bool {
+        self.visible.swap(next_visible, Ordering::SeqCst) != next_visible
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_visible(&self) -> bool {
+        self.visible.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_webview_controller_visible<R: Runtime>(win: &WebviewWindow<R>, visible: bool) {
+    let result = win.with_webview(move |wv| unsafe {
+        let _ = wv.controller().SetIsVisible(visible);
+    });
+    if let Err(error) = result {
+        log::warn!("WebView2 visibility update skipped: {error}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_controller_visible<R: Runtime>(_win: &WebviewWindow<R>, _visible: bool) {}
+
+/// Toggle main-window WebView2 visibility and memory target without calling
+/// TrySuspend, keeping background SSE streams and notifications responsive.
+pub(crate) fn set_main_webview_visible<R: Runtime>(app: &AppHandle<R>, visible: bool) {
+    let Some(state) = app.try_state::<MainWebviewVisibilityState>() else {
+        return;
+    };
+    let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    if !state.transition(visible) {
+        return;
+    }
+    set_webview_controller_visible(&win, visible);
+    set_webview_memory_target(&win, !visible);
+}
+
 /// Sequence-guarded visibility tracker so rapid hide/show toggles cancel stale suspend timers.
 #[derive(Debug, Default)]
 pub(crate) struct HiddenSuspendState {
@@ -278,5 +333,17 @@ mod tests {
         let seq2 = state.on_hide();
         assert!(!state.should_suspend(seq1));
         assert!(state.should_suspend(seq2));
+    }
+
+    #[test]
+    fn main_webview_visibility_state_deduplicates_transitions() {
+        let state = MainWebviewVisibilityState::default();
+        assert!(state.is_visible());
+        assert!(!state.transition(true));
+        assert!(state.transition(false));
+        assert!(!state.is_visible());
+        assert!(!state.transition(false));
+        assert!(state.transition(true));
+        assert!(state.is_visible());
     }
 }
