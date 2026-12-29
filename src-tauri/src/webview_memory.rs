@@ -10,8 +10,11 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 
 pub(crate) const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
+pub(crate) const QUICK_WINDOW_PREPARE_SHOW_EVENT: &str = "sovrel:quick-window-prepare-show";
 pub(crate) const QUICK_SUSPEND_DELAY: Duration = Duration::from_secs(15);
 pub(crate) const MAIN_SUSPEND_DELAY: Duration = Duration::from_secs(120);
+pub(crate) const QUICK_SHOW_FALLBACK_DELAY: Duration = Duration::from_millis(120);
+pub(crate) const QUICK_SHOW_COLD_FALLBACK_DELAY: Duration = Duration::from_millis(250);
 
 /// Safe Chromium/WebView2 low-memory flags that preserve sandbox, CSP, GPU acceleration,
 /// and wry's default WebView2 feature/autoplay settings.
@@ -145,10 +148,13 @@ pub(crate) fn try_suspend_webview_if_current<R: Runtime>(
 pub(crate) fn resume_webview<R: Runtime>(win: &WebviewWindow<R>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use windows_core::Interface;
+    let bg = crate::window_chrome::SHELL_BACKGROUND_RGBA;
     let result = win.with_webview(move |wv| unsafe {
         let controller = wv.controller();
+        apply_controller_background_color(&controller, bg);
         let _ = controller.SetIsVisible(true);
         if let Ok(core) = controller.CoreWebView2() {
+            disable_core_swipe_navigation(&core);
             if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
                 let _ = core3.Resume();
             }
@@ -161,6 +167,181 @@ pub(crate) fn resume_webview<R: Runtime>(win: &WebviewWindow<R>) {
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn resume_webview<R: Runtime>(_win: &WebviewWindow<R>) {}
+
+pub(crate) fn to_rgba_argb_channels(rgba: (u8, u8, u8, u8)) -> (u8, u8, u8, u8) {
+    let (r, g, b, a) = rgba;
+    (a, r, g, b)
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn apply_controller_background_color(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    rgba: (u8, u8, u8, u8),
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_COLOR, ICoreWebView2Controller2,
+    };
+    use windows_core::Interface;
+    let (a, r, g, b) = to_rgba_argb_channels(rgba);
+    if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
+        unsafe {
+            let _ = controller2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                A: a,
+                R: r,
+                G: g,
+                B: b,
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn disable_core_swipe_navigation(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6;
+    use windows_core::Interface;
+    if let Ok(settings) = unsafe { core.Settings() } {
+        if let Ok(settings6) = settings.cast::<ICoreWebView2Settings6>() {
+            unsafe {
+                let _ = settings6.SetIsSwipeNavigationEnabled(false);
+            }
+        }
+    }
+}
+
+/// Apply theme-matched default background color and disable horizontal swipe
+/// history navigation on a WebView2 window.
+#[cfg(target_os = "windows")]
+pub(crate) fn configure_webview2_defaults<R: Runtime>(
+    win: &WebviewWindow<R>,
+    bg_rgba: (u8, u8, u8, u8),
+) {
+    let result = win.with_webview(move |wv| unsafe {
+        let controller = wv.controller();
+        apply_controller_background_color(&controller, bg_rgba);
+        if let Ok(core) = controller.CoreWebView2() {
+            disable_core_swipe_navigation(&core);
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("WebView2 defaults not applied: {error}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn configure_webview2_defaults<R: Runtime>(
+    _win: &WebviewWindow<R>,
+    _bg_rgba: (u8, u8, u8, u8),
+) {}
+
+/// Disable horizontal touchpad swipe navigation on an existing WebView2 window.
+#[cfg(target_os = "windows")]
+pub(crate) fn disable_webview2_swipe_navigation<R: Runtime>(win: &WebviewWindow<R>) {
+    let result = win.with_webview(move |wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            disable_core_swipe_navigation(&core);
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("WebView2 swipe navigation guard skipped: {error}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn disable_webview2_swipe_navigation<R: Runtime>(_win: &WebviewWindow<R>) {}
+
+#[derive(Debug, Default)]
+struct QuickShowGateState {
+    pending: bool,
+    seq: u64,
+}
+
+/// Sequence-guarded gate so Quick Window waits for WebView2 frame presentation
+/// (bounded by a fallback timer) and rapid hide/show toggles cancel stale shows.
+#[derive(Debug, Default)]
+pub(crate) struct QuickShowGate {
+    inner: std::sync::Mutex<QuickShowGateState>,
+}
+
+impl QuickShowGate {
+    pub(crate) fn begin_show(&self) -> u64 {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.seq = guard.seq.saturating_add(1);
+        guard.pending = true;
+        guard.seq
+    }
+
+    pub(crate) fn cancel(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.seq = guard.seq.saturating_add(1);
+        guard.pending = false;
+    }
+
+    pub(crate) fn is_pending(&self, expected_seq: u64) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.pending && guard.seq == expected_seq
+    }
+
+    pub(crate) fn claim_show(&self, expected_seq: u64) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.pending && guard.seq == expected_seq {
+            guard.pending = false;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn claim_latest(&self) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.pending {
+            guard.pending = false;
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) fn present_quick_window_if_claimed<R: Runtime>(
+    app: &AppHandle<R>,
+    gate: &QuickShowGate,
+    expected_seq: Option<u64>,
+) -> Result<bool, String> {
+    let claimed = match expected_seq {
+        Some(seq) => gate.claim_show(seq),
+        None => gate.claim_latest(),
+    };
+    if !claimed {
+        return Ok(false);
+    }
+    let Some(window) = app.get_webview_window(QUICK_COMPOSE_WINDOW_LABEL) else {
+        return Ok(false);
+    };
+    window.show().map_err(|e| e.to_string())?;
+    let _ = window.set_focus();
+    Ok(true)
+}
+
+pub(crate) fn schedule_quick_window_show<R: Runtime>(
+    app: &AppHandle<R>,
+    gate: &Arc<QuickShowGate>,
+    fallback_delay: Duration,
+) {
+    let seq = gate.begin_show();
+    let _ = app.emit_to(QUICK_COMPOSE_WINDOW_LABEL, QUICK_WINDOW_PREPARE_SHOW_EVENT, seq);
+    let app_clone = app.clone();
+    let gate_clone = Arc::clone(gate);
+    thread::spawn(move || {
+        thread::sleep(fallback_delay);
+        if !gate_clone.is_pending(seq) {
+            return;
+        }
+        let handle = app_clone.clone();
+        let _ = app_clone.run_on_main_thread(move || {
+            let _ = present_quick_window_if_claimed(&handle, &gate_clone, Some(seq));
+        });
+    });
+}
 
 /// Tracks whether the main window's WebView2 controller is currently visible so
 /// resize/focus events skip redundant COM calls, and guards delayed TrySuspend.
@@ -401,5 +582,40 @@ mod tests {
         assert!(!state.transition(false));
         assert!(state.transition(true));
         assert!(state.is_visible());
+    }
+
+    #[test]
+    fn quick_show_gate_claims_once_and_cancels_stale_shows() {
+        let gate = QuickShowGate::default();
+        let seq1 = gate.begin_show();
+        assert!(gate.is_pending(seq1));
+        assert!(!gate.claim_show(seq1 + 1));
+        let seq2 = gate.begin_show();
+        assert!(!gate.is_pending(seq1));
+        assert!(!gate.claim_show(seq1));
+        assert!(gate.claim_show(seq2));
+        assert!(!gate.claim_show(seq2));
+
+        let seq3 = gate.begin_show();
+        gate.cancel();
+        assert!(!gate.is_pending(seq3));
+        assert!(!gate.claim_show(seq3));
+        assert!(!gate.claim_latest());
+
+        let _seq4 = gate.begin_show();
+        assert!(gate.claim_latest());
+        assert!(!gate.claim_latest());
+    }
+
+    #[test]
+    fn webview2_color_channels_map_rgba_to_argb() {
+        assert_eq!(
+            to_rgba_argb_channels((0x14, 0x15, 0x16, 0xff)),
+            (0xff, 0x14, 0x15, 0x16)
+        );
+        assert_eq!(
+            QUICK_WINDOW_PREPARE_SHOW_EVENT,
+            "sovrel:quick-window-prepare-show"
+        );
     }
 }

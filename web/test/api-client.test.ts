@@ -375,3 +375,54 @@ test('operation history is a bounded GET for the exact opaque task ID', async ()
   );
   assert.equal(calls[0]?.method, 'GET');
 });
+
+test('request rejects unexpected HTML responses with a diagnostic ApiError instead of raw SyntaxError', async () => {
+  const { ApiError, fetchCsrfToken } = await import('../src/lib/api/core');
+
+  installFetcher(() => new Response('<!doctype html><html><body>SPA</body></html>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+
+  await assert.rejects(
+    () => api.hosts(),
+    (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.match(error.message, /Expected JSON from \/hosts/);
+      assert.match(error.message, /HTML/);
+      assert.match(error.message, /text\/html/i);
+      assert.doesNotMatch(error.message, /Unexpected token/);
+      return true;
+    },
+  );
+
+  // Empty 200 text/html is also rejected as HTML rather than silently returning {}.
+  installFetcher(() => new Response('', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html' },
+  }));
+  await assert.rejects(
+    () => api.hosts(),
+    (error: unknown) => error instanceof ApiError && /HTML/.test(error.message),
+  );
+
+  // Leading <!DOCTYPE html without text/html header is still caught.
+  installFetcher(() => new Response('  <!DOCTYPE html><html></html>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/plain' },
+  }));
+  await assert.rejects(
+    () => api.hosts(),
+    (error: unknown) => error instanceof ApiError && /HTML/.test(error.message),
+  );
+
+  // fetchCsrfToken also rejects HTML SPA fallback cleanly.
+  installFetcher(() => new Response('<!doctype html><html></html>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html' },
+  }));
+  await assert.rejects(
+    () => fetchCsrfToken(),
+    (error: unknown) => error instanceof ApiError && /\/auth\/csrf/.test(error.message) && /HTML/.test(error.message),
+  );
+});

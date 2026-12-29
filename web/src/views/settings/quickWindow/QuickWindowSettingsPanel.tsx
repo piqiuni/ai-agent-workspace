@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type Host,
   type LogicalProject,
   type ProviderId,
@@ -18,13 +17,30 @@ import {
   type QuickWindowReopenBehavior,
   type QuickWindowSettings,
 } from '../../../lib/api';
-import { comboFromKeyboardEvent } from '../../../lib/customShortcuts';
+import { globalHotkeyFromKeyboardEvent } from '../../../lib/customShortcuts';
 import { desktopBridge, type QuickComposeShortcutStatus } from '../../../lib/desktop';
 import { quickWindowDesktop } from '../../../lib/quickWindowDesktop';
 import { Spinner } from '../../../components/ui';
 import { useT } from '../../../i18n/store';
 import '../../../i18n/quickWindowCatalogs';
 import { QuickWindowHistorySection } from './QuickWindowHistorySection';
+import {
+  HOTKEY_PRESETS,
+  errMsg,
+  isValidGlobalHotkey,
+  isWindowsCopilotShortcut,
+  selectHotkeyDraft,
+  shortcutStatusKind,
+  type ShortcutStatusKind,
+} from './quickWindowHelpers';
+
+export {
+  isValidGlobalHotkey,
+  isWindowsCopilotShortcut,
+  selectHotkeyDraft,
+  shortcutStatusKind,
+  type ShortcutStatusKind,
+};
 
 export const DEFAULT_QUICK_WINDOW_SETTINGS: QuickWindowSettings = {
   enabled: true,
@@ -41,13 +57,6 @@ export const DEFAULT_QUICK_WINDOW_SETTINGS: QuickWindowSettings = {
   retentionDays: 14,
 };
 
-const HOTKEY_PRESETS = [
-  'Ctrl+Shift+Space',
-  'Alt+Space',
-  'Ctrl+Alt+Space',
-  'Ctrl+Shift+K',
-] as const;
-
 export interface QuickWindowSettingsPanelProps {
   hosts?: Host[];
   logicalProjects?: LogicalProject[];
@@ -56,60 +65,6 @@ export interface QuickWindowSettingsPanelProps {
   initialSettings?: QuickWindowSettings;
   initialHistory?: QuickWindowHistoryItem[];
   autoLoad?: boolean;
-}
-
-function errMsg(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
-}
-
-export function isValidGlobalHotkey(combo: string): boolean {
-  const parts = combo
-    .split('+')
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (parts.length < 2) return false;
-  const modifiers = new Set(['ctrl', 'control', 'meta', 'super', 'cmd', 'command', 'win', 'alt', 'option', 'shift']);
-  let modifierCount = 0;
-  let triggerCount = 0;
-  for (const part of parts) {
-    const lower = part.toLowerCase();
-    if (modifiers.has(lower)) {
-      modifierCount += 1;
-    } else {
-      triggerCount += 1;
-    }
-  }
-  return modifierCount > 0 && triggerCount === 1;
-}
-
-export type ShortcutStatusKind =
-  | 'registered'
-  | 'conflict'
-  | 'unavailable'
-  | 'disabled'
-  | 'unknown';
-
-export function shortcutStatusKind(
-  status: QuickComposeShortcutStatus | null,
-): ShortcutStatusKind {
-  if (!status) return 'unknown';
-  const state = status.status;
-  if (state === 'registered' || state === 'conflict' || state === 'unavailable' || state === 'disabled') {
-    return state;
-  }
-  if (status.registered) return 'registered';
-  if (status.error) return 'conflict';
-  return 'unknown';
-}
-
-export function selectHotkeyDraft(
-  settings: QuickWindowSettings,
-  combo: string,
-): QuickWindowSettings | null {
-  if (!isValidGlobalHotkey(combo)) return null;
-  return { ...settings, shortcut: combo, enabled: true };
 }
 
 export function QuickWindowSettingsPanel({
@@ -346,7 +301,7 @@ export function QuickWindowSettingsPanel({
       setRecording(false);
       return;
     }
-    const combo = comboFromKeyboardEvent(event);
+    const combo = globalHotkeyFromKeyboardEvent(event);
     if (!combo) return;
     selectHotkey(combo);
   };
@@ -550,6 +505,16 @@ export function QuickWindowSettingsPanel({
             {t('settings.quickWindow.hotkeyConflictHint')}
           </p>
         )}
+        <p
+          className={`qw-hotkey-hint qw-info-note${
+            isWindowsCopilotShortcut(draft.shortcut) ? ' qw-hotkey-hint--warn' : ''
+          }`}
+          data-qw-copilot-hint="true"
+        >
+          {isWindowsCopilotShortcut(draft.shortcut)
+            ? t('settings.quickWindow.copilotWarning')
+            : t('settings.quickWindow.copilotHint')}
+        </p>
         {lastHotkeyError ? (
           <p className="qw-hotkey-hint qw-hotkey-hint--warn" role="alert">
             {t('settings.quickWindow.error.summonFailed', { error: lastHotkeyError })}
@@ -607,6 +572,9 @@ export function QuickWindowSettingsPanel({
               <option value="agy">AGY</option>
               <option value="claude-code">Claude Code</option>
             </select>
+            <span className="qw-field-hint">
+              {t('settings.quickWindow.defaultProviderHint')}
+            </span>
           </label>
 
           <label className="qw-field">
@@ -757,6 +725,10 @@ export function QuickWindowSettingsPanel({
               />
               <span>{t('settings.quickWindow.rememberBounds')}</span>
             </label>
+          </div>
+
+          <div className="qw-info-note qw-full-span" data-qw-process-model-note="true">
+            {t('settings.quickWindow.processModelNote')}
           </div>
 
           <div className="qw-actions-row qw-full-span">

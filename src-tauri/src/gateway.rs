@@ -279,7 +279,8 @@ impl GatewayManager {
         let base_url = self.status.base_url.as_deref().ok_or_else(|| "Gateway URL is unavailable".to_string())?;
         let url = Url::parse(base_url).map_err(|error| error.to_string())?;
         let window = app.get_webview_window("main").ok_or_else(|| "Main application window is unavailable".to_string())?;
-        window.navigate(url).map_err(|error| error.to_string())?;
+        if window.eval(&gateway_replace_navigation_script(&url)).is_err() { window.navigate(url).map_err(|error| error.to_string())?; }
+        crate::webview_memory::disable_webview2_swipe_navigation(&window);
         crate::window_chrome::sync_webview_bounds(&window);
         Ok(())
     }
@@ -700,6 +701,11 @@ fn probe_gateway(port: u16) -> ProbeResult {
     } else {
         ProbeResult::Conflict(format!("Port {port} is occupied by a non-Gateway service"))
     }
+}
+
+pub(crate) fn gateway_replace_navigation_script(url: &Url) -> String {
+    let encoded = serde_json::to_string(url.as_str()).unwrap_or_else(|_| "\"about:blank\"".to_string());
+    format!("window.location.replace({encoded});")
 }
 
 #[cfg(test)]

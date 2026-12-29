@@ -451,3 +451,12 @@ fn gateway_node_extra_args_caps_heap_only_for_node_binaries() {
     );
     assert!(gateway_node_extra_args(Path::new("/usr/bin/mock-gateway")).is_empty());
 }
+
+#[test]
+fn gateway_replace_navigation_script_replaces_history_and_escapes_url() {
+    let url = Url::parse("http://127.0.0.1:8060/?a=1&b=\"x\"").expect("valid url");
+    let script = gateway_replace_navigation_script(&url);
+    assert!(script.starts_with("window.location.replace(\"http://127.0.0.1:8060/"));
+    assert!(script.ends_with(");"));
+    assert!(script.contains("%22x%22") || script.contains("\\\"x\\\""));
+}

@@ -33,6 +33,10 @@ export const quickWindow = {
     '{shortcut} is selected but not registered yet. Apply the shortcut to register it.',
   'settings.quickWindow.hotkeyConflictHint':
     'If another app or the input method owns this combination, choose another preset. Nothing is force-claimed.',
+  'settings.quickWindow.copilotHint':
+    'Windows 11 Copilot key sends Win+Shift+F23, which is typically reserved by the OS (error 1409). To bind that physical key, remap it via PowerToys Keyboard Manager or Windows Settings to Ctrl+Shift+F23 or Ctrl+Shift+Space.',
+  'settings.quickWindow.copilotWarning':
+    'Win+Shift+F23 (Windows 11 Copilot key) is usually intercepted by the OS (ERROR_HOTKEY_ALREADY_REGISTERED / 1409). Use Ctrl+Shift+F23 or Win+Shift+F24 instead, or remap the Copilot key with PowerToys.',
   'settings.quickWindow.defaultMode': 'Default launch mode',
   'settings.quickWindow.modeTemporary': 'Temporary chat (isolated from workspace sidebar)',
   'settings.quickWindow.modeProject': 'Bound project / workspace chat',
@@ -41,7 +45,11 @@ export const quickWindow = {
   'settings.quickWindow.defaultProject': 'Bound project / workspace',
   'settings.quickWindow.defaultProjectNone': 'None (use temporary scratch directory)',
   'settings.quickWindow.defaultProvider': 'Default Agent / Provider',
-  'settings.quickWindow.providerAuto': 'Auto (first ready Agent)',
+  'settings.quickWindow.providerAuto': 'Remember last used (fallback to first ready)',
+  'settings.quickWindow.defaultProviderHint':
+    'Remember last used restores your most recent Agent on launch; you can also pin a specific Agent.',
+  'settings.quickWindow.processModelNote':
+    'Process model: Only one Gateway process stays resident. Creating or switching Quick Window chats does not keep an extra process alive per session—CLI child processes launch on demand for active or kept-alive turns.',
   'settings.quickWindow.reopenBehavior': 'When reopening Quick Window',
   'settings.quickWindow.reopenNew': 'Always start a fresh conversation',
   'settings.quickWindow.reopenResume': 'Resume recent quick chat within idle timeout',

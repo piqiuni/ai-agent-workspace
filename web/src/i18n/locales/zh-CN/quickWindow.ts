@@ -30,6 +30,10 @@ export const quickWindow = {
     '已选择 {shortcut}，但尚未注册。点击“应用快捷键”完成注册。',
   'settings.quickWindow.hotkeyConflictHint':
     '若组合键已被输入法或其他应用占用，请改选其他预设；应用不会强制抢占。',
+  'settings.quickWindow.copilotHint':
+    'Windows 11 Copilot 键默认发送 Win+Shift+F23，通常被系统预留（错误码 1409）无法直接全局注册。如需使用该物理键，可在 PowerToys Keyboard Manager 或系统设置中将其重映射为 Ctrl+Shift+F23 或 Ctrl+Shift+Space。',
+  'settings.quickWindow.copilotWarning':
+    '检测到 Win+Shift+F23（Windows 11 Copilot 键）：系统通常会在 OS 层拦截并占满该热键（ERROR_HOTKEY_ALREADY_REGISTERED / 1409）。请改用 Ctrl+Shift+F23 / Win+Shift+F24，或通过 PowerToys 重映射 Copilot 键。',
   'settings.quickWindow.defaultMode': '默认对话模式',
   'settings.quickWindow.modeTemporary': '临时对话（默认隔离，不进入左侧项目列表）',
   'settings.quickWindow.modeProject': '绑定项目 / 工作区会话',
@@ -38,7 +42,11 @@ export const quickWindow = {
   'settings.quickWindow.defaultProject': '默认绑定项目 / 工作区',
   'settings.quickWindow.defaultProjectNone': '不绑定（使用小窗临时草稿目录）',
   'settings.quickWindow.defaultProvider': '默认 Agent / 提供方',
-  'settings.quickWindow.providerAuto': '自动选择首个就绪 Agent',
+  'settings.quickWindow.providerAuto': '记忆上次使用（无记录时选首个就绪）',
+  'settings.quickWindow.defaultProviderHint':
+    '选“记忆上次使用”会在下次打开时优先恢复最近使用的 Agent；也可直接固定某个 Agent。',
+  'settings.quickWindow.processModelNote':
+    '进程说明：应用仅常驻单个 Gateway 进程，新建或切换小窗对话不会常驻额外进程；仅在活跃执行或保活 CLI 会话时按需拉起对应子进程。',
   'settings.quickWindow.reopenBehavior': '再次唤出小窗时',
   'settings.quickWindow.reopenNew': '始终新建一轮独立对话',
   'settings.quickWindow.reopenResume': '超时时间内自动续接最近小窗对话',

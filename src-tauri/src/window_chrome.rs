@@ -538,6 +538,7 @@ pub fn configure_main_window(app: &tauri::App) {
     mgr.is_restoring.store(true, Ordering::SeqCst);
     let restore_guard = RestoreGuard(&mgr.is_restoring);
     apply_frameless_chrome_inner(&window);
+    crate::webview_memory::configure_webview2_defaults(&window, SHELL_BACKGROUND_RGBA);
     let monitors = collect_monitor_geometries(&window);
     if let Some(p) = resolve_main_window_placement(&state, &monitors) {
         let _ = window.set_position(Position::Physical(PhysicalPosition::new(p.physical_x, p.physical_y)));
