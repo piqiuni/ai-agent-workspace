@@ -494,3 +494,133 @@ test('QuickWindowTranscript renders at most QUICK_WINDOW_MAX_VISIBLE_TURNS newes
   assert.equal(html.includes('MSG_MARKER_15'), true);
   assert.equal(html.includes(`MSG_MARKER_${total - 1}`), true);
 });
+
+test('#662 globalHotkeyFromKeyboardEvent preserves Win and F13-F24 and settings render Copilot + process model copy', async () => {
+  const { comboFromKeyboardEvent, globalHotkeyFromKeyboardEvent } = await import(
+    '../src/lib/customShortcuts'
+  );
+  const { isWindowsCopilotShortcut } = await import(
+    '../src/views/settings/quickWindow/quickWindowHelpers'
+  );
+  const { zhCN } = await import('../src/i18n/locales/zh-CN');
+  const { enUS } = await import('../src/i18n/locales/en-US');
+
+  assert.equal(
+    globalHotkeyFromKeyboardEvent({ key: 'F23', code: 'F23', metaKey: true, shiftKey: true }),
+    'Win+Shift+F23',
+  );
+  assert.equal(
+    globalHotkeyFromKeyboardEvent({ key: 'f24', ctrlKey: true, shiftKey: true }),
+    'Ctrl+Shift+F24',
+  );
+  // In-app shortcut combo recording retains Ctrl mapping for metaKey.
+  assert.equal(
+    comboFromKeyboardEvent({ key: 'k', code: 'KeyK', metaKey: true }),
+    'Ctrl+K',
+  );
+
+  assert.equal(isWindowsCopilotShortcut('Win+Shift+F23'), true);
+  assert.equal(isWindowsCopilotShortcut('super+shift+f23'), true);
+  assert.equal(isWindowsCopilotShortcut('Meta+Shift+F23'), true);
+  assert.equal(isWindowsCopilotShortcut('Ctrl+Shift+F23'), false);
+  assert.equal(isWindowsCopilotShortcut('Win+Shift+F24'), false);
+
+  setLocale('en-US');
+  const html = renderToStaticMarkup(
+    React.createElement(QuickWindowSettingsPanel, {
+      autoLoad: false,
+      initialSettings: { ...DEFAULT_QUICK_WINDOW_SETTINGS, shortcut: 'Win+Shift+F23' },
+      initialHistory: [],
+    }),
+  );
+  assert.match(html, /data-qw-copilot-hint="true"/);
+  assert.match(html, /qw-hotkey-hint--warn/);
+  assert.match(html, /ERROR_HOTKEY_ALREADY_REGISTERED \/ 1409/);
+  assert.match(html, /Remember last used \(fallback to first ready\)/);
+  assert.match(html, /data-qw-process-model-note="true"/);
+  assert.match(html, /Only one Gateway process stays resident/);
+
+  for (const key of [
+    'settings.quickWindow.copilotHint',
+    'settings.quickWindow.copilotWarning',
+    'settings.quickWindow.defaultProviderHint',
+    'settings.quickWindow.processModelNote',
+  ]) {
+    assert.ok((zhCN as Record<string, string>)[key], `zh missing ${key}`);
+    assert.ok((enUS as Record<string, string>)[key], `en missing ${key}`);
+  }
+});
+
+test('#662 providerPreference remembers last used Agent on auto mode and respects explicit pin', async () => {
+  const {
+    LAST_QUICK_WINDOW_PROVIDER_KEY,
+    readLastUsedQuickWindowProvider,
+    rememberLastUsedQuickWindowProvider,
+    resolveQuickWindowEffectiveProvider,
+  } = await import('../src/views/quickWindow/providerPreference');
+
+  const backing = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, value); },
+    removeItem: (key: string) => { backing.delete(key); },
+  };
+  assert.equal(readLastUsedQuickWindowProvider(storage), null);
+  rememberLastUsedQuickWindowProvider('claude-code', storage);
+  assert.equal(backing.get(LAST_QUICK_WINDOW_PROVIDER_KEY), 'claude-code');
+  assert.equal(readLastUsedQuickWindowProvider(storage), 'claude-code');
+
+  const host = {
+    id: 'host-1',
+    name: 'win',
+    kind: 'local' as const,
+    baseUrl: null,
+    sshTarget: null,
+    status: 'online' as const,
+    enabled: true,
+    providers: ['codex', 'agy', 'claude-code'] as const,
+  };
+  const caps = [
+    descriptor('codex', 'supported'),
+    descriptor('agy', 'supported'),
+    descriptor('claude-code', 'supported'),
+  ];
+
+  // Auto mode honors last used provider instead of unconditionally picking codex.
+  assert.equal(
+    resolveQuickWindowEffectiveProvider({
+      selectedProvider: 'auto',
+      lastUsedProvider: 'claude-code',
+      targetHost: host,
+      targetHostId: 'host-1',
+      capabilities: caps,
+    }),
+    'claude-code',
+  );
+  // Falls back to first ready when remembered provider is unsupported.
+  assert.equal(
+    resolveQuickWindowEffectiveProvider({
+      selectedProvider: 'auto',
+      lastUsedProvider: 'claude-code',
+      targetHost: host,
+      targetHostId: 'host-1',
+      capabilities: [descriptor('codex', 'supported'), descriptor('claude-code', 'unsupported')],
+    }),
+    'codex',
+  );
+  // Explicit pin overrides remembered provider.
+  assert.equal(
+    resolveQuickWindowEffectiveProvider({
+      selectedProvider: 'agy',
+      lastUsedProvider: 'claude-code',
+      targetHost: host,
+      targetHostId: 'host-1',
+      capabilities: caps,
+    }),
+    'agy',
+  );
+
+  // theme.css guards root horizontal overscroll to prevent swipe navigation.
+  const themeCss = readFileSync(join(ROOT, 'src/styles/theme.css'), 'utf8');
+  assert.match(themeCss, /html,\s*body\s*\{[^}]*overscroll-behavior-x:\s*none;/);
+});

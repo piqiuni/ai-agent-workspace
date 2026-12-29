@@ -380,6 +380,7 @@ body,
 html,
 body {
   background: var(--bg);
+  overscroll-behavior-x: none;
 }
 
 body {

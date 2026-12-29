@@ -85,6 +85,23 @@
   color: var(--warn-text);
 }
 
+.qw-info-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.qw-field-hint {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
 .qw-hotkey-status {
   padding: 8px 10px;
   border-radius: var(--radius-sm);

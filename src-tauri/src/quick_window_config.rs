@@ -109,6 +109,13 @@ pub struct QuickWindowOpenSessionPayload {
 /// Requires at least one modifier key and a non-modifier trigger key so OS-wide
 /// single-key bindings are rejected cleanly.
 pub fn normalize_and_validate_hotkey(raw: &str) -> Result<(String, String), String> {
+    normalize_and_validate_hotkey_for(raw, cfg!(target_os = "windows"))
+}
+
+pub(crate) fn normalize_and_validate_hotkey_for(
+    raw: &str,
+    is_windows: bool,
+) -> Result<(String, String), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Shortcut cannot be empty".to_string());
@@ -159,17 +166,37 @@ pub fn normalize_and_validate_hotkey(raw: &str) -> Result<(String, String), Stri
         spec_tokens.push("ALT");
         label_tokens.push("Alt".to_string());
     }
+    if has_super {
+        spec_tokens.push("SUPER");
+        label_tokens.push(if is_windows { "Win" } else { "Super" }.to_string());
+    }
     if has_shift {
         spec_tokens.push("SHIFT");
         label_tokens.push("Shift".to_string());
     }
-    if has_super {
-        spec_tokens.push("SUPER");
-        label_tokens.push("Super".to_string());
-    }
     spec_tokens.push(spec_key);
     label_tokens.push(label_key);
     Ok((spec_tokens.join("+"), label_tokens.join("+")))
+}
+
+/// Returns true when the shortcut matches the Windows 11 Copilot hardware key
+/// chord (`Win+Shift+F23` / `Super+Shift+F23`).
+pub fn is_windows_copilot_shortcut(raw: &str) -> bool {
+    matches!(
+        normalize_and_validate_hotkey_for(raw, true),
+        Ok((spec, _)) if spec == "SUPER+SHIFT+F23"
+    )
+}
+
+/// Enriches OS registration errors for the Windows 11 Copilot key chord with
+/// actionable context about OS-level reservation and remapping options.
+pub fn annotate_shortcut_registration_error(label: &str, err: String) -> String {
+    if is_windows_copilot_shortcut(label) {
+        return format!(
+            "{err} — Windows 11 reserves Win+Shift+F23 for the Copilot key (ERROR_HOTKEY_ALREADY_REGISTERED / 1409). Remap the Copilot key (e.g. via PowerToys Keyboard Manager) to Ctrl+Shift+F23 or Ctrl+Shift+Space."
+        );
+    }
+    err
 }
 
 fn normalize_trigger_key(token: &str) -> Result<(&'static str, String), String> {
@@ -213,6 +240,18 @@ fn normalize_trigger_key(token: &str) -> Result<(&'static str, String), String> 
         "f10" => Ok(("F10", "F10".to_string())),
         "f11" => Ok(("F11", "F11".to_string())),
         "f12" => Ok(("F12", "F12".to_string())),
+        "f13" => Ok(("F13", "F13".to_string())),
+        "f14" => Ok(("F14", "F14".to_string())),
+        "f15" => Ok(("F15", "F15".to_string())),
+        "f16" => Ok(("F16", "F16".to_string())),
+        "f17" => Ok(("F17", "F17".to_string())),
+        "f18" => Ok(("F18", "F18".to_string())),
+        "f19" => Ok(("F19", "F19".to_string())),
+        "f20" => Ok(("F20", "F20".to_string())),
+        "f21" => Ok(("F21", "F21".to_string())),
+        "f22" => Ok(("F22", "F22".to_string())),
+        "f23" => Ok(("F23", "F23".to_string())),
+        "f24" => Ok(("F24", "F24".to_string())),
         _ => Err(format!("Unsupported shortcut key: {token}")),
     }
 }
@@ -348,6 +387,40 @@ mod tests {
         assert!(normalize_and_validate_hotkey("Space").is_err());
         assert!(normalize_and_validate_hotkey("Ctrl").is_err());
         assert!(normalize_and_validate_hotkey("").is_err());
+    }
+
+    #[test]
+    fn hotkey_supports_f13_through_f24_and_copilot_chord_normalization() {
+        for n in 13..=24 {
+            let input = format!("Ctrl+Shift+f{n}");
+            let expected = (format!("CTRL+SHIFT+F{n}"), format!("Ctrl+Shift+F{n}"));
+            assert_eq!(normalize_and_validate_hotkey(&input), Ok(expected));
+        }
+        assert_eq!(
+            normalize_and_validate_hotkey_for("shift + win + f23", true),
+            Ok(("SUPER+SHIFT+F23".to_string(), "Win+Shift+F23".to_string()))
+        );
+        assert_eq!(
+            normalize_and_validate_hotkey_for("Win+Shift+F23", false),
+            Ok(("SUPER+SHIFT+F23".to_string(), "Super+Shift+F23".to_string()))
+        );
+        assert!(is_windows_copilot_shortcut("Win+Shift+F23"));
+        assert!(is_windows_copilot_shortcut("super+shift+f23"));
+        assert!(is_windows_copilot_shortcut("Meta+Shift+F23"));
+        assert!(!is_windows_copilot_shortcut("Ctrl+Shift+F23"));
+        assert!(!is_windows_copilot_shortcut("Win+Shift+F24"));
+
+        let annotated = annotate_shortcut_registration_error(
+            "Win+Shift+F23",
+            "HotKey already registered".to_string(),
+        );
+        assert!(annotated.contains("Copilot"));
+        assert!(annotated.contains("PowerToys"));
+        assert!(annotated.contains("1409"));
+        assert_eq!(
+            annotate_shortcut_registration_error("Ctrl+Shift+F23", "err".to_string()),
+            "err"
+        );
     }
 
     #[test]

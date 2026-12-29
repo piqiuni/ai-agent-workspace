@@ -21,6 +21,7 @@ export interface QuickWindowOpenSessionEvent {
 
 export const QUICK_WINDOW_OPEN_CHANNEL = 'sovrel-quick-window-open-session';
 export const QUICK_WINDOW_DOM_EVENT = 'sovrel:quick-window-open-session';
+export const QUICK_WINDOW_PREPARE_SHOW_EVENT = 'sovrel:quick-window-prepare-show';
 
 const QUICK_WINDOW_IPC_TIMEOUT_MS = 3_000;
 
@@ -108,6 +109,24 @@ export const quickWindowDesktop = {
 
   async resetBounds(): Promise<boolean> {
     return invokeAction('reset_quick_window_bounds');
+  },
+
+  async confirmReady(seq?: number | null): Promise<boolean> {
+    return invokeAction('confirm_quick_window_ready', { seq: seq ?? null });
+  },
+
+  async listenPrepareShow(onPrepare: (seq: number) => void): Promise<() => void> {
+    if (!desktopBridge.hasNativeShell) return () => {};
+    try {
+      const { listen } = await import('@tauri-apps/api/event');
+      return await listen<number>(QUICK_WINDOW_PREPARE_SHOW_EVENT, (event) => {
+        if (typeof event.payload === 'number' && Number.isFinite(event.payload)) {
+          onPrepare(event.payload);
+        }
+      });
+    } catch {
+      return () => {};
+    }
   },
 
   async openInMainWindow(hostId: string, sessionId: string): Promise<boolean> {
