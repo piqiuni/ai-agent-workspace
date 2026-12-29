@@ -29,6 +29,7 @@ const { HostConnection } = await import("../src/rpc/host-connection.js");
 const {
   closeWindowsPinnedImageReaderHost,
   prewarmWindowsPinnedImageReader,
+  runWindowsPinnedImageReader,
 } = await import("../src/windowsPinnedImageReader.js");
 
 const user = dbMod.createUser({
@@ -328,6 +329,23 @@ test("windowsPinnedImageReader shuts down idle host and lazily respawns on next 
 
     await prewarmWindowsPinnedImageReader({ idleTimeoutMs: 0, onCompile });
     assert.equal(compiles, 2, "idle host should have exited and respawned cleanly");
+
+    // Also verify runWindowsPinnedImageReader schedules idle exit AFTER drainWorkQueue clears activeWork
+    const sampleRoot = path.join(tempRoot, "pinned-img-root");
+    fs.mkdirSync(sampleRoot, { recursive: true });
+    await runWindowsPinnedImageReader(sampleRoot, "missing.png", 1024, {
+      idleTimeoutMs: 250,
+      onCompile,
+    });
+    assert.equal(compiles, 2, "reuses warm host while active");
+
+    await new Promise((resolve) => setTimeout(resolve, 650));
+
+    await runWindowsPinnedImageReader(sampleRoot, "missing.png", 1024, {
+      idleTimeoutMs: 0,
+      onCompile,
+    });
+    assert.equal(compiles, 3, "host must exit after runWindowsPinnedImageReader idle TTL and respawn");
   } finally {
     await closeWindowsPinnedImageReaderHost();
   }

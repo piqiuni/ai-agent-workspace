@@ -5,7 +5,11 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import zlib from "node:zlib";
 import { env } from "./env.js";
 import {
+  clearIdleTimer,
   MAX_WINDOWS_PINNED_IMAGE_QUEUE,
+  removeLegacyWindowsPinnedImageCache,
+  resolveIdleTimeoutMs,
+  sameWindowsPath,
   WindowsPinnedImageReaderCancelledError,
   WindowsPinnedImageReaderTimedOutError,
   WindowsPinnedImageReaderUnavailableError,
@@ -51,7 +55,6 @@ const WINDOWS_PINNED_IMAGE_READER_SOURCE = (() => {
 const HOST_PROTOCOL = "sovrel-windows-image-reader-v1";
 const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
-const DEFAULT_IDLE_HOST_TTL_MS = 3 * 60 * 1000;
 const READY_LINE_LIMIT_BYTES = 64 * 1024;
 const RESPONSE_OVERHEAD_BYTES = 520 * 1024;
 const MAX_REQUEST_LINE_BYTES = 256 * 1024;
@@ -120,33 +123,9 @@ let closingPromise: Promise<void> | null = null;
 let nextRequestId = 1;
 let exitHookInstalled = false;
 
-function resolveIdleTimeoutMs(options: WindowsPinnedImageReaderOptions): number {
-  if (options.idleTimeoutMs !== undefined) {
-    return Number.isSafeInteger(options.idleTimeoutMs) && options.idleTimeoutMs >= 0
-      ? options.idleTimeoutMs
-      : DEFAULT_IDLE_HOST_TTL_MS;
-  }
-  const raw = process.env.SOVREL_WINDOWS_IMAGE_HOST_IDLE_MS;
-  if (raw !== undefined && raw.trim() !== "") {
-    const parsed = Number(raw);
-    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
-  }
-  return DEFAULT_IDLE_HOST_TTL_MS;
-}
-
-function clearIdleTimer(runtime: HostRuntime): void {
-  if (runtime.idleTimer) {
-    clearTimeout(runtime.idleTimer);
-    runtime.idleTimer = undefined;
-  }
-}
-
-function scheduleIdleShutdown(
-  runtime: HostRuntime,
-  options: WindowsPinnedImageReaderOptions,
-): void {
+function scheduleIdleShutdown(runtime: HostRuntime): void {
   clearIdleTimer(runtime);
-  const ttlMs = resolveIdleTimeoutMs(options);
+  const ttlMs = runtime.idleTimeoutMs ?? 0;
   if (ttlMs <= 0 || runtime.dead || closing || activeWork || workQueue.length > 0) {
     return;
   }
@@ -196,13 +175,6 @@ function cancelledResult(message = "image read cancelled"): WindowsPinnedImageRe
     code: null,
     timedOut: true,
   };
-}
-
-function sameWindowsPath(left: string, right: string): boolean {
-  return (
-    path.resolve(left).replaceAll("/", "\\").toLowerCase() ===
-    path.resolve(right).replaceAll("/", "\\").toLowerCase()
-  );
 }
 
 function verifiedSystemPowerShell(): string | null {
@@ -523,7 +495,17 @@ function drainWorkQueue(): void {
       );
     } finally {
       if (activeWork === entry) activeWork = null;
-      if (!closing) drainWorkQueue();
+      if (!closing && workQueue.length > 0) {
+        drainWorkQueue();
+      } else if (
+        !closing &&
+        activeHost &&
+        !activeHost.dead &&
+        activeHost.ready &&
+        !activeHost.pending
+      ) {
+        scheduleIdleShutdown(activeHost);
+      }
     }
   })();
 }
@@ -651,34 +633,6 @@ async function requestHost(
   });
 }
 
-async function removeLegacyWindowsPinnedImageCache(
-  options: WindowsPinnedImageReaderOptions,
-): Promise<void> {
-  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
-  const legacy = path.join(
-    dataDir,
-    "native-helpers",
-    "win32-pinned-image-reader",
-  );
-  try {
-    const stat = await fs.promises.lstat(legacy);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      await fs.promises.rm(legacy, { force: true });
-      return;
-    }
-    const real = await fs.promises.realpath(legacy);
-    if (!sameWindowsPath(real, legacy)) return;
-    await fs.promises.rm(legacy, { recursive: true, force: true });
-    try {
-      await fs.promises.rmdir(path.dirname(legacy));
-    } catch {
-      // The parent may contain other native helpers from another feature.
-    }
-  } catch {
-    // Missing or intentionally untrusted legacy cache is ignored.
-  }
-}
-
 export async function prewarmWindowsPinnedImageReader(
   options: WindowsPinnedImageReaderOptions = {},
 ): Promise<string> {
@@ -692,7 +646,8 @@ export async function prewarmWindowsPinnedImageReader(
   const runtime = await ensureHost(options, generation);
   if (closing || generation !== lifecycleGeneration) throw unavailable();
   if (options.signal?.aborted) throw cancelledError();
-  scheduleIdleShutdown(runtime, options);
+  runtime.idleTimeoutMs = resolveIdleTimeoutMs(options);
+  if (!activeWork && workQueue.length === 0) scheduleIdleShutdown(runtime);
   return runtime.executable;
 }
 
@@ -723,18 +678,15 @@ export async function runWindowsPinnedImageReader(
       if (closing || generation !== lifecycleGeneration) throw unavailable();
       if (options.signal?.aborted) return cancelledResult();
       if (Date.now() >= deadlineAt) throw timedOutError();
-      try {
-        return await requestHost(
-          runtime,
-          root,
-          target,
-          maxBytes,
-          deadlineAt,
-          options,
-        );
-      } finally {
-        scheduleIdleShutdown(runtime, options);
-      }
+      runtime.idleTimeoutMs = resolveIdleTimeoutMs(options);
+      return requestHost(
+        runtime,
+        root,
+        target,
+        maxBytes,
+        deadlineAt,
+        options,
+      );
     }, options.signal, timeoutMs);
   } catch (error) {
     if (error instanceof WindowsPinnedImageReaderCancelledError) {

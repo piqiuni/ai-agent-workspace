@@ -74,59 +74,13 @@ import {
   mergeStreamSessionSummary,
 } from './streamSessionSummary';
 
+import type {
+  SessionStreamController,
+  UseSessionStreamOptions,
+} from './useSessionStreamTypes';
+
 export { mergeStreamSessionSummary };
-
-export interface UseSessionStreamOptions {
-  store: TranscriptStore;
-  streamRef: SessionStreamRef | null;
-  tabSessionsByHost: Map<string, SessionSummary[]>;
-  selectedHostId: string | null;
-  selectedClaude: boolean;
-  streamRetryKey: number;
-  markReadSession: (key: string) => void;
-  markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
-  patchSessionSummary: (
-    hostId: string,
-    sessionId: string,
-    next: SessionSummary,
-  ) => void;
-  patchSessionStatus: (
-    hostId: string,
-    sessionId: string,
-    status: SessionStatus,
-  ) => void;
-  patchSessionSwarmSummary?: (
-    hostId: string,
-    sessionId: string,
-    swarmSummary: AgySwarmSummary | null,
-  ) => void;
-  setSession: Dispatch<SetStateAction<SessionSummary | null>>;
-  setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
-  setError: Dispatch<SetStateAction<string>>;
-}
-
-export interface SessionStreamController {
-  structure: TurnView[];
-  streamPhase: StreamPhase;
-  streamAttempt: number;
-  sessionOpen: SessionOpenProgress;
-  approvals: ApprovalEvent[];
-  acpUsage: AcpUsage | null;
-  acpConfigOptions: AcpConfigOption[];
-  swarmEvent: AgySwarmUpdateEvent | null;
-  swarmSnapshot: AgySwarmSnapshot | null;
-  sessionLoading: boolean;
-  hasServerOlder: boolean;
-  loadingOlderHistory: boolean;
-  loadFullHistory: () => Promise<void>;
-  claudeCapability: BoundCapabilityDescriptor | undefined;
-  claudeDetail: ClaudeTranscriptDetail | null;
-  claudeSetup: ClaudeSetupState | null;
-  removeApproval: (approvalId: string) => void;
-  reloadClaudeCapability: () => void;
-  setAcpConfigOptions: Dispatch<SetStateAction<AcpConfigOption[]>>;
-  setClaudeSetup: Dispatch<SetStateAction<ClaudeSetupState | null>>;
-}
+export type { SessionStreamController, UseSessionStreamOptions };
 
 function addApproval(
   current: ApprovalEvent[],
@@ -675,7 +629,7 @@ export function useSessionStream({
       },
     };
     const closeStream = () => {
-      itemBatcher.flush();
+      if (active) itemBatcher.flush();
       clearOpenTimeout();
       clearFallback();
       if (handle) {
@@ -683,7 +637,7 @@ export function useSessionStream({
         handle = null;
         closing.close();
       }
-      setStreamPhase('stopped');
+      if (active) setStreamPhase('stopped');
     };
 
     const openStream = () => {

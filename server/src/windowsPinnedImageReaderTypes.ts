@@ -1,6 +1,10 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { env } from "./env.js";
 
 export const MAX_WINDOWS_PINNED_IMAGE_QUEUE = 32;
+export const DEFAULT_IDLE_HOST_TTL_MS = 3 * 60 * 1000;
 
 export class WindowsPinnedImageReaderUnavailableError extends Error {
   constructor(
@@ -70,6 +74,7 @@ export interface HostRuntime {
   stderrBytes: number;
   startupTimer?: ReturnType<typeof setTimeout>;
   idleTimer?: ReturnType<typeof setTimeout>;
+  idleTimeoutMs?: number;
   readyResolve?: (runtime: HostRuntime) => void;
   readyReject?: (error: Error) => void;
   pending?: PendingRequest;
@@ -117,4 +122,60 @@ export function validBase64(value: unknown, maxLength: number): value is string 
     }
   }
   return true;
+}
+
+export function sameWindowsPath(left: string, right: string): boolean {
+  return (
+    path.resolve(left).replaceAll("/", "\\").toLowerCase() ===
+    path.resolve(right).replaceAll("/", "\\").toLowerCase()
+  );
+}
+
+export function resolveIdleTimeoutMs(options: WindowsPinnedImageReaderOptions): number {
+  if (options.idleTimeoutMs !== undefined) {
+    return Number.isSafeInteger(options.idleTimeoutMs) && options.idleTimeoutMs >= 0
+      ? options.idleTimeoutMs
+      : DEFAULT_IDLE_HOST_TTL_MS;
+  }
+  const raw = process.env.SOVREL_WINDOWS_IMAGE_HOST_IDLE_MS;
+  if (raw !== undefined && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return DEFAULT_IDLE_HOST_TTL_MS;
+}
+
+export function clearIdleTimer(runtime: HostRuntime): void {
+  if (runtime.idleTimer) {
+    clearTimeout(runtime.idleTimer);
+    runtime.idleTimer = undefined;
+  }
+}
+
+export async function removeLegacyWindowsPinnedImageCache(
+  options: WindowsPinnedImageReaderOptions,
+): Promise<void> {
+  const dataDir = path.resolve(options.dataDir ?? env.dataDir);
+  const legacy = path.join(
+    dataDir,
+    "native-helpers",
+    "win32-pinned-image-reader",
+  );
+  try {
+    const stat = await fs.promises.lstat(legacy);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      await fs.promises.rm(legacy, { force: true });
+      return;
+    }
+    const real = await fs.promises.realpath(legacy);
+    if (!sameWindowsPath(real, legacy)) return;
+    await fs.promises.rm(legacy, { recursive: true, force: true });
+    try {
+      await fs.promises.rmdir(path.dirname(legacy));
+    } catch {
+      // The parent may contain other native helpers from another feature.
+    }
+  } catch {
+    // Missing or intentionally untrusted legacy cache is ignored.
+  }
 }

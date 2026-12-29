@@ -13,7 +13,7 @@ import {
   type HostRow,
 } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
-import { classifyHostError, redactAbsolutePaths, type HostErrorKind } from "../probe.js";
+import { classifyHostError, redactAbsolutePaths } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
 import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
@@ -54,55 +54,12 @@ import {
   type ObservedReplayResult,
 } from "./host-observed-replay.js";
 
-export {
-  managedCodexAppServerPort,
-  runRemote,
-  runRemoteAsync,
-  runRemoteInput,
-  type RemoteAsyncLimits,
-  type RemoteAsyncResult,
-} from "./host-remote-exec.js";
-export {
-  MANAGED_REMOTE_CLEANUP_BUDGET_MS,
-  type HostConnectionRuntime,
-  type ManagedRemoteCleanup,
-} from "./host-managed-process.js";
-export {
-  MAX_OBSERVED_REPLAY_EVENTS,
-  type ObservedReplayEntry,
-  type ObservedReplayResetReason,
-  type ObservedReplayResult,
-  type ObservedReplayStatus,
-} from "./host-observed-replay.js";
+export { managedCodexAppServerPort, runRemote, runRemoteAsync, runRemoteInput, type RemoteAsyncLimits, type RemoteAsyncResult } from "./host-remote-exec.js";
+export { MANAGED_REMOTE_CLEANUP_BUDGET_MS, type HostConnectionRuntime, type ManagedRemoteCleanup } from "./host-managed-process.js";
+export { MAX_OBSERVED_REPLAY_EVENTS, type ObservedReplayEntry, type ObservedReplayResetReason, type ObservedReplayResult, type ObservedReplayStatus } from "./host-observed-replay.js";
 
-export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
-
-export interface HostState {
-  status: HostStatus;
-  lastSeenAt: number | null;
-  lastAttemptAt: number | null;
-  lastErrorAt: number | null;
-  errorKind: HostErrorKind | null;
-  error: string | null;
-  serverVersion: string | null;
-  codexHome: string | null;
-}
-
-export type HostEvent = Notification | ServerRequest;
-
-/**
- * Transport-level result of answering a pending server request. `accepted`
- * means the frame was written to the live transport, not that the Provider
- * executed or confirmed the requested action.
- */
-export type RequestResponseOutcome = "accepted" | "stale" | "outcome_unknown";
-
-export interface PendingRequest extends ServerRequest {
-  id: string;
-  hostId: string;
-  userId: string;
-  at: number;
-}
+import type { HostEvent, HostState, HostStatus, PendingRequest, RequestResponseOutcome } from "./host-connection-types.js";
+export type { HostEvent, HostState, HostStatus, PendingRequest, RequestResponseOutcome };
 
 const INIT_TIMEOUT_MS = Number(process.env.CODEX_HUB_INIT_TIMEOUT_MS || 25_000);
 
