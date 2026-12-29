@@ -57,6 +57,24 @@ export interface AcpSessionState {
 }
 
 export const sessions = new Map<string, AcpSessionState>();
+const activationListeners = new Set<(state: AcpSessionState) => void>();
+
+export function subscribeAcpSessionActivated(
+  listener: (state: AcpSessionState) => void,
+): () => void {
+  activationListeners.add(listener);
+  return () => activationListeners.delete(listener);
+}
+
+export function notifyAcpSessionActivated(state: AcpSessionState): void {
+  for (const listener of activationListeners) {
+    try {
+      listener(state);
+    } catch {
+      /* activation observers must never break ACP session registration */
+    }
+  }
+}
 
 export function sessionKey(userId: string, hostId: string, canonicalId: string): string {
   return `${userId}:${hostId}:${canonicalId}`;

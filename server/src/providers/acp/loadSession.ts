@@ -16,6 +16,7 @@ import {
   acpSessionFor,
   basenameOf,
   canonicalSessionId,
+  notifyAcpSessionActivated,
   sessions,
   sessionKey,
   type AcpSessionState,
@@ -197,6 +198,7 @@ export async function loadAcpSession(
     detachReplay = () => {};
     attachSession(state);
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    notifyAcpSessionActivated(state);
     return state;
   } catch (error) {
     detachReplay();

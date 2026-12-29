@@ -11,6 +11,8 @@ import {
 } from '../../lib/api';
 import { loadReadMap, saveReadMap, sessionKey } from './sessionEvents';
 import { normalizeSessionOwnership } from '../../lib/readonlySession';
+import { normalizeTimestamp } from '../../lib/format';
+import { isGenericSessionTitle } from './streamSessionSummary';
 
 export interface SessionIndexWriter {
   readMap: Record<string, number>;
@@ -138,11 +140,19 @@ export function useSessionIndexWriter({
           entry.id === sessionId
             ? normalizeSessionOwnership({
                 ...entry,
-                title: entry.customTitle || next.title,
+                title:
+                  entry.customTitle ||
+                  (!isGenericSessionTitle(next.title) || isGenericSessionTitle(entry.title)
+                    ? next.title
+                    : entry.title),
                 preview: next.preview,
                 model: next.model,
                 status: next.status,
-                updatedAt: next.updatedAt,
+                updatedAt:
+                  Math.max(
+                    normalizeTimestamp(entry.updatedAt) ?? 0,
+                    normalizeTimestamp(next.updatedAt) ?? 0,
+                  ) || next.updatedAt || entry.updatedAt,
                 externalBusy:
                   next.externalBusy !== undefined ? next.externalBusy : entry.externalBusy,
                 externalActivity:

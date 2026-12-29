@@ -19,6 +19,10 @@ export const REMOTE_BOOTSTRAP_PATH_ENTRIES: readonly string[] = [
   "/usr/local/bin",
   "/home/linuxbrew/.linuxbrew/bin",
   "/opt/homebrew/bin",
+  "$HOME/miniconda3/bin",
+  "$HOME/anaconda3/bin",
+  "$HOME/miniforge3/bin",
+  "/opt/conda/bin",
 ];
 
 const REMOTE_PATH_EXPR = `${REMOTE_BOOTSTRAP_PATH_ENTRIES.join(":")}:` + "${PATH:-/usr/bin:/bin}";

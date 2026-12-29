@@ -1,6 +1,7 @@
 import type { HostRow } from "../../db.js";
-import { cachedSession } from "../../sessions.js";
+import { cachedSession, cachedSummary } from "../../sessions.js";
 import { inspectLocalAgyBusyState } from "../../sessions/localAgySessions.js";
+import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions.js";
 import {
   acpSessionFor,
   hostSupportsAcp,
@@ -37,12 +38,23 @@ export async function ensureAcpSessionForMessage(
     options.bodyCwd?.trim() ||
     cachedSession(options.host.id, canonicalId)?.session.cwd?.trim() ||
     cachedSession(options.host.id, bareCid)?.session.cwd?.trim() ||
+    cachedSummary(options.host.id, canonicalId)?.cwd?.trim() ||
+    cachedSummary(options.host.id, bareCid)?.cwd?.trim() ||
     null;
 
   if (!resolvedCwd && options.host.config.kind === "local") {
     try {
       const inspection = inspectLocalAgyBusyState(bareCid);
       resolvedCwd = inspection.cwd?.trim() || null;
+    } catch {
+      resolvedCwd = null;
+    }
+  } else if (!resolvedCwd && options.host.config.kind === "ssh") {
+    try {
+      const remote = await readRemoteAgySessionTranscript(options.host.config, bareCid, {
+        turns: 1,
+      });
+      resolvedCwd = remote?.session.cwd?.trim() || null;
     } catch {
       resolvedCwd = null;
     }

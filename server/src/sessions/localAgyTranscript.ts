@@ -580,6 +580,8 @@ export function buildLocalAgyReadResult(
     lastGrowthAt?: number | null;
     paseoDir?: string;
     now?: number;
+    truncated?: boolean;
+    headTitle?: string | null;
   } = {},
 ): SessionReadResult & { session: LocalAgySessionSummary } {
   const activity = evaluateLocalAgyRuntimeActivity({
@@ -591,10 +593,16 @@ export function buildLocalAgyReadResult(
     paseoDir: options.paseoDir,
     now: options.now,
   });
+  const headTitle = options.headTitle ? extractAgyTitleFromText(options.headTitle) : null;
+  const dbTitle = state.dbMeta?.title ? extractAgyTitleFromText(state.dbMeta.title) : null;
+  const dbPreviewTitle = state.dbMeta?.preview ? extractAgyTitleFromText(state.dbMeta.preview) : null;
   const title =
     state.explicitTitle ||
+    headTitle ||
+    dbTitle ||
+    (!options.truncated ? state.userTitle : null) ||
+    dbPreviewTitle ||
     state.userTitle ||
-    (state.dbMeta?.title ? extractAgyTitleFromText(state.dbMeta.title) : null) ||
     state.swarmLabel ||
     `AGY · ${state.conversationId.slice(0, 8)}`;
 
@@ -656,6 +664,7 @@ export function buildLocalAgyReadResult(
     turns: slicedTurns,
     nextCursor: null,
     warning: null,
+    ...(options.truncated === true || state.turns.length > turnLimit ? { hasOlder: true } : {}),
     version: `${file.mtimeMs}:${file.size}:${activity.status}:${activity.externalBusy ? "ext" : "int"}`,
     usage,
   };

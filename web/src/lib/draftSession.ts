@@ -137,6 +137,7 @@ export async function submitDraftSession(options: {
       model: draft.model || undefined,
       effort: draft.effort || undefined,
       mode: draft.agyMode || undefined,
+      cwd: targetCwd ?? undefined,
       ...(images && images.length > 0 ? { images } : {}),
       ...(context ? { context } : {}),
     });

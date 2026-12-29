@@ -495,6 +495,7 @@ export function QuickComposeView({
         const result = await api.agySend(hostId, convId, tabSnapshot.draft, {
           model: tabSnapshot.model || undefined,
           effort: tabSnapshot.effort || undefined,
+          cwd: activeSession.cwd ?? undefined,
           ...(msgContext ? { context: msgContext } : {}),
         });
         if (user?.id) recordDeliveredInputForUser(user.id, tabSnapshot.draft, result);

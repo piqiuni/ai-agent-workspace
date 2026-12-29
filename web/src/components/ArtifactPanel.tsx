@@ -218,7 +218,11 @@ export function ArtifactPanel({
                 <h3 className="artifact-section-title">{t('console.artifact.changes')}</h3>
                 <div className="artifact-files">
                   {files.map((file, index) => (
-                    <ArtifactDiffFile file={file} key={`${file.path}-${index}`} />
+                    <ArtifactDiffFile
+                      file={file}
+                      sessionCwd={session?.cwd ?? null}
+                      key={`${file.path}-${index}`}
+                    />
                   ))}
                 </div>
               </section>
@@ -230,16 +234,34 @@ export function ArtifactPanel({
   );
 }
 
+export function formatArtifactDisplayPath(
+  filePath: string,
+  sessionCwd?: string | null,
+): string {
+  const normFile = filePath.replace(/\\/g, '/');
+  const normCwd = (sessionCwd ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (normCwd && (normFile === normCwd || normFile.startsWith(`${normCwd}/`))) {
+    const rel = normFile.slice(normCwd.length).replace(/^\/+/, '');
+    if (rel) return rel;
+  }
+  const parts = normFile.split('/').filter(Boolean);
+  if (parts.length <= 2) return filePath;
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
 const ArtifactDiffFile = memo(function ArtifactDiffFile({
   file,
+  sessionCwd,
 }: {
   file: { path: string; diff: string };
+  sessionCwd?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const lines = useMemo(
     () => (open ? file.diff.split('\n') : null),
     [open, file.diff],
   );
+  const displayPath = formatArtifactDisplayPath(file.path, sessionCwd);
 
   return (
     <details
@@ -250,7 +272,7 @@ const ArtifactDiffFile = memo(function ArtifactDiffFile({
       <summary data-local-path={file.path}>
         <FileDiff size={13} aria-hidden="true" />
         <ChevronRight size={12} aria-hidden="true" className="summary-chevron" />
-        <span className="file-path" title={file.path}>{file.path}</span>
+        <span className="file-path" title={file.path}>{displayPath}</span>
       </summary>
       {lines !== null ? (
         <pre className="diff-block">

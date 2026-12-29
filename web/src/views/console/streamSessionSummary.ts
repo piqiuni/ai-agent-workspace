@@ -1,6 +1,14 @@
 import type { SessionSummary } from '../../lib/api';
+import { normalizeTimestamp } from '../../lib/format';
 import { normalizeSessionOwnership } from '../../lib/readonlySession';
 import type { SessionStreamProvider } from '../../lib/sessionStream';
+
+const GENERIC_SESSION_TITLE_RE = /^(?:Untitled session|AGY · [0-9a-f]{6,})$/i;
+
+export function isGenericSessionTitle(title: string | null | undefined): boolean {
+  const trimmed = title?.trim() ?? '';
+  return !trimmed || GENERIC_SESSION_TITLE_RE.test(trimmed);
+}
 
 export type SessionStreamTransport = 'agy-sse' | 'claude-rest' | 'session-sse';
 
@@ -56,12 +64,21 @@ export function mergeStreamSessionSummary(
     incoming.originalTitle !== undefined
       ? incoming.originalTitle
       : current.originalTitle ?? (current.customTitle ? undefined : current.title);
+  const currentUpdated = normalizeTimestamp(current.updatedAt) ?? 0;
+  const incomingUpdated = normalizeTimestamp(incoming.updatedAt) ?? 0;
+  const mergedUpdatedAt =
+    Math.max(currentUpdated, incomingUpdated) || incoming.updatedAt || current.updatedAt;
+  const incomingTitle =
+    !isGenericSessionTitle(incoming.title) || isGenericSessionTitle(current.title)
+      ? incoming.title
+      : current.title;
   return normalizeSessionOwnership({
     ...current,
     ...incoming,
     customTitle,
     originalTitle,
-    title: customTitle || incoming.title || current.title,
+    title: customTitle || incomingTitle || current.title,
+    updatedAt: mergedUpdatedAt,
     originSource:
       incoming.originSource !== undefined ? incoming.originSource : current.originSource,
     paseoAgentId:

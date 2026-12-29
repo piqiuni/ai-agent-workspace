@@ -4,6 +4,7 @@ import type { Host, LogicalProject, ProjectInfo, ProviderId, SessionStatus, Sess
 import { groupHostWorkspaces, searchGlobalSessions, type PaseoWorkspaceNode } from '../lib/projectGroups';
 import { resolveSessionIndexHostWarnings, type SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { formatRelative } from '../lib/format';
+import { useRelativeClockTick } from '../lib/useRelativeClockTick';
 import {
   dispatchSessionKeyboardAction,
   resolveSessionKeyboardAction,
@@ -154,6 +155,7 @@ export function Rail({
   onCloseDrawer,
 }: RailProps) {
   const { t } = useT();
+  useRelativeClockTick(60_000);
   const { studio } = useAppearanceStudioPrefs();
   const effectiveGrouping = sidebarGrouping ?? studio.sidebarGrouping;
   const asideRef = useRef<HTMLElement | null>(null);

@@ -228,6 +228,7 @@ function ScopedComposer({
         model: menus.modelOverride || undefined,
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
+        cwd: cwd ?? undefined,
         ...(message.attachments.length > 0 ? { images: message.attachments } : {}),
         ...(msgContext ? { context: msgContext } : {}),
       });

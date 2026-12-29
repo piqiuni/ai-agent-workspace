@@ -49,10 +49,9 @@ import {
 import {
   discoverRemoteAgySessions,
   readRemoteAgySessionTranscript,
-  recordRemoteAgySpeedEvent,
-  REMOTE_AGY_ACTIVE_POLL_MS,
-  REMOTE_AGY_IDLE_POLL_MS,
 } from "../sessions/remoteAgySessions.js";
+import { enrichRemoteAgySummary, startRemoteAgySseStream } from "./remoteAgySse.js";
+import { rememberSummary } from "../sessions/cache.js";
 import { findLocalPaseoAgentForUnderlying } from "../sessions/localPaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../sessions/localAgyTail.js";
@@ -252,7 +251,11 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
               }).catch(() => [])
             )
               .filter((entry) => !seenIds.has(entry.conversationId))
-              .map((entry) => ({
+              .map((rawEntry) => {
+                const entry = enrichRemoteAgySummary(context.userId, context.host!.id, rawEntry);
+                rememberSummary(context.host!.id, entry.id, entry);
+                rememberSummary(context.host!.id, entry.conversationId, entry);
+                return {
                 id: entry.id,
                 conversationId: entry.conversationId,
                 title: entry.title,
@@ -266,19 +269,20 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
                 nativeProjectId: null,
                 projectId: null,
                 dbBytes: 0,
-                status: "idle" as const,
+                status: entry.status === "running" ? ("running" as const) : ("idle" as const),
                 provider: "agy" as const,
                 source: entry.source,
                 originSource: null,
                 paseoAgentId: null,
                 paseoProvider: null,
-                externalBusy: false,
+                externalBusy: entry.externalBusy,
                 canDirectResume: false,
                 model: entry.model,
                 turnCount: 0,
                 tokenUsage: null,
                 swarmSummary: null,
-              }))
+                };
+              })
               .filter((entry) => includeArchived || !entry.archived)
           : [];
     res.json({ conversations: [...acpConversations, ...discoveredConversations], warning: null });
@@ -313,12 +317,15 @@ agyRouter.get(
           return;
         }
         if (context.host.config.kind === "ssh") {
+          const loadAll = String(req.query.all ?? "") === "1";
           const result = await readRemoteAgySessionTranscript(context.host.config, cid, {
-            turns: Number(req.query.turns ?? 60),
+            turns: loadAll ? 500 : Number(req.query.turns ?? 60),
+            fullHistory: loadAll,
           });
           if (result) {
             res.json({
               ...result,
+              session: enrichRemoteAgySummary(context.userId, context.host.id, result.session),
               provider: "agy",
             });
             return;
@@ -373,6 +380,14 @@ agyRouter.get(
     const context = contextOf(req, res);
     if (!context?.host) return;
     const cid = String(req.params.cid);
+    if (!hostSupportsAgy(context.host) && context.host.config.kind === "ssh") {
+      await startRemoteAgySseStream(req, res, {
+        userId: context.userId,
+        host: context.host,
+        cid,
+      });
+      return;
+    }
     const acp = acpSessionFor(context.userId, context.host.id, cid);
     if (acp) {
       res.writeHead(200, {
@@ -482,62 +497,11 @@ agyRouter.get(
       return;
     }
     if (!hostSupportsAgy(context.host) && context.host.config.kind === "ssh") {
-      const hostConfig = context.host.config;
-      let initial: Awaited<ReturnType<typeof readRemoteAgySessionTranscript>>;
-      try {
-        initial = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
-      } catch (error) {
-        res.status(502).json({
-          error: (error as Error).message || "could not read remote AGY session transcript",
-          code: "upstream_failed",
-        });
-        return;
-      }
-      if (!initial) {
-        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
+      await startRemoteAgySseStream(req, res, {
+        userId: context.userId,
+        host: context.host,
+        cid,
       });
-      let nextId = 0;
-      let closed = false;
-      let timer: NodeJS.Timeout | null = null;
-      let lastSig = JSON.stringify([initial.session, initial.turns.length, initial.turns.at(-1) ?? null]);
-      let lastRunning = initial.session.status === "running";
-      const recordSpeed = (snap: NonNullable<typeof initial>, isInitial: boolean): void =>
-        recordRemoteAgySpeedEvent({ userId: context.userId, hostId: context.host!.id, hostName: hostConfig.name, sessionId: `agy:${cid}`, snapshot: snap as unknown as { session: Record<string, unknown>; usage?: unknown }, isInitial });
-      const send = (event: string, data: unknown): void => {
-        if (closed || res.writableEnded || res.destroyed) return;
-        nextId += 1;
-        res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      };
-      recordSpeed(initial, true);
-      send("meta", { session: initial.session });
-      send("snapshot", { ...initial, provider: "agy" });
-      const schedule = (): void => {
-        timer = setTimeout(async () => {
-          if (closed) return;
-          try {
-            const snap = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
-            if (closed) return;
-            if (snap) {
-              lastRunning = snap.session.status === "running";
-              recordSpeed(snap, false);
-              const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
-              if (sig !== lastSig) { lastSig = sig; send("snapshot", { ...snap, provider: "agy" }); }
-            }
-          } catch { /* transient SSH read failure; retry on next tick */ }
-          if (!closed) schedule();
-        }, lastRunning ? REMOTE_AGY_ACTIVE_POLL_MS : REMOTE_AGY_IDLE_POLL_MS);
-      };
-      req.on("close", () => {
-        closed = true;
-        if (timer) clearTimeout(timer);
-      });
-      schedule();
       return;
     }
     let state;

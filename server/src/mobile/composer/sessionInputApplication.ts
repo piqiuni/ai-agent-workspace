@@ -356,6 +356,12 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
         });
         return { ok: true, payload };
       }
+      if (!isLocal) {
+        return failure(
+          { status: 409, error: "Could not resolve workspace directory for remote AGY session", code: "path_unverified" },
+          { protocolCode: "invalid_params" },
+        );
+      }
       const payload = await sendLocalAgyResumeMessage({
         userId,
         host,

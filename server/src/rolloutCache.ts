@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { HostConnection } from "./rpc/host-connection.js";
+import { clearHostDirectSshExec, execRemoteShellWithSshFallback } from "./rpc/sshExecFallback.js";
 import {
   createRolloutScanState,
   readRolloutWindow,
@@ -104,6 +105,7 @@ export function rolloutCacheStats(): {
 }
 
 export function clearRolloutCache(hostId?: string): void {
+  clearHostDirectSshExec(hostId);
   if (!hostId) {
     cache.clear();
     return;
@@ -197,12 +199,7 @@ async function remoteStat(
     `printf '%s %s %s\n' "$s" "$m" "$i"`;
   try {
     counters.stats += 1;
-    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
-      "command/exec",
-      { command: ["/bin/sh", "-c", script] },
-      8_000,
-      signal,
-    );
+    const result = await execRemoteShellWithSshFallback(connection, script, { timeoutMs: 8_000, signal, stdoutLimitBytes: 64 * 1024, skipPathBootstrap: true });
     signal?.throwIfAborted();
     if (result.exitCode !== 0) return null;
     const line = String(result.stdout ?? "").trim();
@@ -287,17 +284,10 @@ async function readRangeToEnd(
   const quoted = shellQuote(filePath);
   counters.reads += 1;
   try {
-    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
-      "command/exec",
-      // base64 keeps the byte boundary exact when the overlap starts inside a
-      // multi-byte UTF-8 character.
-      { command: ["/bin/sh", "-c", `tail -c +${start + 1} -- '${quoted}' | base64`] },
-      20_000,
-      signal,
-    );
+    const result = await execRemoteShellWithSshFallback(connection, `tail -c +${start + 1} -- '${quoted}' | base64`, { timeoutMs: 20_000, signal, stdoutLimitBytes: Math.ceil((MAX_INCREMENT_BYTES + BOUNDARY_BYTES) * 1.4), skipPathBootstrap: true });
     signal?.throwIfAborted();
     if (result.exitCode !== 0) return null;
-    return Buffer.from(String(result.stdout ?? "").replace(/\s+/g, ""), "base64");
+    return Buffer.from(result.stdout.replace(/\s+/g, ""), "base64");
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
     return null;
@@ -375,21 +365,23 @@ async function readWindowText(
     return { text, coveredFromStart: false };
   }
   const quoted = shellQuote(filePath);
+  const fullMarker = "__SOVREL_FULL__\n";
   const script =
+    `sz=$(stat -c %s -- '${quoted}' 2>/dev/null || stat -f %z -- '${quoted}' 2>/dev/null || printf '0'); ` +
+    `if [ "$sz" -gt 0 ] && [ "$sz" -le ${WINDOW_BYTES} ]; then ` +
+    `c=$(grep -c -F '${TASK_STARTED_MARKER}' -- '${quoted}' 2>/dev/null || printf '0'); ` +
+    `if [ "$c" -le ${normalized} ]; then printf '__SOVREL_FULL__\\n'; cat -- '${quoted}'; exit 0; fi; fi; ` +
     `o=$(tail -c ${WINDOW_BYTES} -- '${quoted}' | grep -b -F '${TASK_STARTED_MARKER}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
     `if [ -n "$o" ]; then tail -c ${WINDOW_BYTES} -- '${quoted}' | tail -c +$((o+1)); ` +
     `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi`;
   counters.reads += 1;
   try {
-    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
-      "command/exec",
-      { command: ["/bin/sh", "-c", script] },
-      40_000,
-      signal,
-    );
+    const result = await execRemoteShellWithSshFallback(connection, script, { timeoutMs: 40_000, signal, stdoutLimitBytes: WINDOW_BYTES + 1024 * 1024, skipPathBootstrap: true });
     signal?.throwIfAborted();
     if (result.exitCode === 0 && result.stdout) {
-      return { text: String(result.stdout), coveredFromStart: false };
+      return result.stdout.startsWith(fullMarker)
+        ? { text: result.stdout.slice(fullMarker.length), coveredFromStart: true }
+        : { text: result.stdout, coveredFromStart: false };
     }
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
