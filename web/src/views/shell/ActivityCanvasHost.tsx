@@ -95,7 +95,7 @@ export function ActivityCanvasHost({
           Promise.all([
             import('../plan/PlanView'),
             typeof document !== 'undefined'
-              ? import('../plan/plan-lazy.css')
+              ? import('../plan/plan-lazy.css').catch(() => undefined)
               : Promise.resolve(),
           ]).then(([module]) => ({
             default: module.PlanView,

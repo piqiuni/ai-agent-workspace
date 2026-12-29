@@ -20,7 +20,7 @@ const loadSettingsDrawer = () =>
   Promise.all([
     import('../SettingsDrawer'),
     typeof document !== 'undefined'
-      ? import('../../styles/components/12b-settings-pairing.css')
+      ? import('../../styles/components/12b-settings-pairing.css').catch(() => undefined)
       : Promise.resolve(),
   ]).then(([module]) => ({
     default: module.SettingsDrawer,

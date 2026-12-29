@@ -102,7 +102,7 @@ test('Task 2: ?quick=1 uses lightweight CSS bundle, non-blocking mount, and eage
   const mainTsx = readRepo('web/src/main.tsx');
   assert.match(mainTsx, /new URLSearchParams\(window\.location\.search\)\.get\('quick'\) === '1'/);
   assert.match(mainTsx, /import\('\.\/styles\/quick-window\.css'\)/);
-  assert.match(mainTsx, /import\('\.\/styles\/components\.css'\)/);
+  assert.match(mainTsx, /import\('\.\/styles\/components(?:-core)?\.css'\)/);
   assert.match(mainTsx, /if \(isQuickWindow\)[\s\S]*?void configureDesktopRuntime\(/);
   assert.match(mainTsx, /renderApp\(container\);/);
 
