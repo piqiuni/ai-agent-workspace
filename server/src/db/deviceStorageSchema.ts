@@ -226,6 +226,33 @@ export function pruneStorageDirLedger(
   }
 }
 
+export function pruneAllStorageDirLedgers(
+  maxEntriesPerHost = 3000,
+  database: DatabaseSync = defaultDb,
+): number {
+  ensureDeviceStorageSchema(database);
+  const hosts = database
+    .prepare(
+      `SELECT user_id AS userId, host_id AS hostId
+       FROM device_storage_dir_ledger
+       GROUP BY user_id, host_id
+       HAVING COUNT(*) > ?`,
+    )
+    .all(maxEntriesPerHost) as Array<{ userId: string; hostId: string }>;
+  let totalDeleted = 0;
+  for (const { userId, hostId } of hosts) {
+    totalDeleted += pruneStorageDirLedger(userId, hostId, maxEntriesPerHost, database);
+  }
+  if (totalDeleted >= 1000) {
+    try {
+      database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+      /* checkpoint is best-effort */
+    }
+  }
+  return totalDeleted;
+}
+
 export function clearStorageDirLedger(
   userId: string,
   hostId: string,

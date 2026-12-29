@@ -24,11 +24,163 @@ interface AgySummaryDbCacheEntry {
   map: Map<string, AgySummaryDbRow>;
 }
 
-const AGY_SUMMARY_DB_STAT_TTL_MS = 1_500;
+const AGY_SUMMARY_DB_STAT_TTL_MS = 15_000;
 const agySummaryDbCache = new Map<string, AgySummaryDbCacheEntry>();
+const agySummaryDbSchemaCache = new Map<string, { mtimeMs: number; size: number; colNames: Set<string>; hasFts: boolean }>();
 
 export function clearAgySummariesDbCache(): void {
   agySummaryDbCache.clear();
+  agySummaryDbSchemaCache.clear();
+}
+
+function buildAgySummarySelectCols(colNames: Set<string>): string[] {
+  const selectCols = [
+    "conversation_id",
+    "title",
+    "preview",
+    "workspace_uris",
+    colNames.has("parent_conversation_id") ? "parent_conversation_id" : "'' AS parent_conversation_id",
+  ];
+  if (colNames.has("parent_id")) selectCols.push("parent_id");
+  if (colNames.has("is_internal")) selectCols.push("is_internal");
+  if (colNames.has("internal")) selectCols.push("internal");
+  if (colNames.has("is_subagent")) selectCols.push("is_subagent");
+  return selectCols;
+}
+
+function mapAgySummaryDbRow(
+  row: Record<string, unknown>,
+  archived: boolean,
+): AgySummaryDbRow {
+  const isTruthyFlag = (value: unknown): boolean =>
+    value === 1 || value === true || value === "1" || String(value ?? "").toLowerCase() === "true";
+  let cwd: string | null = null;
+  const rawUris = nonEmptyStr(row.workspace_uris);
+  if (rawUris) {
+    try {
+      const parsed = JSON.parse(rawUris) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (typeof entry === "string") { cwd = decodeFileUriPath(entry); if (cwd) break; }
+        }
+      }
+    } catch {
+      cwd = decodeFileUriPath(rawUris);
+    }
+  }
+  return {
+    title: nonEmptyStr(row.title) ?? "",
+    preview: nonEmptyStr(row.preview) ?? "",
+    cwd,
+    parentConversationId: nonEmptyStr(row.parent_conversation_id) ?? nonEmptyStr(row.parent_id) ?? "",
+    internal:
+      isTruthyFlag(row.is_internal) ||
+      isTruthyFlag(row.internal) ||
+      isTruthyFlag(row.is_subagent),
+    archived,
+  };
+}
+
+/**
+ * Single-conversation metadata lookup over `conversation_summaries.db`.
+ * Uses the cached full map when already warm, and otherwise performs a point
+ * query by `conversation_id` so single-session reads never full-scan a large DB.
+ */
+export function loadAgySummaryDbRow(
+  brainRoot: string,
+  conversationId: string,
+): AgySummaryDbRow | undefined {
+  if (!conversationId) return undefined;
+  const dbPath = path.join(path.dirname(brainRoot), "conversation_summaries.db");
+  const now = Date.now();
+  const cached = agySummaryDbCache.get(dbPath);
+  if (cached && now - cached.checkedAt < AGY_SUMMARY_DB_STAT_TTL_MS) {
+    return cached.map.get(conversationId);
+  }
+  let mtimeMs = 0;
+  let size = 0;
+  try {
+    const stat = fs.lstatSync(dbPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      agySummaryDbCache.delete(dbPath);
+      agySummaryDbSchemaCache.delete(dbPath);
+      return undefined;
+    }
+    mtimeMs = Math.round(stat.mtimeMs);
+    size = stat.size;
+  } catch {
+    agySummaryDbCache.delete(dbPath);
+    agySummaryDbSchemaCache.delete(dbPath);
+    return undefined;
+  }
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+    cached.checkedAt = now;
+    return cached.map.get(conversationId);
+  }
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    let schema = agySummaryDbSchemaCache.get(dbPath);
+    if (!schema || schema.mtimeMs !== mtimeMs || schema.size !== size) {
+      const colNames = new Set<string>();
+      try {
+        const infoRows = db
+          .prepare("PRAGMA table_info(conversation_summaries)")
+          .all() as Array<Record<string, unknown>>;
+        for (const col of infoRows) {
+          const name = nonEmptyStr(col.name)?.toLowerCase();
+          if (name) colNames.add(name);
+        }
+      } catch {
+        /* table_info fallback */
+      }
+      let hasFts = false;
+      try {
+        const ftsRow = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversations_fts' LIMIT 1")
+          .get();
+        hasFts = Boolean(ftsRow);
+      } catch {
+        hasFts = false;
+      }
+      if (agySummaryDbSchemaCache.size > 16) agySummaryDbSchemaCache.clear();
+      schema = { mtimeMs, size, colNames, hasFts };
+      agySummaryDbSchemaCache.set(dbPath, schema);
+    }
+    let archived = false;
+    if (schema.hasFts) {
+      try {
+        archived = Boolean(
+          db
+            .prepare("SELECT 1 FROM conversations_fts WHERE conversation_id = ? AND archived = 1 LIMIT 1")
+            .get(conversationId),
+        );
+      } catch {
+        archived = false;
+      }
+    }
+    const selectCols = buildAgySummarySelectCols(schema.colNames);
+    const row = db
+      .prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries WHERE conversation_id = ? LIMIT 1`)
+      .get(conversationId) as Record<string, unknown> | undefined;
+    if (row) {
+      return mapAgySummaryDbRow(row, archived);
+    }
+    if (archived) {
+      return {
+        title: "",
+        preview: "",
+        cwd: null,
+        parentConversationId: "",
+        archived: true,
+      };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
 }
 
 export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummaryDbRow> {

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Sovrel",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "identifier": "com.piqiuni.aiagentworkspace",
   "build": {
     "frontendDist": "../web/dist",
@@ -22,7 +22,7 @@
         "decorations": false,
         "shadow": true,
         "visible": false,
-        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-default-apps --disable-domain-reliability --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,AcceptCHFrame,AutofillServerCommunication,HeavyAdIntervention --autoplay-policy=no-user-gesture-required --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=6 --js-flags=--max-old-space-size=512"
+        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-default-apps --disable-domain-reliability --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,AcceptCHFrame,AutofillServerCommunication,HeavyAdIntervention --autoplay-policy=no-user-gesture-required --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=3 --js-flags=--max-old-space-size=320"
       }
     ],
     "security": {

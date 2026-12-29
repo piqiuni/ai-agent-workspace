@@ -443,11 +443,11 @@ fn rotate_log_if_needed_rotates_only_when_above_threshold() {
 fn gateway_node_extra_args_caps_heap_only_for_node_binaries() {
     assert_eq!(
         gateway_node_extra_args(Path::new(r"C:\Program Files\Sovrel\node.exe")),
-        &["--max-old-space-size=512"]
+        &["--max-old-space-size=256"]
     );
     assert_eq!(
         gateway_node_extra_args(Path::new("/usr/local/bin/node")),
-        &["--max-old-space-size=512"]
+        &["--max-old-space-size=256"]
     );
     assert!(gateway_node_extra_args(Path::new("/usr/bin/mock-gateway")).is_empty());
 }

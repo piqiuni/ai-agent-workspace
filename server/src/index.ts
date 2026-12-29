@@ -22,6 +22,7 @@ import {
   stopMemoryReclaimLoop,
 } from "./memoryReclaim.js";
 import { registerBuiltinCacheReclaimTargets } from "./sessionReclaimTargets.js";
+import { pruneAllStorageDirLedgers } from "./db/deviceStorageSchema.js";
 import {
   buildBoundedWsServerOptions,
   DEFAULT_WS_AGENT_MAX_PAYLOAD_BYTES,
@@ -606,8 +607,7 @@ const server = app.listen(env.port, env.host, () => {
   if (
     process.platform === "win32" &&
     process.env.SOVREL_DISABLE_WINDOWS_IMAGE_PREWARM !== "1" &&
-    (process.env.CODEX_HUB_MANAGED === "1" ||
-      process.env.SOVREL_PREWARM_WINDOWS_IMAGE_READER === "1")
+    process.env.SOVREL_PREWARM_WINDOWS_IMAGE_READER === "1"
   ) {
     void prewarmWindowsPinnedImageReader().catch(() => undefined);
   }
@@ -615,6 +615,13 @@ const server = app.listen(env.port, env.host, () => {
   startScheduleEngine();
   startProjectAutomation();
   startMemoryReclaimLoop();
+  setTimeout(() => {
+    try {
+      pruneAllStorageDirLedgers(3000);
+    } catch {
+      /* startup ledger hygiene is best-effort */
+    }
+  }, 5_000).unref?.();
 });
 
 const agentSocketServer = new WebSocketServer(

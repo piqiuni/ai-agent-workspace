@@ -23,6 +23,7 @@ import type { UsageProviderId } from "./types.js";
 export { buildCondaPathPrefix, buildRemoteSpeedTailScript, CONDA_PATH_ENTRIES };
 
 const POLL_INTERVAL_MS = 2_000;
+const DISCOVERY_INTERVAL_MS = 20_000;
 export const ACTIVE_MTIME_WINDOW_MS = 180_000;
 export const OPEN_TURN_ACTIVE_MS = 180_000;
 const ACTIVE_SESSION_MS = 15_000;
@@ -336,6 +337,7 @@ export interface LiveHostSpeedAggregatorDeps {
   agyPresenceDir?: string;
   now?: () => number;
   pollIntervalMs?: number;
+  discoveryIntervalMs?: number;
   stopDelayMs?: number;
   restGraceMs?: number;
 }
@@ -369,12 +371,14 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
   const spawnSshFn = deps.spawnSsh ?? ((cmd: string, args: string[]) => spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
   const nowFn = deps.now ?? Date.now;
   const pollIntervalMs = deps.pollIntervalMs ?? POLL_INTERVAL_MS;
+  const discoveryIntervalMs = Math.max(0, deps.discoveryIntervalMs ?? DISCOVERY_INTERVAL_MS);
   const stopDelayMs = deps.stopDelayMs ?? STOP_GRACE_MS;
   const restGraceMs = deps.restGraceMs ?? REST_GRACE_MS;
 
   const streamCounts = new Map<string, number>();
   const restUntilByUser = new Map<string, number>();
   const localCursors = new Map<string, LocalTailCursor>();
+  const lastDiscoveryByHost = new Map<string, number>();
   const lockSynthActive = new Map<string, { userId: string; hostId: string; hostName: string; convId: string; lastEmittedAt: number }>();
   const remoteTails = new Map<string, RemoteTailEntry>();
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -520,11 +524,49 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
     const agyBrain = deps.agyBrainDir ?? resolveLocalAgyBrainDir();
     const lockedConvs = scanLocalAgyPresenceLocks(agyBrain, deps.agyPresenceDir);
     const activeAgyFromFiles = new Set<string>();
-    for (const file of discoverLocalRecentFiles(host, now - ACTIVE_MTIME_WINDOW_MS, lockedConvs, deps.agyBrainDir)) {
-      const key = `${userId}:${host.id}:${file.filePath}`;
-      const isLocked = file.provider === "agy" && file.sessionId.startsWith("agy:") && lockedConvs.has(file.sessionId.slice(4));
-      seenKeys.add(key); processLocalFile(userId, host, file, now, isLocked);
-      if (isLocked) activeAgyFromFiles.add(file.sessionId.slice(4));
+    const hostKey = `${userId}:${host.id}`;
+    const lastDiscoveredAt = lastDiscoveryByHost.get(hostKey);
+    const shouldDiscover =
+      lastDiscoveredAt === undefined || now - lastDiscoveredAt >= discoveryIntervalMs;
+    if (shouldDiscover) {
+      lastDiscoveryByHost.set(hostKey, now);
+      for (const file of discoverLocalRecentFiles(host, now - ACTIVE_MTIME_WINDOW_MS, lockedConvs, deps.agyBrainDir)) {
+        const key = `${userId}:${host.id}:${file.filePath}`;
+        const isLocked = file.provider === "agy" && file.sessionId.startsWith("agy:") && lockedConvs.has(file.sessionId.slice(4));
+        seenKeys.add(key); processLocalFile(userId, host, file, now, isLocked);
+        if (isLocked) activeAgyFromFiles.add(file.sessionId.slice(4));
+      }
+    } else if (lockedConvs.size > 0) {
+      // Directly stat locked AGY conversations without scanning the whole brain dir.
+      for (const convId of lockedConvs) {
+        const alreadyTracked = [...localCursors.values()].some(
+          (cursor) =>
+            cursor.userId === userId &&
+            cursor.hostId === host.id &&
+            cursor.provider === "agy" &&
+            cursor.sessionId === `agy:${convId}`,
+        );
+        if (alreadyTracked) continue;
+        for (const name of ["transcript_full.jsonl", "transcript.jsonl"]) {
+          const full = path.join(agyBrain, convId, ".system_generated", "logs", name);
+          try {
+            const st = fs.lstatSync(full);
+            if (!st.isSymbolicLink() && st.isFile() && st.size > 0) {
+              const key = `${userId}:${host.id}:${full}`;
+              seenKeys.add(key);
+              processLocalFile(
+                userId,
+                host,
+                { provider: "agy", filePath: full, sessionId: `agy:${convId}`, size: st.size, mtimeMs: Math.round(st.mtimeMs) },
+                now,
+                true,
+              );
+              activeAgyFromFiles.add(convId);
+              break;
+            }
+          } catch { continue; }
+        }
+      }
     }
     const deactivate = (key: string, cursor: LocalTailCursor) => {
       if (cursor.active) {

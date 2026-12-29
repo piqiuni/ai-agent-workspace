@@ -36,6 +36,7 @@ export interface WindowsPinnedImageReaderOptions {
   onCompile?: () => void;
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
+  idleTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -68,6 +69,7 @@ export interface HostRuntime {
   lineBytes: number;
   stderrBytes: number;
   startupTimer?: ReturnType<typeof setTimeout>;
+  idleTimer?: ReturnType<typeof setTimeout>;
   readyResolve?: (runtime: HostRuntime) => void;
   readyReject?: (error: Error) => void;
   pending?: PendingRequest;

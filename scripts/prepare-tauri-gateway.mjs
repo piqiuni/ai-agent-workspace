@@ -146,6 +146,34 @@ function removeDirectory(directory) {
   fs.rmdirSync(directory);
 }
 
+export function cleanStaleTargetGatewayDirs(
+  rootDir = repoRoot,
+  envObj = process.env,
+) {
+  const targetRoot = envObj.CARGO_TARGET_DIR
+    ? path.resolve(rootDir, envObj.CARGO_TARGET_DIR)
+    : path.join(rootDir, "src-tauri", "target");
+  if (!fs.existsSync(targetRoot)) return [];
+  const candidates = new Set([
+    path.join(targetRoot, "release", "gateway"),
+    path.join(targetRoot, "debug", "gateway"),
+  ]);
+  for (const entry of fs.readdirSync(targetRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name === "release" || entry.name === "debug") continue;
+    const tripleDir = path.join(targetRoot, entry.name);
+    candidates.add(path.join(tripleDir, "release", "gateway"));
+    candidates.add(path.join(tripleDir, "debug", "gateway"));
+  }
+  const removed = [];
+  for (const gatewayDir of candidates) {
+    if (!fs.existsSync(gatewayDir)) continue;
+    removeDirectory(gatewayDir);
+    removed.push(gatewayDir);
+  }
+  return removed;
+}
+
 function prepareTauriGateway() {
   fs.mkdirSync(path.join(resourceRoot, "runtime"), { recursive: true });
   fs.mkdirSync(path.join(resourceRoot, "server"), { recursive: true });
@@ -172,6 +200,7 @@ function prepareTauriGateway() {
   removeDirectory(path.join(resourceRoot, "web"));
   removeDirectory(path.join(resourceRoot, "bin"));
   removeDirectory(bundledModules);
+  cleanStaleTargetGatewayDirs(repoRoot, process.env);
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
   fs.copyFileSync(
     path.join(repoRoot, "server", "src", "windowsPinnedImageReader.cs"),

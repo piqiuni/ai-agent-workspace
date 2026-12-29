@@ -22,7 +22,7 @@ const DEFAULT_PORT: u16 = 8060;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 // Leave time for the Gateway's own seven-second shutdown deadline.
 const STOP_TIMEOUT: Duration = Duration::from_secs(9);
-const MAX_GATEWAY_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_GATEWAY_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -392,7 +392,9 @@ impl GatewayState {
             let status = state.start_managed(&app);
             if status.phase == "ready" {
                 navigate_when_ready(&state, &app);
-                schedule_quick_window_prewarm(app.clone());
+                if std::env::var("SOVREL_PREWARM_QUICK_WINDOW").ok().as_deref() == Some("1") {
+                    schedule_quick_window_prewarm(app.clone());
+                }
                 monitor(state);
             }
         });
@@ -714,7 +716,7 @@ fn gateway_node_extra_args(node_path: &Path) -> &'static [&'static str] {
         .or_else(|| base.strip_suffix(".EXE"))
         .unwrap_or(base);
     if stem.eq_ignore_ascii_case("node") {
-        &["--max-old-space-size=512"]
+        &["--max-old-space-size=256"]
     } else {
         &[]
     }

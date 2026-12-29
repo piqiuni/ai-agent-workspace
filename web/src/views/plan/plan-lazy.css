@@ -1,0 +1,10 @@
+/* Lazy-loaded stylesheet bundle exclusively used by PlanView. */
+@import './reviews.css';
+@import '../../styles/components/72-m5-plan.css';
+@import './milestones.css';
+@import './okr/okr.css';
+@import './workbench/workbench.css';
+@import './tasks/tasks.css';
+@import './tasks/time/time.css';
+@import './agent/agent.css';
+@import '../../styles/components/87-plan-board-upgrade.css';

@@ -49,7 +49,7 @@ async function mount(container: HTMLElement): Promise<void> {
   let startupError = '';
   try {
     await Promise.all([
-      import('./styles/components.css'),
+      import('./styles/components-core.css'),
       configureDesktopRuntime(),
     ]);
   } catch (cause) {

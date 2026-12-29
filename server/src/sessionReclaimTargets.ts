@@ -1,4 +1,9 @@
 import type { BoundedCache } from "./boundedCache.js";
+import { hasActiveCodexTerminalsForHost } from "./codexTerminal/launch.js";
+import {
+  observedLocalConnectedCount,
+  reapIdleLocalConnections,
+} from "./hub.js";
 import { registerMemoryReclaimTarget } from "./memoryReclaim.js";
 import {
   pruneSessionCache,
@@ -70,5 +75,18 @@ export function registerBuiltinCacheReclaimTargets(
     id: "sessionIndexSnapshots",
     prune: (context) => pruneSessionIndexSnapshots(context.now),
     stats: () => sessionIndexSnapshotStats(),
+  });
+
+  registerMemoryReclaimTarget({
+    id: "idleLocalConnections",
+    prune: (context) => {
+      const evicted = reapIdleLocalConnections(
+        context.now,
+        undefined,
+        hasActiveCodexTerminalsForHost,
+      );
+      return { evicted, remaining: observedLocalConnectedCount() };
+    },
+    stats: () => ({ entries: observedLocalConnectedCount() }),
   });
 }

@@ -138,6 +138,7 @@ export class HostConnection {
     nativeId: ServerRequest["id"];
     transport: Transport;
   }>();
+  private activeTurnKeys = new Set<string>();
   private connecting: Promise<void> | null = null;
   private disposed = false;
   private lastUsedAt = Date.now();
@@ -393,6 +394,7 @@ export class HostConnection {
     if (this.transport === transport) {
       this.transport = null;
       this.activeConnectionEpoch = null;
+      this.activeTurnKeys.clear();
     }
     if (epochToRevoke) {
       this.revokeCapabilityEvidence(epochToRevoke);
@@ -404,6 +406,7 @@ export class HostConnection {
 
   private receiveRequest(transport: Transport, native: ServerRequest): void {
     if (this.transport !== transport || transport.closed) return;
+    this.lastUsedAt = Date.now();
     const prior = [...this.pendingRequests.values()].find((entry) => entry.nativeId === native.id);
     if (prior) this.invalidateRequest(prior.request);
     const request: PendingRequest = {
@@ -419,6 +422,7 @@ export class HostConnection {
 
   private receiveNotification(transport: Transport, notification: Notification): void {
     if (this.transport !== transport || transport.closed) return;
+    this.lastUsedAt = Date.now();
     try {
       const failure = terminalTurnFailureFromNotification(notification);
       if (failure) {
@@ -447,6 +451,9 @@ export class HostConnection {
     const observed = observeCodexNotification(notification);
     if (observed) {
       if (observed.kind === "turn") {
+        const turnKey = `${observed.threadId}:${observed.turnId}`;
+        if (observed.status === "started") this.activeTurnKeys.add(turnKey);
+        else this.activeTurnKeys.delete(turnKey);
         if (getHost(this.host.userId, this.host.id)) {
           try {
             recordTurnActivity({
@@ -723,7 +730,36 @@ export class HostConnection {
     }
     const transport = await this.ensureConnected();
     signal?.throwIfAborted();
+    this.lastUsedAt = Date.now();
     return transport.request<T>(method, params, timeoutMs, signal);
+  }
+
+  canSleepForIdle(now: number, idleMs: number): boolean {
+    if (idleMs <= 0) return false;
+    if (this.disposed || this.host.config.kind !== "local" || !this.connected) return false;
+    if (this.connecting) return false;
+    if (this.pendingRequests.size > 0 || this.listeners.size > 0 || this.activeTurnKeys.size > 0) {
+      return false;
+    }
+    return now - this.lastUsedAt >= idleMs;
+  }
+
+  sleepForIdle(): void {
+    const transport = this.transport;
+    if (!transport || this.disposed) return;
+    const epochToRevoke = this.activeConnectionEpoch ?? this.lastConnectionEpoch;
+    this.activeConnectionEpoch = null;
+    this.state.status = "unknown";
+    this.state.error = null;
+    this.state.errorKind = null;
+    this.detachTransport(transport, epochToRevoke);
+    try {
+      clearHostActiveSpeedSessions(this.host.userId, this.host.id, "codex");
+    } catch {
+      /* best-effort speed cleanup */
+    }
+    transport.close();
+    void this.managedProcesses.stopManagedChildren();
   }
 
   respond(id: string, result: unknown, expectedThreadId?: string): RequestResponseOutcome {

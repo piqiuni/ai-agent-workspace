@@ -7,6 +7,7 @@ import {
   type AgySummaryDbRow,
   isWithinRootPath,
   loadAgySummariesDbMap,
+  loadAgySummaryDbRow,
   MAX_AGY_FULL_TRANSCRIPT_BYTES,
   nonEmptyStr,
   nonNegInt,
@@ -608,7 +609,7 @@ export function readLocalAgySessionTranscript(
     state = cached.state;
   } else {
     const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
-    const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+    const dbMeta = loadAgySummaryDbRow(brainRoot, file.conversationId);
     state = createLocalAgyTranscriptState(file.conversationId, dbMeta);
     readAgyTranscriptLinesBounded(
       file.filePath,
@@ -647,7 +648,7 @@ export function inspectLocalAgyBusyState(
     cwd = cached.summary.cwd;
     hasOpenTurn = cached.hasOpenTurn;
   } else {
-    const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+    const dbMeta = loadAgySummaryDbRow(brainRoot, file.conversationId);
     const parsed = parseLocalAgySummary(file, dbMeta, {
       paseoDir: options.paseoDir,
       now: options.now,

@@ -241,28 +241,47 @@ export function useSessionStream({
     let openSettled = false;
     let openTimeout: number | null = null;
     let fallback: number | null = null;
+    const isDocHidden = () => typeof document !== 'undefined' && document.hidden;
     setSessionOpen(beginSessionOpen(startedAt));
+    const clearOpenTimeout = () => {
+      if (openTimeout !== null) {
+        window.clearTimeout(openTimeout);
+        openTimeout = null;
+      }
+    };
+    const clearFallback = () => {
+      if (fallback !== null) {
+        window.clearTimeout(fallback);
+        fallback = null;
+      }
+    };
     const settleOpen = (
       phase: SessionOpenProgress['phase'],
       detail = '',
     ): boolean => {
       if (!active || openSettled) return false;
       openSettled = true;
-      if (openTimeout !== null) window.clearTimeout(openTimeout);
+      clearOpenTimeout();
       setSessionOpen((current) =>
         advanceSessionOpen(current, phase, { detail, at: Date.now() }),
       );
       setSessionLoading(false);
       return true;
     };
-    openTimeout = window.setTimeout(() => {
-      if (!active || openSettled) return;
-      openSettled = true;
-      setSessionOpen((current) => timeoutSessionOpen(current, Date.now()));
-      setSessionLoading(false);
-      if (fallback !== null) window.clearTimeout(fallback);
-      handle?.close();
-    }, SESSION_OPEN_TIMEOUT_MS);
+    const startOpenTimeout = () => {
+      clearOpenTimeout();
+      if (openSettled) return;
+      openTimeout = window.setTimeout(() => {
+        if (!active || openSettled) return;
+        openSettled = true;
+        setSessionOpen((current) => timeoutSessionOpen(current, Date.now()));
+        setSessionLoading(false);
+        clearFallback();
+        handle?.close();
+        handle = null;
+      }, SESSION_OPEN_TIMEOUT_MS);
+    };
+    startOpenTimeout();
     if (isPaseo) {
       setSessionLoading(true);
       setStreamPhase('stopped');
@@ -655,52 +674,96 @@ export function useSessionStream({
         }
       },
     };
-    handle = agyId
-      ? connectAgyStream(hostId, agyId, streamCallbacks)
-      : connectSessionStream(hostId, sessionId, streamCallbacks);
+    const closeStream = () => {
+      itemBatcher.flush();
+      clearOpenTimeout();
+      clearFallback();
+      if (handle) {
+        const closing = handle;
+        handle = null;
+        closing.close();
+      }
+      setStreamPhase('stopped');
+    };
 
-    // Fall back to REST transcript read if SSE delivers nothing within 8s.
-    fallback = window.setTimeout(() => {
-      if (!active || openSettled || delivered) return;
-      void api
-        .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
-        .then((detail) => {
+    const openStream = () => {
+      if (!active || handle || isDocHidden()) return;
+      if (!delivered) {
+        setSessionLoading(true);
+        startOpenTimeout();
+      }
+      setStreamPhase('connecting');
+      handle = agyId
+        ? connectAgyStream(hostId, agyId, streamCallbacks)
+        : connectSessionStream(hostId, sessionId, streamCallbacks);
+
+      if (!openSettled && !delivered) {
+        clearFallback();
+        // Fall back to REST transcript read if SSE delivers nothing within 8s.
+        fallback = window.setTimeout(() => {
           if (!active || openSettled || delivered) return;
-          setSession((current) =>
-            mergeStreamSessionSummary(
-              current?.id === sessionId ? current : indexedBaseline,
-              detail.session,
-            ),
-          );
-          itemBatcher.flush();
-          store.reset(detail.turns);
-          setHasServerOlder(detail.hasOlder === true);
-          if (detail.usage) {
-            const parsed = readUsage(detail.usage);
-            if (parsed) setAcpUsage(parsed);
-          }
-          markIndexedSessionRead(hostId, {
-            ...detail.session,
-            provider: agyId ? 'agy' : 'codex',
-            nativeId: agyId ?? sessionId,
-          });
-          settleOpen('ready');
-        })
-        .catch((cause: unknown) => {
-          if (!active || openSettled || delivered) return;
-          const message = messageOf(cause, t('console.error.openSession'));
-          settleOpen('failed', message);
-          setError(message);
-        });
-    }, 8_000);
+          void api
+            .session(hostId, sessionId, { turns: 100, timeoutMs: 15_000 })
+            .then((detail) => {
+              if (!active || openSettled || delivered) return;
+              setSession((current) =>
+                mergeStreamSessionSummary(
+                  current?.id === sessionId ? current : indexedBaseline,
+                  detail.session,
+                ),
+              );
+              itemBatcher.flush();
+              store.reset(detail.turns);
+              setHasServerOlder(detail.hasOlder === true);
+              if (detail.usage) {
+                const parsed = readUsage(detail.usage);
+                if (parsed) setAcpUsage(parsed);
+              }
+              markIndexedSessionRead(hostId, {
+                ...detail.session,
+                provider: agyId ? 'agy' : 'codex',
+                nativeId: agyId ?? sessionId,
+              });
+              settleOpen('ready');
+            })
+            .catch((cause: unknown) => {
+              if (!active || openSettled || delivered) return;
+              const message = messageOf(cause, t('console.error.openSession'));
+              settleOpen('failed', message);
+              setError(message);
+            });
+        }, 8_000);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!active) return;
+      if (isDocHidden()) {
+        closeStream();
+      } else {
+        openStream();
+      }
+    };
+
+    if (isDocHidden()) {
+      clearOpenTimeout();
+      setSessionLoading(false);
+      setStreamPhase('stopped');
+    } else {
+      openStream();
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     return () => {
       active = false;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      closeStream();
       itemBatcher.dispose();
       history.close();
-      if (openTimeout !== null) window.clearTimeout(openTimeout);
-      if (fallback !== null) window.clearTimeout(fallback);
-      handle?.close();
       markReadSession(key);
     };
   }, [streamRef?.key ?? null, streamRetryKey]);

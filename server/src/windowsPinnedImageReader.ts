@@ -51,6 +51,7 @@ const WINDOWS_PINNED_IMAGE_READER_SOURCE = (() => {
 const HOST_PROTOCOL = "sovrel-windows-image-reader-v1";
 const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const DEFAULT_IDLE_HOST_TTL_MS = 3 * 60 * 1000;
 const READY_LINE_LIMIT_BYTES = 64 * 1024;
 const RESPONSE_OVERHEAD_BYTES = 520 * 1024;
 const MAX_REQUEST_LINE_BYTES = 256 * 1024;
@@ -118,6 +119,55 @@ let closing = false;
 let closingPromise: Promise<void> | null = null;
 let nextRequestId = 1;
 let exitHookInstalled = false;
+
+function resolveIdleTimeoutMs(options: WindowsPinnedImageReaderOptions): number {
+  if (options.idleTimeoutMs !== undefined) {
+    return Number.isSafeInteger(options.idleTimeoutMs) && options.idleTimeoutMs >= 0
+      ? options.idleTimeoutMs
+      : DEFAULT_IDLE_HOST_TTL_MS;
+  }
+  const raw = process.env.SOVREL_WINDOWS_IMAGE_HOST_IDLE_MS;
+  if (raw !== undefined && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return DEFAULT_IDLE_HOST_TTL_MS;
+}
+
+function clearIdleTimer(runtime: HostRuntime): void {
+  if (runtime.idleTimer) {
+    clearTimeout(runtime.idleTimer);
+    runtime.idleTimer = undefined;
+  }
+}
+
+function scheduleIdleShutdown(
+  runtime: HostRuntime,
+  options: WindowsPinnedImageReaderOptions,
+): void {
+  clearIdleTimer(runtime);
+  const ttlMs = resolveIdleTimeoutMs(options);
+  if (ttlMs <= 0 || runtime.dead || closing || activeWork || workQueue.length > 0) {
+    return;
+  }
+  runtime.idleTimer = setTimeout(() => {
+    runtime.idleTimer = undefined;
+    if (
+      closing ||
+      runtime.dead ||
+      runtime !== activeHost ||
+      activeWork !== null ||
+      workQueue.length > 0 ||
+      runtime.pending
+    ) {
+      return;
+    }
+    runtime.dead = true;
+    activeHost = null;
+    void terminateHostRuntime(runtime);
+  }, ttlMs);
+  runtime.idleTimer.unref?.();
+}
 
 function unavailable(): WindowsPinnedImageReaderUnavailableError {
   return new WindowsPinnedImageReaderUnavailableError();
@@ -414,6 +464,7 @@ async function ensureHost(
     activeHost.ready &&
     activeHost.generation === expectedGeneration
   ) {
+    clearIdleTimer(activeHost);
     return activeHost;
   }
   if (startingHost && startingHostGeneration === expectedGeneration) {
@@ -641,6 +692,7 @@ export async function prewarmWindowsPinnedImageReader(
   const runtime = await ensureHost(options, generation);
   if (closing || generation !== lifecycleGeneration) throw unavailable();
   if (options.signal?.aborted) throw cancelledError();
+  scheduleIdleShutdown(runtime, options);
   return runtime.executable;
 }
 
@@ -671,14 +723,18 @@ export async function runWindowsPinnedImageReader(
       if (closing || generation !== lifecycleGeneration) throw unavailable();
       if (options.signal?.aborted) return cancelledResult();
       if (Date.now() >= deadlineAt) throw timedOutError();
-      return requestHost(
-        runtime,
-        root,
-        target,
-        maxBytes,
-        deadlineAt,
-        options,
-      );
+      try {
+        return await requestHost(
+          runtime,
+          root,
+          target,
+          maxBytes,
+          deadlineAt,
+          options,
+        );
+      } finally {
+        scheduleIdleShutdown(runtime, options);
+      }
     }, options.signal, timeoutMs);
   } catch (error) {
     if (error instanceof WindowsPinnedImageReaderCancelledError) {
@@ -734,6 +790,7 @@ function invalidateHostGeneration(generation: number): void {
   }
   for (const runtime of hosts) {
     runtime.dead = true;
+    clearIdleTimer(runtime);
     if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
     const readyReject = runtime.readyReject;
     runtime.readyReject = undefined;
@@ -765,6 +822,7 @@ export async function closeWindowsPinnedImageReaderHost(): Promise<void> {
   startingHost = null;
   for (const runtime of hosts) {
     runtime.dead = true;
+    clearIdleTimer(runtime);
     if (runtime.startupTimer) clearTimeout(runtime.startupTimer);
     const readyReject = runtime.readyReject;
     runtime.readyReject = undefined;
