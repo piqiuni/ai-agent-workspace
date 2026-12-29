@@ -60,7 +60,8 @@ export function isValidPeriodKeyForKind(kind: RecapViewPeriodKind, raw: string):
 }
 
 export function todayDateKeyUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
 
 export function periodKeyForDate(kind: RecapViewPeriodKind, dateKey: string): string {

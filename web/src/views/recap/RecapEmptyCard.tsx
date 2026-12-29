@@ -3,7 +3,6 @@ import { useT } from '../../i18n/store';
 import '../../i18n/recapCatalogs';
 import type { HostProviderCapability } from '../../lib/api/types';
 import type { RecapCliProvider, RecapSettings } from '../../lib/api/recap';
-import { RecapProviderSwitcher } from './RecapProviderSwitcher';
 
 export interface RecapEmptyCardProps {
   settings: RecapSettings;
@@ -54,18 +53,6 @@ export function RecapEmptyCard({
             : t('recap.scope.noHosts')}
         </span>
       </div>
-
-      {settings.executorKind === 'cli-agent' ? (
-        <RecapProviderSwitcher
-          value={settings.cliProvider}
-          hostId={hostId}
-          hostName={hostName}
-          providerCapabilities={providerCapabilities}
-          disabled={generating || switchingProvider}
-          onChange={onSwitchProvider}
-          testId="recap-empty-provider-switcher"
-        />
-      ) : null}
 
       <div className="recap-empty-card__actions">
         <button

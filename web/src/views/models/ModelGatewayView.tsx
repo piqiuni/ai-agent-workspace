@@ -368,24 +368,18 @@ export function ModelGatewayView() {
 
   return (
     <div className="models-view">
-      <header className="models-view__header">
-        <div>
-          <h2>{t('models.title')}</h2>
-          <p>{t('models.subtitle')}</p>
-        </div>
-        <button
-          type="button"
-          className="button"
-          onClick={() => void reloadData()}
-          disabled={loading}
-        >
-          <RefreshCw size={15} aria-hidden="true" />
-          {t('models.refresh')}
-        </button>
-      </header>
       <div className="messages-view__security models-view__notice">
         <KeyRound size={15} aria-hidden="true" />
         <span>{t('models.loopbackOnly')}</span>
+        <button
+          type="button"
+          className="button button--small button--ghost models-view__refresh"
+          onClick={() => void reloadData()}
+          disabled={loading}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          {t('models.refresh')}
+        </button>
       </div>
       {errorCode ? (
         <div className="models-view__error" role="alert">

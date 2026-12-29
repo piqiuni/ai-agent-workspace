@@ -235,7 +235,7 @@ test('#660: Recap unified header, visible CLI provider switcher, Obsidian/Git co
   assert.match(html, /<h2 class="activity-canvas-head__title">Recap<\/h2>/);
   assert.match(html, /Cross-host daily recap, coverage hints/);
   assert.match(html, /data-testid="recap-toolbar-provider-switcher"/);
-  assert.match(html, /data-testid="recap-empty-provider-switcher"/);
+  assert.doesNotMatch(html, /data-testid="recap-empty-provider-switcher"/);
   assert.match(html, /data-recap-provider-option="codex"[^>]*data-recap-provider-availability="available"/);
   assert.match(html, /data-recap-provider-option="claude-code"[^>]*data-recap-provider-availability="unavailable"/);
   assert.match(html, /data-recap-provider-option="agy"[^>]*data-recap-provider-availability="unavailable"/);

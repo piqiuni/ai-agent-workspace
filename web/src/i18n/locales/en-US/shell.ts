@@ -569,6 +569,7 @@ export const shell = {
   'shell.nodes.pairing.lanStep1': 'Confirm Sovrel listens on your LAN IP (e.g. 192.168.x.x:8060).',
   'shell.nodes.pairing.lanStep2': 'Connect your phone to the same Wi-Fi and scan with the camera.',
   'shell.nodes.pairing.lanStep3': 'Sign in to inspect sessions, approvals, and live telemetry.',
+  'shell.nodes.pairing.loopbackWarn': 'This URL points to loopback (127.0.0.1 / localhost) and cannot be opened from a phone. Enter your LAN IP or use HTTPS / Tunnel.',
   'shell.nodes.pairing.httpsModeLabel': 'Detected posture',
   'shell.nodes.pairing.httpsDesc': 'For remote access over the internet, enter your HTTPS reverse proxy or Cloudflare Tunnel URL to generate a scannable QR code.',
   'shell.nodes.pairing.httpsUrlLabel': 'Public HTTPS or tunnel URL',

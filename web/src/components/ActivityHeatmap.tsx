@@ -96,12 +96,19 @@ export function buildHeatmapGrid(
 
   const columns: HeatmapWeekColumn[] = [];
   let prevMonth = '';
+  let lastLabeledCol = -10;
   for (let w = 0; w < weeks; w += 1) {
     const weekStartMs = startMondayMs + w * 7 * DAY_MS;
     const weekStartKey = formatDateKeyUtc(weekStartMs);
     const month = weekStartKey.slice(0, 7);
-    const monthLabel = month !== prevMonth ? month.slice(5) : null;
-    prevMonth = month;
+    let monthLabel: string | null = null;
+    if (month !== prevMonth) {
+      if (w - lastLabeledCol >= 2) {
+        monthLabel = month.slice(5);
+        lastLabeledCol = w;
+      }
+      prevMonth = month;
+    }
 
     const days: HeatmapWeekColumn['days'] = [];
     for (let d = 0; d < 7; d += 1) {

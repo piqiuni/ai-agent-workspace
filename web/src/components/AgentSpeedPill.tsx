@@ -45,8 +45,16 @@ export interface SparklineGeometry {
   latest: SparklinePoint | null;
 }
 
-function clampSparkY(value: number): number {
-  return Math.max(SPARK_TOP_Y, Math.min(SPARK_BOTTOM_Y, value));
+export interface SparklineDimensions {
+  width?: number;
+  height?: number;
+  padX?: number;
+  topY?: number;
+  bottomY?: number;
+}
+
+function clampSparkY(value: number, topY = SPARK_TOP_Y, bottomY = SPARK_BOTTOM_Y): number {
+  return Math.max(topY, Math.min(bottomY, value));
 }
 
 function fmtCoord(value: number): string {
@@ -59,28 +67,33 @@ function fmtCoord(value: number): string {
 export function buildSpeedSparklineGeometry(
   sparkline: readonly UsageSpeedBucket[],
   sparkMax: number,
+  dims?: SparklineDimensions,
 ): SparklineGeometry {
+  const width = dims?.width ?? SPARK_W;
+  const padX = dims?.padX ?? SPARK_PAD_X;
+  const topY = dims?.topY ?? SPARK_TOP_Y;
+  const bottomY = dims?.bottomY ?? ((dims?.height ?? SPARK_H) - 4);
   if (sparkline.length === 0) {
     return { points: [], linePath: '', areaPath: '', latest: null };
   }
   const safeMax = Math.max(1, sparkMax);
-  const spanX = SPARK_W - SPARK_PAD_X * 2;
-  const spanY = SPARK_BOTTOM_Y - SPARK_TOP_Y;
+  const spanX = width - padX * 2;
+  const spanY = bottomY - topY;
   const points: SparklinePoint[] = sparkline.map((bucket, idx) => {
     const x = sparkline.length === 1
-      ? SPARK_W / 2
-      : SPARK_PAD_X + (idx / (sparkline.length - 1)) * spanX;
+      ? width / 2
+      : padX + (idx / (sparkline.length - 1)) * spanX;
     const ratio = Math.max(0, Math.min(1, bucket.tps / safeMax));
-    const y = SPARK_BOTTOM_Y - ratio * spanY;
+    const y = bottomY - ratio * spanY;
     return { x, y, tps: bucket.tps, ts: bucket.ts };
   });
   const latest = points[points.length - 1] ?? null;
   if (points.length === 1) {
     const p = points[0]!;
-    const leftX = Math.max(SPARK_PAD_X, p.x - 16);
-    const rightX = Math.min(SPARK_W - SPARK_PAD_X, p.x + 16);
+    const leftX = Math.max(padX, p.x - 16);
+    const rightX = Math.min(width - padX, p.x + 16);
     const linePath = `M ${fmtCoord(leftX)} ${fmtCoord(p.y)} L ${fmtCoord(rightX)} ${fmtCoord(p.y)}`;
-    const areaPath = `${linePath} L ${fmtCoord(rightX)} ${SPARK_BOTTOM_Y} L ${fmtCoord(leftX)} ${SPARK_BOTTOM_Y} Z`;
+    const areaPath = `${linePath} L ${fmtCoord(rightX)} ${fmtCoord(bottomY)} L ${fmtCoord(leftX)} ${fmtCoord(bottomY)} Z`;
     return { points, linePath, areaPath, latest };
   }
 
@@ -123,12 +136,12 @@ export function buildSpeedSparklineGeometry(
     const p1 = points[i + 1]!;
     const third = dx[i]! / 3;
     const cp1x = p0.x + third;
-    const cp1y = clampSparkY(p0.y + tangents[i]! * third);
+    const cp1y = clampSparkY(p0.y + tangents[i]! * third, topY, bottomY);
     const cp2x = p1.x - third;
-    const cp2y = clampSparkY(p1.y - tangents[i + 1]! * third);
+    const cp2y = clampSparkY(p1.y - tangents[i + 1]! * third, topY, bottomY);
     linePath += ` C ${fmtCoord(cp1x)} ${fmtCoord(cp1y)}, ${fmtCoord(cp2x)} ${fmtCoord(cp2y)}, ${fmtCoord(p1.x)} ${fmtCoord(p1.y)}`;
   }
-  const areaPath = `${linePath} L ${fmtCoord(points[n - 1]!.x)} ${SPARK_BOTTOM_Y} L ${fmtCoord(points[0]!.x)} ${SPARK_BOTTOM_Y} Z`;
+  const areaPath = `${linePath} L ${fmtCoord(points[n - 1]!.x)} ${fmtCoord(bottomY)} L ${fmtCoord(points[0]!.x)} ${fmtCoord(bottomY)} Z`;
   return { points, linePath, areaPath, latest };
 }
 

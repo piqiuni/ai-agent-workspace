@@ -358,6 +358,7 @@ export function SecondarySplitPane({
           usage={secondary.acpUsage}
           model={secondaryModel.id}
           provider={secondaryProvider}
+          telemetryUnavailable={secondary.structure.length > 0 && !secondary.acpUsage}
         />
       </div>
     </>

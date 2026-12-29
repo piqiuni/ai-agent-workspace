@@ -31,8 +31,8 @@ const PROVIDER_LABELS: Record<string, string> = {
 function formatShortWorktreePath(rawPath: string | null | undefined): string {
   if (!rawPath) return '';
   const parts = rawPath.replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
-  if (parts.length <= 2) return rawPath;
-  return `…/${parts.slice(-2).join('/')}`;
+  if (parts.length <= 1) return parts[0] ?? rawPath;
+  return `…/${parts.at(-1)}`;
 }
 
 export interface TaskWorkspaceListProps {

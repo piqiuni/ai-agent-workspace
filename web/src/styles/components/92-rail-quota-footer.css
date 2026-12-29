@@ -5,7 +5,7 @@
   gap: 6px;
   width: 100%;
   min-height: 26px;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border: 0;
   border-top: 1px solid var(--line-subtle);
   background: transparent;
@@ -31,6 +31,7 @@
 .rail-quota-footer__items {
   display: inline-flex;
   align-items: center;
+  flex: 1 1 auto;
   flex-wrap: nowrap;
   gap: 0;
   min-width: 0;
@@ -55,6 +56,6 @@
 }
 
 .rail-quota-footer__sep {
-  margin: 0 5px;
-  color: var(--line-strong);
+  margin: 0 4px;
+  color: var(--faint);
 }

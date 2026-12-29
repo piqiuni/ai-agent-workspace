@@ -211,6 +211,22 @@ function startReadOnlyTranscriptStream(
   });
 }
 
+export function computeStreamPollDelayMs(input: {
+  status: string;
+  externalBusy: boolean;
+  unchangedTicks: number;
+  lastSnapshotElapsedMs: number;
+}): number {
+  const active = input.status === "running" || input.externalBusy;
+  const baseDelay = active
+    ? 2_500
+    : Math.min(60_000, 8_000 * 2 ** Math.min(Math.max(0, input.unchangedTicks), 3));
+  if (input.lastSnapshotElapsedMs >= 2_000) {
+    return Math.min(60_000, Math.max(baseDelay, input.lastSnapshotElapsedMs * 2));
+  }
+  return baseDelay;
+}
+
 sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
@@ -472,6 +488,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       const thread = params.thread as Record<string, unknown> | undefined;
       if (!thread || String(thread.id ?? "") !== threadId) return;
     }
+    unchangedTicks = 0;
     if (candidate.id !== undefined) {
       sendRequestState("request", { id: candidate.id, method: candidate.method, params });
       return;
@@ -544,6 +561,8 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   let lastVersion = "";
   let lastTurnId = "";
   let lastStatus = "";
+  let lastExternalBusy = false;
+  let unchangedTicks = 0;
   let lastMetaKey = "";
   let lastFullAt = 0;
   let lastTurnIds = "";
@@ -565,6 +584,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       turns,
       live,
       fresh,
+      quiet: initialSnapshotSent,
       timelineLimit,
       session: metaSession,
       signal: streamAbort.signal,
@@ -578,7 +598,9 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     lastTurnId = result.turns.at(-1)?.id ?? "";
     const statusChanged = enrichedSession.status !== lastStatus;
     lastStatus = enrichedSession.status;
+    lastExternalBusy = enrichedSession.externalBusy === true;
     if (statusChanged) {
+      unchangedTicks = 0;
       send("status", {
         threadId,
         status: enrichedSession.status,
@@ -625,7 +647,10 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     // One stat is enough to know nothing changed: skip the snapshot signature
     // and the event entirely instead of rebuilding it every timer tick.
     if (result.version) {
-      if (initialSnapshotSent && result.version === lastVersion) return;
+      if (initialSnapshotSent && result.version === lastVersion) {
+        unchangedTicks = Math.min(10, unchangedTicks + 1);
+        return;
+      }
       lastVersion = result.version;
     } else {
       lastVersion = "";
@@ -634,7 +659,10 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     const signature = JSON.stringify(
       result.turns.map((turn) => [turn.id, turn.status, turn.items.length]),
     );
-    if (initialSnapshotSent && signature === lastSignature) return;
+    if (initialSnapshotSent && signature === lastSignature) {
+      unchangedTicks = Math.min(10, unchangedTicks + 1);
+      return;
+    }
     lastSignature = signature;
 
     const ids = result.turns.map((turn) => turn.id).join("|");
@@ -650,10 +678,16 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     if (initialSnapshotSent && ids === lastTurnIds) {
       // Same turns, new items: ship only the turns that changed. Full
       // snapshots every tick were the main payload cost on long sessions.
-      if (changed.length > 0) send("patch", { session: result.session, turns: changed });
+      if (changed.length > 0) {
+        unchangedTicks = 0;
+        send("patch", { session: result.session, turns: changed });
+      } else {
+        unchangedTicks = Math.min(10, unchangedTicks + 1);
+      }
       lastTurns = serializedTurns;
       return;
     }
+    unchangedTicks = 0;
     lastTurnIds = ids;
     lastTurns = serializedTurns;
     initialSnapshotSent = true;
@@ -722,11 +756,12 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     });
   }
   const schedule = (): void => {
-    const baseDelay = lastStatus === "running" ? 2500 : 8_000;
-    const delay =
-      lastSnapshotElapsedMs >= 2_000
-        ? Math.min(30_000, Math.max(baseDelay, lastSnapshotElapsedMs * 2))
-        : baseDelay;
+    const delay = computeStreamPollDelayMs({
+      status: lastStatus,
+      externalBusy: lastExternalBusy,
+      unchangedTicks,
+      lastSnapshotElapsedMs,
+    });
     timer = setTimeout(async () => {
       if (closed) return;
       await tick();

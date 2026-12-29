@@ -9,6 +9,7 @@ export interface ComposerContextIndicatorProps {
   usage?: Pick<AcpUsage, 'used' | 'size'> | null;
   model?: string | null;
   provider?: ProviderId | null;
+  telemetryUnavailable?: boolean;
   className?: string;
 }
 
@@ -24,31 +25,39 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
   usage,
   model,
   provider,
+  telemetryUnavailable = false,
   className,
 }: ComposerContextIndicatorProps) {
   const { t } = useT();
+  const unavailable = telemetryUnavailable && !usage;
   const capacity = resolveContextCapacity(usage, model, provider);
   const availableText = formatCompactTokens(capacity.available) ?? '0';
   const totalText = formatCompactTokens(capacity.size) ?? '0';
   const usedText = formatCompactTokens(capacity.used) ?? '0';
-  const dashOffset = RING_CIRCUMFERENCE * (1 - capacity.usedPct / 100);
+  const dashOffset = unavailable
+    ? RING_CIRCUMFERENCE
+    : RING_CIRCUMFERENCE * (1 - capacity.usedPct / 100);
 
-  const tooltip = t('composer.context.tooltip', {
-    used: capacity.used.toLocaleString(),
-    total: capacity.size.toLocaleString(),
-    available: capacity.available.toLocaleString(),
-    percent: capacity.usedPct,
-  });
-  const ariaLabel = t('composer.context.aria', {
-    percent: capacity.usedPct,
-    used: usedText,
-    total: totalText,
-    available: availableText,
-  });
+  const tooltip = unavailable
+    ? t('composer.context.unavailableTooltip')
+    : t('composer.context.tooltip', {
+        used: capacity.used.toLocaleString(),
+        total: capacity.size.toLocaleString(),
+        available: capacity.available.toLocaleString(),
+        percent: capacity.usedPct,
+      });
+  const ariaLabel = unavailable
+    ? t('composer.context.unavailableAria')
+    : t('composer.context.aria', {
+        percent: capacity.usedPct,
+        used: usedText,
+        total: totalText,
+        available: availableText,
+      });
 
   const classes = [
     'composer-context-indicator',
-    capacity.tone !== 'normal' ? `is-${capacity.tone}` : '',
+    unavailable ? 'is-unavailable' : capacity.tone !== 'normal' ? `is-${capacity.tone}` : '',
     className ?? '',
   ]
     .filter(Boolean)
@@ -61,10 +70,11 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
       title={tooltip}
       aria-label={ariaLabel}
       data-testid="composer-context-indicator"
-      data-context-tone={capacity.tone}
-      data-context-used-pct={capacity.usedPct}
-      data-context-used={usedText}
-      data-context-size={totalText}
+      data-context-tone={unavailable ? 'unavailable' : capacity.tone}
+      data-context-unavailable={unavailable ? 'true' : undefined}
+      data-context-used-pct={unavailable ? undefined : capacity.usedPct}
+      data-context-used={unavailable ? undefined : usedText}
+      data-context-size={unavailable ? undefined : totalText}
     >
       <svg
         className="composer-context-indicator__ring"
@@ -95,7 +105,7 @@ export const ComposerContextIndicator = memo(function ComposerContextIndicator({
         />
       </svg>
       <span className="composer-context-indicator__label">
-        {capacity.usedPct}% · {usedText}
+        {unavailable ? '—' : `${capacity.usedPct}% · ${usedText}`}
       </span>
     </span>
   );

@@ -568,6 +568,7 @@ export const shell = {
   'shell.nodes.pairing.lanStep1': '确认服务监听在局域网 IP（如 192.168.x.x:8060）。',
   'shell.nodes.pairing.lanStep2': '手机连接同一 Wi-Fi，用系统相机扫码。',
   'shell.nodes.pairing.lanStep3': '登录后即可查看会话、审批与实时监控。',
+  'shell.nodes.pairing.loopbackWarn': '当前地址为本机回环（127.0.0.1 / localhost），手机无法扫码访问；请填写本机局域网 IP 或切换到 HTTPS / 隧道。',
   'shell.nodes.pairing.httpsModeLabel': '当前检测模式',
   'shell.nodes.pairing.httpsDesc': '跨网段 / 外出办公时，填写已配置的 HTTPS 反向代理或 Cloudflare Tunnel 地址生成扫码链接。',
   'shell.nodes.pairing.httpsUrlLabel': '公网 HTTPS 或隧道地址',

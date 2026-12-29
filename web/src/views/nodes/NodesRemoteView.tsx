@@ -382,10 +382,14 @@ export function NodesRemoteView({
         }
         sshFollowUpCountRef.current.delete(host.id);
         setTelemetry((current) => ({ ...current, [host.id]: nextTelemetry }));
+        const hasMissingLocalMetric =
+          nextTelemetry.gpu === null ||
+          !(nextTelemetry.gpus && nextTelemetry.gpus.length > 0) ||
+          nextTelemetry.network?.rxBytesPerSec == null;
         if (
           host.kind === 'local' &&
           nextTelemetry.status === 'fresh' &&
-          nextTelemetry.gpu === null &&
+          hasMissingLocalMetric &&
           !localGpuFollowUpDoneRef.current.has(host.id) &&
           !followUpTimersRef.current.has(host.id)
         ) {
@@ -393,7 +397,7 @@ export function NodesRemoteView({
           const followUp = window.setTimeout(() => {
             followUpTimersRef.current.delete(host.id);
             void sampleHost(host, false);
-          }, 2_000);
+          }, 2_500);
           followUpTimersRef.current.set(host.id, followUp);
         }
         const now = Date.now();

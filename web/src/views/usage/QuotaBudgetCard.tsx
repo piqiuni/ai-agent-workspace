@@ -39,9 +39,7 @@ export function BudgetStatusCard({
   const title =
     budget.scope === 'global'
       ? t('usage.quota.budgetGlobal')
-      : t('usage.quota.budgetProvider', {
-          provider: providerDisplayName(budget.scope),
-        });
+      : t('usage.quota.budgetScopeLabel');
   const monthVal = budget.month || budget.monthUtc;
   const monthLabel = timezone?.tzName
     ? t('usage.quota.budgetMonthTz', { month: monthVal, tz: timezone.tzName })

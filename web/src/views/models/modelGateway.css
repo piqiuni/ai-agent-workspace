@@ -50,6 +50,37 @@
   font-size: 12px;
 }
 
+.models-view__refresh {
+  margin-left: auto;
+  flex: none;
+}
+
+.models-view .composer-btw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+.models-view .composer-btw-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.models-view .composer-btw-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .models-view__error {
   justify-content: space-between;
   border-color: var(--danger-border);

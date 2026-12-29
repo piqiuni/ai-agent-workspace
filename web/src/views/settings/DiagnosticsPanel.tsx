@@ -102,7 +102,7 @@ export function DiagnosticsPanel({
           </button>
           <button
             type="button"
-            className="button button--small button--danger"
+            className="button button--small button--danger diagnostics-actions__quit"
             onClick={() => {
               actions.setQuitError('');
               actions.setQuitConfirm(true);
@@ -201,24 +201,26 @@ export function DiagnosticsPanel({
         <div className="appearance-card-head">
           <Keyboard size={14} aria-hidden="true" />
           <span className="appearance-card-title">{t('settings.group.shortcuts')}</span>
-          {onOpenQuickWindow ? (
-            <button
-              type="button"
-              className="button button--small button--ghost settings-head-action"
-              onClick={onOpenQuickWindow}
-            >
-              {t('settings.quickWindow.openSection')}
-            </button>
-          ) : null}
-          {onOpenShortcuts ? (
-            <button
-              type="button"
-              className="button button--small button--ghost settings-head-action"
-              onClick={onOpenShortcuts}
-            >
-              {t('settings.shortcuts.openFullPanel')}
-            </button>
-          ) : null}
+          <div className="diagnostics-shortcuts-actions">
+            {onOpenQuickWindow ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                onClick={onOpenQuickWindow}
+              >
+                {t('settings.quickWindow.openSection')}
+              </button>
+            ) : null}
+            {onOpenShortcuts ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                onClick={onOpenShortcuts}
+              >
+                {t('settings.shortcuts.openFullPanel')}
+              </button>
+            ) : null}
+          </div>
         </div>
         <p className="settings-note">{t('settings.shortcuts.diagnosticsRedirect')}</p>
       </div>

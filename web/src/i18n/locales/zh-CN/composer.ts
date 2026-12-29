@@ -205,6 +205,8 @@ export const composer = {
   'composer.modelEffort.effortSliderAria': '推理强度滑条',
   'composer.context.tooltip': '已用上下文：{used} / {total}（剩余 {available}，已用 {percent}%）',
   'composer.context.aria': '已用上下文 {percent}%（{used} / {total}）',
+  'composer.context.unavailableTooltip': '当前远程/timeline 会话暂未上报 Token 上下文用量',
+  'composer.context.unavailableAria': '上下文用量暂不可用',
   'composer.draftOptions.providerDefault': 'Provider 默认',
   'composer.draftOptions.disabledOnHost': '已在 Host 设置中关闭',
   'composer.draftOptions.hostDisabled': 'Host 已禁用',

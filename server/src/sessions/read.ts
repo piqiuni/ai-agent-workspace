@@ -277,6 +277,7 @@ export async function readSession(
     live?: boolean;
     timelineLimit?: number;
     fresh?: boolean;
+    quiet?: boolean;
     session?: SessionSummary | null;
     signal?: AbortSignal;
   } = {},
@@ -320,6 +321,7 @@ async function readSessionUncached(
     live?: boolean;
     timelineLimit?: number;
     fresh?: boolean;
+    quiet?: boolean;
     session?: SessionSummary | null;
     signal?: AbortSignal;
   },
@@ -545,12 +547,13 @@ async function readSessionUncached(
   // Timeline has no rollout revision; SSE must fall back to signature dedupe.
   if (source !== "rollout") version = undefined;
 
-  // rolloutCache logs only an actual parse; a cached poll stays quiet.
-  if (source !== "rollout") {
+  // rolloutCache logs only an actual parse; a cached or quiet unchanged poll stays silent unless slow.
+  const elapsedMs = Date.now() - startedAt;
+  if (source !== "rollout" && (!options.quiet || elapsedMs >= 1500)) {
     process.stdout.write(
       `[session] ${threadId.slice(0, 8)} source=${source} turns=${mapped.length} ` +
         `items=${mapped.reduce((total, turn) => total + turn.items.length, 0)} ` +
-        `${Date.now() - startedAt}ms\n`,
+        `${elapsedMs}ms\n`,
     );
   }
 
