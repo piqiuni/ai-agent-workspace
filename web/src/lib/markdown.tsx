@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, memo, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Check, FileText, Image as ImageIcon } from 'lucide-react';
 import { desktopBridge } from './desktop';
 import type { CodeWhitespaceMode } from './prefs';
@@ -738,7 +738,7 @@ export function renderMarkdown(
   return <div className="md">{blocks}</div>;
 }
 
-export function Markdown({
+export const Markdown = memo(function Markdown({
   source,
   onOpenFile,
   media,
@@ -753,5 +753,8 @@ export function Markdown({
     () => (media && media.length > 0 ? { media, onOpenMediaIndex } : undefined),
     [media, onOpenMediaIndex],
   );
-  return renderMarkdown(source, 'md', onOpenFile, mediaOptions);
-}
+  return useMemo(
+    () => renderMarkdown(source, 'md', onOpenFile, mediaOptions),
+    [source, onOpenFile, mediaOptions],
+  );
+});

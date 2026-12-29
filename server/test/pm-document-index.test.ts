@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { ProjectDocumentIndex } from "../src/pm/documentIndex.js";
+import { closeAllProjectDocumentIndexes } from "../src/pm/documentIndexRegistry.js";
 import { defaultDocumentPaths } from "../src/pm/projectDefinitionYaml.js";
 
 test("incremental index isolates projects, coalesces atomic saves and rebuilds identically", async () => {
@@ -113,6 +114,28 @@ test("digest recovery detects dropped events and equal-size preserved-mtime writ
     index.notify();
     index.recover();
     assert.equal(index.snapshot().scans, scans);
+  } finally {
+    index.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("periodic reconcile stays incremental without re-reading unchanged files and registry shutdown helper is safe", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-index-periodic-"));
+  fs.mkdirSync(path.join(root, ".sovrel/issues"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".sovrel/issues/.vite"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".sovrel/issues/.vite/cache.md"), "# Ignored");
+  fs.writeFileSync(path.join(root, ".sovrel/issues/task.md"), "# Stable");
+  const index = new ProjectDocumentIndex(root, defaultDocumentPaths(), { recoveryMs: 40 });
+  try {
+    const initial = index.snapshot();
+    assert.equal(initial.documents.length, 1);
+    assert.equal(initial.reads, 1);
+    await delay(140);
+    const after = index.snapshot();
+    assert.ok(after.scans > initial.scans, `expected periodic scans > ${initial.scans}, got ${after.scans}`);
+    assert.equal(after.reads, initial.reads, "periodic reconcile must not force re-read unchanged files");
+    closeAllProjectDocumentIndexes();
   } finally {
     index.close();
     fs.rmSync(root, { recursive: true, force: true });

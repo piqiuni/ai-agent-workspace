@@ -330,3 +330,9 @@
   border: 0;
 }
 
+:root.is-doc-hidden *,
+:root.is-doc-hidden *::before,
+:root.is-doc-hidden *::after {
+  animation-play-state: paused !important;
+}
+

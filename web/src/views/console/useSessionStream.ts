@@ -14,6 +14,7 @@ import {
   type AgySwarmSummary,
   type AgySwarmUpdateEvent,
   type ApprovalEvent,
+  type Item,
   type SessionStatus,
   type SessionSummary,
   type Turn,
@@ -42,6 +43,7 @@ import {
   type StreamPhase,
 } from '../../lib/sse';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import { createItemBatcher } from './itemBatcher';
 import {
   resolveAgyConversationId,
   type SessionStreamRef,
@@ -350,6 +352,9 @@ export function useSessionStream({
     }
     setSessionLoading(true);
     setStreamPhase('connecting');
+    const itemBatcher = createItemBatcher<Item>((turnId, item) =>
+      store.upsertItem(turnId, item),
+    );
 
     const streamCallbacks: StreamCallbacks = {
       onPhase: (phase, attempt, detail) => {
@@ -417,8 +422,10 @@ export function useSessionStream({
             ),
           );
           if (history.loaded) {
+            itemBatcher.flush();
             store.refreshSnapshot(snapshot.turns);
           } else {
+            itemBatcher.flush();
             store.reset(snapshot.turns);
             setHasServerOlder(snapshot.hasOlder);
           }
@@ -468,6 +475,7 @@ export function useSessionStream({
             });
           }
           if (record && Array.isArray(record.turns)) {
+            itemBatcher.flush();
             for (const candidate of record.turns) {
               if (isTurnRecord(candidate)) store.applyTurn(candidate as Turn);
             }
@@ -477,6 +485,7 @@ export function useSessionStream({
           return;
         }
         if (event === 'turn') {
+          itemBatcher.flush();
           const record = asRecord(data);
           const turn = readTurn(data);
           if (turn) {
@@ -544,7 +553,7 @@ export function useSessionStream({
         if (event === 'item') {
           const itemEvent = readItemEvent(data);
           if (!itemEvent) return;
-          store.upsertItem(itemEvent.turnId, itemEvent.item);
+          itemBatcher.enqueue(itemEvent.turnId, itemEvent.item);
           return;
         }
         if (event === 'status') {
@@ -663,6 +672,7 @@ export function useSessionStream({
               detail.session,
             ),
           );
+          itemBatcher.flush();
           store.reset(detail.turns);
           setHasServerOlder(detail.hasOlder === true);
           if (detail.usage) {
@@ -686,6 +696,7 @@ export function useSessionStream({
 
     return () => {
       active = false;
+      itemBatcher.dispose();
       history.close();
       if (openTimeout !== null) window.clearTimeout(openTimeout);
       if (fallback !== null) window.clearTimeout(fallback);

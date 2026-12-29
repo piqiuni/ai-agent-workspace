@@ -419,6 +419,7 @@ fn notification_body(kind: NotificationKind, host_label: &str, show_host_name: b
 }
 
 fn show_main(app: &AppHandle) {
+    crate::webview_memory::set_main_webview_visible(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
