@@ -10,6 +10,8 @@ import {
   readLocalAgySessionTranscript,
 } from "../../sessions/localAgySessions.js";
 import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions.js";
+import { enrichRemoteAgySummary } from "../remoteAgySse.js";
+import { execRemoteShellWithSshFallback } from "../../rpc/sshExecFallback.js";
 import { searchHostFilesByCwd } from "../../hostFiles.js";
 import {
   findLocalPaseoAgentForUnderlying,
@@ -200,12 +202,16 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
       try {
         const result = await readRemoteAgySessionTranscript(context.host.config, cid, {
           turns: requestedTurns,
+          fullHistory: loadAll,
         });
         if (!result) {
           res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
           return;
         }
-        res.json(result);
+        res.json({
+          ...result,
+          session: enrichRemoteAgySummary(context.userId, context.host.id, result.session),
+        });
       } catch (error) {
         res.status(502).json({
           error: (error as Error).message || "could not read remote AGY session transcript",
@@ -421,15 +427,22 @@ sessionStateRouter.post("/:id/sessions/:sid/exec", requireUser, async (req: Requ
     return;
   }
   try {
-    const result = await connection.request<{
-      exitCode?: number;
-      stdout?: string;
-      stderr?: string;
-    }>(
-      "command/exec",
-      { command: ["/bin/sh", "-c", command], cwd: cwd || undefined },
-      120_000,
-    );
+    const result =
+      context.host.config.kind === "ssh"
+        ? await execRemoteShellWithSshFallback(connection, command, {
+            timeoutMs: 120_000,
+            cwd: cwd || undefined,
+            skipPathBootstrap: false,
+          })
+        : await connection.request<{
+            exitCode?: number;
+            stdout?: string;
+            stderr?: string;
+          }>(
+            "command/exec",
+            { command: ["/bin/sh", "-c", command], cwd: cwd || undefined },
+            120_000,
+          );
     res.json({
       ok: (result.exitCode ?? 0) === 0,
       exitCode: result.exitCode ?? 0,

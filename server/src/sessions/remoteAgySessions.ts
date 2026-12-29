@@ -408,6 +408,9 @@ ${AGY_DECODE_URI_PY}
 
 cid = sys.argv[1]
 max_bytes = int(sys.argv[2])
+prev_mtime_ms = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else 0
+prev_size = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else -1
+full_history = len(sys.argv) > 5 and sys.argv[5] == "1"
 base = os.path.expanduser(os.environ.get("CODEX_HUB_AGY_APP_DATA_DIR") or "~/.gemini/antigravity-cli")
 brain = os.path.realpath(os.path.join(base, "brain"))
 conv_dir = os.path.realpath(os.path.join(brain, cid))
@@ -416,54 +419,89 @@ if not (conv_dir == brain or conv_dir.startswith(brain + os.sep)) or not os.path
     sys.exit(0)
 
 logs = os.path.join(conv_dir, ".system_generated", "logs")
-chosen = None
+candidates = []
 for name in ("transcript_full.jsonl", "transcript.jsonl"):
     p = os.path.join(logs, name)
     if os.path.isfile(p) and not os.path.islink(p):
         sz = os.path.getsize(p)
-        if sz > 0 or chosen is None:
-            chosen = (p, sz, os.path.getmtime(p))
-            if sz > 0:
-                break
-
-if not chosen:
+        if sz > 0 or not candidates:
+            candidates.append((name, p, sz, os.path.getmtime(p)))
+if not candidates:
     print(json.dumps({"found": False}))
     sys.exit(0)
 
-fpath, size, mtime = chosen
-with open(fpath, "rb") as f:
-    if size > max_bytes:
-        f.seek(size - max_bytes)
-        data = f.read().decode("utf-8", errors="replace")
-        parts = data.splitlines()
-        if parts:
-            parts = parts[1:]
-    else:
-        data = f.read().decode("utf-8", errors="replace")
-        parts = data.splitlines()
+chosen_name, fpath, size, mtime = next((c for c in candidates if c[2] > 0), candidates[0])
+mtime_ms = int(mtime * 1000)
+if prev_mtime_ms > 0 and prev_size >= 0 and mtime_ms == prev_mtime_ms and size == prev_size:
+    print(json.dumps({"found": True, "unchanged": True, "serverNowMs": int(time.time() * 1000), "mtimeMs": mtime_ms, "size": size}))
+    sys.exit(0)
 
-b64 = ""
-while parts:
-    raw = "\n".join(parts).encode("utf-8")
-    b64 = base64.b64encode(zlib.compress(raw, 6)).decode("ascii")
-    if len(b64) <= 360000 or len(parts) <= 1:
-        break
-    parts = parts[max(1, len(parts) // 3):]
+budget = 1400000 if full_history else 360000
+def pack_file(p, sz):
+    truncated = sz > max_bytes
+    with open(p, "rb") as f:
+        if truncated:
+            f.seek(sz - max_bytes)
+            parts = f.read().decode("utf-8", errors="replace").splitlines()
+            if parts:
+                parts = parts[1:]
+        else:
+            parts = f.read().decode("utf-8", errors="replace").splitlines()
+    b64 = ""
+    while parts:
+        raw = "\n".join(parts).encode("utf-8")
+        b64 = base64.b64encode(zlib.compress(raw, 6)).decode("ascii")
+        if len(b64) <= budget or len(parts) <= 1:
+            break
+        truncated = True
+        parts = parts[max(1, len(parts) // 3):]
+    return b64, truncated
 
+def read_head_title(p):
+    try:
+        with open(p, "rb") as f:
+            head = f.read(32768).decode("utf-8", errors="replace")
+        for line in head.splitlines():
+            s = line.strip()
+            if not s or s[0] != "{":
+                continue
+            obj = json.loads(s)
+            if not isinstance(obj, dict):
+                continue
+            src = str(obj.get("source") or "").upper()
+            typ = str(obj.get("type") or "").upper()
+            if src in ("USER_EXPLICIT", "USER") or typ == "USER_INPUT":
+                c = obj.get("content")
+                if isinstance(c, str) and c.strip():
+                    return c[:2000]
+                if isinstance(c, list):
+                    for part in c:
+                        t = part if isinstance(part, str) else (part.get("text") or part.get("content") if isinstance(part, dict) else "")
+                        if isinstance(t, str) and t.strip():
+                            return t[:2000]
+    except Exception:
+        pass
+    return None
+
+b64, truncated = pack_file(fpath, size)
+if full_history and truncated and chosen_name == "transcript_full.jsonl":
+    compact = next((c for c in candidates if c[0] == "transcript.jsonl" and c[2] > 0), None)
+    if compact:
+        cb64, ctrunc = pack_file(compact[1], compact[2])
+        if not ctrunc:
+            chosen_name, fpath, size, mtime = compact
+            mtime_ms = int(mtime * 1000)
+            b64, truncated = cb64, False
+
+head_title = read_head_title(fpath) if truncated else None
 db_meta = None
 db_path = os.path.join(base, "conversation_summaries.db")
 if os.path.isfile(db_path):
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.5)
         cur = conn.cursor()
-        row = cur.execute(
-            "SELECT title, preview, workspace_uris, parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?",
-            (cid,),
-        ).fetchone()
-        archived_row = cur.execute(
-            "SELECT 1 FROM conversations_fts WHERE conversation_id = ? AND archived = 1 LIMIT 1",
-            (cid,),
-        ).fetchone()
+        row = cur.execute("SELECT title, preview, workspace_uris, parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?", (cid,)).fetchone()
+        archived_row = cur.execute("SELECT 1 FROM conversations_fts WHERE conversation_id = ? AND archived = 1 LIMIT 1", (cid,)).fetchone()
         conn.close()
         if row:
             cwd = None
@@ -477,24 +515,11 @@ if os.path.isfile(db_path):
                             break
                 except Exception:
                     pass
-            db_meta = {
-                "title": str(row[0] or ""),
-                "preview": str(row[1] or ""),
-                "cwd": cwd,
-                "parentConversationId": str(row[3] or ""),
-                "archived": bool(archived_row),
-            }
+            db_meta = {"title": str(row[0] or ""), "preview": str(row[1] or ""), "cwd": cwd, "parentConversationId": str(row[3] or ""), "archived": bool(archived_row)}
     except Exception:
         pass
 
-print(json.dumps({
-    "found": True,
-    "serverNowMs": int(time.time() * 1000),
-    "mtimeMs": int(mtime * 1000),
-    "size": size,
-    "linesGz": b64,
-    "dbMeta": db_meta,
-}, ensure_ascii=False))
+print(json.dumps({"found": True, "unchanged": False, "serverNowMs": int(time.time() * 1000), "mtimeMs": mtime_ms, "size": size, "truncated": truncated, "headTitle": head_title, "linesGz": b64, "dbMeta": db_meta}, ensure_ascii=False))
 `;
 
 function sshTargetKey(config: HostConfig): string {
@@ -602,23 +627,40 @@ export async function discoverRemoteAgySessions(
   return filtered.slice(0, limit);
 }
 
-export async function readRemoteAgySessionTranscript(
+export interface RemoteAgyTranscriptOptions {
+  turns?: number;
+  timeoutMs?: number;
+  runRemoteAsync?: RemoteRunnerFn;
+  signal?: AbortSignal;
+  prevMtimeMs?: number | null;
+  prevSize?: number | null;
+  fullHistory?: boolean;
+}
+
+export type RemoteAgyReadCheckResult =
+  | { status: "missing" }
+  | { status: "unchanged"; mtimeMs: number; size: number; serverNowMs: number }
+  | { status: "ok"; result: SessionReadResult & { session: SessionSummary }; mtimeMs: number; size: number };
+
+export async function readRemoteAgySessionTranscriptChecked(
   config: HostConfig,
   rawConversationId: string,
-  options: {
-    turns?: number;
-    timeoutMs?: number;
-    runRemoteAsync?: RemoteRunnerFn;
-    signal?: AbortSignal;
-  } = {},
-): Promise<(SessionReadResult & { session: SessionSummary }) | null> {
+  options: RemoteAgyTranscriptOptions = {},
+): Promise<RemoteAgyReadCheckResult> {
   options.signal?.throwIfAborted();
-  if (config.kind !== "ssh") return null;
+  if (config.kind !== "ssh") return { status: "missing" };
   const cid = rawConversationId.startsWith("agy:") ? rawConversationId.slice(4) : rawConversationId;
-  if (!SAFE_ID_RE.test(cid)) return null;
+  if (!SAFE_ID_RE.test(cid)) return { status: "missing" };
   const runner = options.runRemoteAsync ?? runRemoteAsync;
   const maxBytes = REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES;
-  const result = await runRemotePython(config, runner, REMOTE_AGY_READ_SCRIPT, [cid, String(maxBytes)], {
+  const args = [
+    cid,
+    String(maxBytes),
+    String(options.prevMtimeMs && options.prevMtimeMs > 0 ? Math.trunc(options.prevMtimeMs) : 0),
+    String(typeof options.prevSize === "number" && options.prevSize >= 0 ? Math.trunc(options.prevSize) : -1),
+    options.fullHistory ? "1" : "0",
+  ];
+  const result = await runRemotePython(config, runner, REMOTE_AGY_READ_SCRIPT, args, {
     timeoutMs: options.timeoutMs ?? DEFAULT_TRANSCRIPT_TIMEOUT_MS,
     signal: options.signal,
     limits: {
@@ -628,7 +670,7 @@ export async function readRemoteAgySessionTranscript(
   });
   options.signal?.throwIfAborted();
   if (!result.ok || result.stdoutOverflow) {
-    if (result.code === 127) return null;
+    if (result.code === 127) return { status: "missing" };
     throw new Error(
       result.stdoutOverflow
         ? "Remote AGY transcript exceeded the 2 MiB output limit"
@@ -639,14 +681,23 @@ export async function readRemoteAgySessionTranscript(
   }
   const payload = JSON.parse(result.stdout || "{}") as {
     found?: boolean;
+    unchanged?: boolean;
     serverNowMs?: number;
     mtimeMs?: number;
     size?: number;
+    truncated?: boolean;
+    headTitle?: string | null;
     lines?: string[];
     linesGz?: string;
     dbMeta?: AgySummaryDbRow | null;
   };
-  if (!payload.found) return null;
+  if (!payload.found) return { status: "missing" };
+  const now = Date.now();
+  const fileMtimeMs = payload.mtimeMs ?? now;
+  const fileSize = payload.size ?? 0;
+  if (payload.unchanged) {
+    return { status: "unchanged", mtimeMs: fileMtimeMs, size: fileSize, serverNowMs: payload.serverNowMs ?? now };
+  }
   const lines = Array.isArray(payload.lines)
     ? payload.lines
     : typeof payload.linesGz === "string"
@@ -654,15 +705,10 @@ export async function readRemoteAgySessionTranscript(
           ? zlib.inflateSync(Buffer.from(payload.linesGz, "base64")).toString("utf8").split(/\r?\n/)
           : [])
       : null;
-  if (!lines) return null;
+  if (!lines) return { status: "missing" };
 
   const state = createLocalAgyTranscriptState(cid, payload.dbMeta ?? undefined);
-  for (const line of lines) {
-    applyLocalAgyTranscriptLine(state, line);
-  }
-  const now = Date.now();
-  const fileMtimeMs = payload.mtimeMs ?? now;
-  const fileSize = payload.size ?? 0;
+  for (const line of lines) applyLocalAgyTranscriptLine(state, line);
   const obsKey = `${sshTargetKey(config)}\0${cid}`;
   const activity = evaluateRemoteAgyRuntimeActivity({
     fileMtimeMs,
@@ -673,29 +719,44 @@ export async function readRemoteAgySessionTranscript(
     now,
   });
   observedGrowthCache.set(obsKey, activity.nextObserved);
-  const read = buildLocalAgyReadResult(
-    state,
-    { mtimeMs: fileMtimeMs, size: fileSize },
-    { turns: options.turns ?? 80, now },
-  );
+  const read = buildLocalAgyReadResult(state, { mtimeMs: fileMtimeMs, size: fileSize }, {
+    turns: options.turns ?? 80,
+    now,
+    truncated: payload.truncated === true,
+    headTitle: payload.headTitle ?? null,
+  });
   const turns = read.turns.map((turn, idx, arr) => {
     if (idx !== arr.length - 1 || turn.status === "error") return turn;
     if (activity.status === "running") return { ...turn, status: "running" };
     return turn.status === "running" ? { ...turn, status: "completed" } : turn;
   });
   return {
-    ...read,
-    turns,
-    version: `${fileMtimeMs}:${fileSize}:${activity.status}:${activity.externalBusy ? "ext" : "int"}`,
-    session: {
-      ...read.session,
-      source: REMOTE_SSH_AGY_SOURCE,
-      ownership: "linked-readonly",
-      externalBusy: activity.externalBusy,
-      externalActivity: activity.externalActivity,
-      liveOwner: activity.liveOwner,
-      status: activity.status,
-      cwd: read.session.cwd || payload.dbMeta?.cwd || null,
+    status: "ok",
+    mtimeMs: fileMtimeMs,
+    size: fileSize,
+    result: {
+      ...read,
+      turns,
+      version: `${fileMtimeMs}:${fileSize}:${activity.status}:${activity.externalBusy ? "ext" : "int"}`,
+      session: {
+        ...read.session,
+        source: REMOTE_SSH_AGY_SOURCE,
+        ownership: "linked-readonly",
+        externalBusy: activity.externalBusy,
+        externalActivity: activity.externalActivity,
+        liveOwner: activity.liveOwner,
+        status: activity.status,
+        cwd: read.session.cwd || payload.dbMeta?.cwd || null,
+      },
     },
   };
+}
+
+export async function readRemoteAgySessionTranscript(
+  config: HostConfig,
+  rawConversationId: string,
+  options: RemoteAgyTranscriptOptions = {},
+): Promise<(SessionReadResult & { session: SessionSummary }) | null> {
+  const checked = await readRemoteAgySessionTranscriptChecked(config, rawConversationId, options);
+  return checked.status === "ok" ? checked.result : null;
 }

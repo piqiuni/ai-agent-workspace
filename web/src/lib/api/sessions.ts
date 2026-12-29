@@ -189,6 +189,7 @@ export const sessionsApi = {
     if (options?.model) payload.model = options.model;
     if (options?.effort) payload.effort = options.effort;
     if (options?.mode) payload.mode = options.mode;
+    if (options?.cwd) payload.cwd = options.cwd;
     if (options?.context) payload.context = options.context;
     return request<{ ok: boolean; mode: string }>(
       `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/messages`,

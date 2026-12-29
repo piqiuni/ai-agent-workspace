@@ -31,11 +31,9 @@ import { readRemotePaseoSessionTranscript } from "../../sessions/remotePaseoSess
 import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../../sessions/localAgyTail.js";
 import {
-  readRemoteAgySessionTranscript,
-  recordRemoteAgySpeedEvent,
-  REMOTE_AGY_ACTIVE_POLL_MS,
   REMOTE_AGY_IDLE_POLL_MS,
 } from "../../sessions/remoteAgySessions.js";
+import { startRemoteAgySseStream } from "../remoteAgySse.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -144,6 +142,7 @@ function startReadOnlyTranscriptStream(
   pollIntervalMs: number | ((snap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }) => number),
   formatError: (error: unknown) => string,
   onSnapshot?: (snap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }, isInitial: boolean) => void,
+  options?: { backoffIdle?: boolean },
 ): void {
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -154,6 +153,7 @@ function startReadOnlyTranscriptStream(
   let closed = false;
   let timer: NodeJS.Timeout | null = null;
   let lastSig = "";
+  let unchangedTicks = 0;
   let lastSnap: { session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown } | null = null;
   const sendEvent = (event: string, data: unknown): void => {
     if (closed || res.writableEnded || res.destroyed) return;
@@ -176,11 +176,15 @@ function startReadOnlyTranscriptStream(
         sendEvent("meta", { session: snap.session });
         sendEvent("snapshot", snap);
         lastSig = sig;
+        unchangedTicks = 0;
         return true;
       }
       if (sig !== lastSig) {
         lastSig = sig;
+        unchangedTicks = 0;
         sendEvent("snapshot", snap);
+      } else {
+        unchangedTicks = Math.min(10, unchangedTicks + 1);
       }
       return true;
     } catch (error) {
@@ -193,10 +197,16 @@ function startReadOnlyTranscriptStream(
     }
   };
 
-  const nextDelay = (): number =>
-    typeof pollIntervalMs === "function"
-      ? (lastSnap ? pollIntervalMs(lastSnap) : REMOTE_AGY_IDLE_POLL_MS)
-      : pollIntervalMs;
+  const nextDelay = (): number => {
+    const base =
+      typeof pollIntervalMs === "function"
+        ? (lastSnap ? pollIntervalMs(lastSnap) : REMOTE_AGY_IDLE_POLL_MS)
+        : pollIntervalMs;
+    if (options?.backoffIdle && lastSnap?.session.status !== "running") {
+      return Math.min(60_000, base * 2 ** Math.min(unchangedTicks, 3));
+    }
+    return base;
+  };
 
   void emitOnce(true).then((ok) => {
     if (!ok || closed) return;
@@ -250,6 +260,8 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
           error instanceof LocalPaseoSessionError
             ? error.message
             : (error as Error).message || "could not read remote Paseo session transcript",
+        undefined,
+        { backoffIdle: true },
       );
       return;
     }
@@ -404,32 +416,11 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
 
   if (threadId.startsWith("agy:") && context.host.config.kind === "ssh") {
     const cid = threadId.slice("agy:".length);
-    const hostConfig = context.host.config;
-    startReadOnlyTranscriptStream(
-      req,
-      res,
-      async () => {
-        const result = await readRemoteAgySessionTranscript(hostConfig, cid, { turns: 80 });
-        if (!result) throw new Error("AGY conversation not found");
-        return { ...result, provider: "agy" } as unknown as {
-          session: Record<string, unknown>;
-          turns: unknown[];
-        };
-      },
-      (snap) =>
-        snap.session.status === "running" ? REMOTE_AGY_ACTIVE_POLL_MS : REMOTE_AGY_IDLE_POLL_MS,
-      (error) => (error as Error).message || "could not read remote AGY session transcript",
-      (snap, isInitial) => {
-        recordRemoteAgySpeedEvent({
-          userId: user.id,
-          hostId,
-          hostName: hostConfig.name,
-          sessionId: threadId,
-          snapshot: snap,
-          isInitial,
-        });
-      },
-    );
+    await startRemoteAgySseStream(req, res, {
+      userId: user.id,
+      host: context.host,
+      cid,
+    });
     return;
   }
 

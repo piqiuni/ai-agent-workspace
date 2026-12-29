@@ -13,6 +13,13 @@ import {
 } from "./db.js";
 import { connectionFor } from "./hub.js";
 import { agentServiceForConfig } from "./agents.js";
+import { runRemoteAsync } from "./rpc/host-remote-exec.js";
+import {
+  hostPrefersDirectSshExec,
+  isCommandExecSandboxError,
+  markHostDirectSshExec,
+} from "./rpc/sshExecFallback.js";
+import { runRemotePython } from "./rpc/windowsSsh.js";
 import {
   serviceLoopbackScheme,
   stripHubAuthCookies,
@@ -383,18 +390,50 @@ export async function probeServiceStatus(
   if (host.config.kind === "ssh" || host.config.kind === "ws") {
     const startedAt = Date.now();
     try {
-      const connection = connectionFor(userId, host);
-      const result = await connection.request<{
-        exitCode?: number;
-        stdout?: string;
-        stderr?: string;
-      }>(
-        "command/exec",
-        { command: ["python3", "-c", PROBE_PORT_SCRIPT, String(service.port)] },
-        5_000,
-      );
-      if (result.exitCode === 0) {
-        const parsed = JSON.parse(String(result.stdout ?? "{}")) as {
+      let exitCode = 0;
+      let stdout = "";
+      let stderr = "";
+      const runProbeSsh = async () => {
+        const res = await runRemotePython(
+          host.config,
+          runRemoteAsync,
+          PROBE_PORT_SCRIPT,
+          [String(service.port)],
+          { timeoutMs: 5_000 },
+        );
+        exitCode = res.code ?? (res.ok ? 0 : 1);
+        stdout = res.stdout;
+        stderr = res.stderr;
+      };
+      if (host.config.kind === "ssh" && hostPrefersDirectSshExec(host.id)) {
+        await runProbeSsh();
+      } else {
+        try {
+          const connection = connectionFor(userId, host);
+          const result = await connection.request<{
+            exitCode?: number;
+            stdout?: string;
+            stderr?: string;
+          }>(
+            "command/exec",
+            { command: ["python3", "-c", PROBE_PORT_SCRIPT, String(service.port)] },
+            5_000,
+          );
+          exitCode = result.exitCode ?? 0;
+          stdout = String(result.stdout ?? "");
+          stderr = String(result.stderr ?? "");
+          if (host.config.kind === "ssh" && exitCode !== 0 && isCommandExecSandboxError(stderr)) {
+            markHostDirectSshExec(host.id);
+            await runProbeSsh();
+          }
+        } catch (rpcErr) {
+          if (host.config.kind !== "ssh") throw rpcErr;
+          if (isCommandExecSandboxError((rpcErr as Error).message)) markHostDirectSshExec(host.id);
+          await runProbeSsh();
+        }
+      }
+      if (exitCode === 0) {
+        const parsed = JSON.parse(stdout || "{}") as {
           reachable?: boolean;
         };
         const reachable = Boolean(parsed.reachable);
@@ -419,7 +458,7 @@ export async function probeServiceStatus(
         state: "unreachable",
         latencyMs: null,
         checkedAt,
-        detail: result.stderr?.trim() || `Port ${service.port} check failed.`,
+        detail: stderr.trim() || `Port ${service.port} check failed.`,
       };
     } catch (error) {
       return {
@@ -485,20 +524,52 @@ export async function fetchService(
     parsed = (await agentServiceForConfig(host.config, spec)) as typeof parsed;
   } else {
     const encoded = Buffer.from(JSON.stringify(spec), "utf8").toString("base64");
-    const result = await connection.request<{
-      exitCode?: number;
-      stdout?: string;
-      stderr?: string;
-    }>(
-      "command/exec",
-      { command: ["python3", "-c", PROXY_SCRIPT, encoded] },
-      40_000,
-    );
-    if (result.exitCode !== 0) {
-      throw new Error(result.stderr?.trim() || "remote service request failed");
+    let exitCode = 0;
+    let stdout = "";
+    let stderr = "";
+    const runProxySsh = async () => {
+      const res = await runRemotePython(
+        host.config,
+        runRemoteAsync,
+        PROXY_SCRIPT,
+        [encoded],
+        { timeoutMs: 40_000, limits: { stdoutLimitBytes: Math.ceil(MAX_RESPONSE * 1.5) } },
+      );
+      exitCode = res.code ?? (res.ok ? 0 : 1);
+      stdout = res.stdout;
+      stderr = res.stderr;
+    };
+    if (host.config.kind === "ssh" && hostPrefersDirectSshExec(host.id)) {
+      await runProxySsh();
+    } else {
+      try {
+        const result = await connection.request<{
+          exitCode?: number;
+          stdout?: string;
+          stderr?: string;
+        }>(
+          "command/exec",
+          { command: ["python3", "-c", PROXY_SCRIPT, encoded] },
+          40_000,
+        );
+        exitCode = result.exitCode ?? 0;
+        stdout = String(result.stdout ?? "");
+        stderr = String(result.stderr ?? "");
+        if (host.config.kind === "ssh" && exitCode !== 0 && isCommandExecSandboxError(stderr)) {
+          markHostDirectSshExec(host.id);
+          await runProxySsh();
+        }
+      } catch (rpcErr) {
+        if (host.config.kind !== "ssh") throw rpcErr;
+        if (isCommandExecSandboxError((rpcErr as Error).message)) markHostDirectSshExec(host.id);
+        await runProxySsh();
+      }
+    }
+    if (exitCode !== 0) {
+      throw new Error(stderr.trim() || "remote service request failed");
     }
     try {
-      parsed = JSON.parse(String(result.stdout ?? ""));
+      parsed = JSON.parse(stdout);
     } catch {
       throw new Error("remote service returned an invalid response");
     }

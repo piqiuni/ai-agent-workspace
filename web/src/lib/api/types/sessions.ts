@@ -228,6 +228,7 @@ export interface AgySendOptions {
   model?: string;
   effort?: string;
   mode?: AgyMode;
+  cwd?: string | null;
   images?: MediaRef[];
   context?: SendMessageInput['context'];
 }

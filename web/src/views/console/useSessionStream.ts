@@ -200,7 +200,7 @@ export function useSessionStream({
     store.reset([]);
     const history = createSessionHistory(hostId, sessionId, store, setLoadingOlderHistory,
       setHasServerOlder, cause => setError(messageOf(cause, t('console.error.openSession'))));
-    if (!agyId) historyRef.current = history;
+    historyRef.current = history;
     setApprovals([]);
     setSwarmEvent(null);
     setSwarmSnapshot(null);

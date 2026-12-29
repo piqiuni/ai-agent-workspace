@@ -26,6 +26,7 @@ import {
   acpSessionFor,
   basenameOf,
   canonicalSessionId,
+  notifyAcpSessionActivated,
   sessions,
   sessionKey,
   type AcpSessionState,
@@ -244,6 +245,7 @@ export async function createAcpSession(
       }
     }
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    notifyAcpSessionActivated(state);
     return state;
   } catch (error) {
     detachEarly();
@@ -342,6 +344,7 @@ export async function forkAcpSession(
     applyModels(state, result?.models);
     attachSession(state);
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    notifyAcpSessionActivated(state);
     return state;
   }
   const launch = options?.launchOverride ?? acpLaunchForHost(host);
@@ -442,6 +445,7 @@ export async function forkAcpSession(
       }
     }
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    notifyAcpSessionActivated(state);
     return state;
   } catch (error) {
     detachEarly();
