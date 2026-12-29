@@ -22,7 +22,7 @@ import { findWorkspaceKeyForElement, resolveWorkspaceKeyboardAction } from '../l
 import { EmptyState, IconButton } from './ui';
 import { HostStatusDot } from './HostStatusDot';
 import { useT } from '../i18n/store';
-import type { SidebarGrouping } from '../lib/uiAppearancePrefs';
+import { useAppearanceStudioPrefs, type SidebarGrouping } from '../lib/uiAppearancePrefs';
 
 export interface RailProps {
   user: User;
@@ -104,6 +104,7 @@ export function Rail({
   logicalProjects,
   workspaces = [],
   archivedView = false,
+  sidebarGrouping,
   hostFilter,
   providerFilter,
   statusFilter,
@@ -153,6 +154,8 @@ export function Rail({
   onCloseDrawer,
 }: RailProps) {
   const { t } = useT();
+  const { studio } = useAppearanceStudioPrefs();
+  const effectiveGrouping = sidebarGrouping ?? studio.sidebarGrouping;
   const asideRef = useRef<HTMLElement | null>(null);
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
@@ -332,6 +335,7 @@ export function Rail({
     <aside
       ref={asideRef}
       className={`rail${drawer ? ' rail--drawer' : ''}`}
+      data-sidebar-grouping={effectiveGrouping}
       aria-label={t('shell.activity.sessions')}
     >
       <div className="rail-top">
@@ -618,6 +622,7 @@ export function Rail({
             logicalProjects={logicalProjects}
             workspaces={workspaces}
             taskWorkspaces={[]}
+            sidebarGrouping={effectiveGrouping}
             showSubtasks={false}
             flattenUnmanaged={false}
             hideAddWorkspace={true}

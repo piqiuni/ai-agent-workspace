@@ -1,0 +1,247 @@
+/* Issue 661/663: Settings polish — custom theme color controls, Hosts+CLI auto-fit cards,
+ * ProviderAccounts overview, Voice resource estimate, double-confirm retention cleanup,
+ * and sidebar version footer. Uses theme.css semantic variables exclusively (zero literal colors). */
+
+.appearance-custom-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.appearance-custom-colors__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-custom-colors__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.appearance-color-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+}
+
+.appearance-color-field__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.appearance-color-field__controls input[type='color'] {
+  width: 34px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.appearance-preview__rail-group {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.storage-policy__double-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.settings-sidebar-version {
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+/* Issue 663: Hosts & CLIs auto-fit card grid matching Nodes telemetry style */
+.settings-page .host-list.hosts-card-list.hosts-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.hosts-card__clis {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 14px 11px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.hosts-card__clis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hosts-card__clis-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.hosts-card__clis-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hosts-card__clis-empty {
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.hosts-card__cli-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hosts-card__cli-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  font-size: var(--fs-xs);
+}
+
+/* Issue 663: Provider Accounts overview & structured sections */
+.provider-accounts-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.provider-accounts-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.provider-accounts-stat:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.provider-accounts-stat.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.provider-accounts-stat__value {
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.provider-accounts-hint {
+  margin: -6px 0 0;
+}
+
+.provider-accounts-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.provider-accounts-sections.is-split > section,
+.provider-accounts-sections.is-split > div {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.provider-accounts-sections.is-split > :first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* Issue 663: Voice model resource estimate card */
+.voice-resources-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.voice-resources-card__head {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.voice-resources-card__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.voice-resources-card__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.voice-resources-card__label {
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+}
+
+.voice-resources-card__value {
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}

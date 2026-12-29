@@ -478,7 +478,7 @@ export function ExtensionsSlotView({
                 className="button button--small button--ghost"
                 data-testid="extensions-open-settings-mcp-skills"
                 onClick={() => {
-                  setPendingSettingsGroup('mcp-skills');
+                  setPendingSettingsGroup('mcp');
                   onOpenSettings();
                 }}
               >

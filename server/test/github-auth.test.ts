@@ -69,6 +69,7 @@ function buildTestServer(options: {
   now?: () => number;
   clientSecret?: string;
   allowRegistration?: boolean;
+  defaultClientId?: string;
 }) {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
@@ -91,6 +92,7 @@ function buildTestServer(options: {
       now: options.now,
       getClientSecret: () => options.clientSecret ?? "",
       getEnvClientId: () => "",
+      getDefaultClientId: () => options.defaultClientId ?? "",
       getAllowRegistration: () => options.allowRegistration ?? false,
     }),
   );
@@ -643,6 +645,61 @@ test("CSRF protection guards all mutating GitHub auth and password routes in rem
     assert.equal(throttled.headers.get("cache-control"), "no-store");
   } finally {
     env.remoteSecurityMode = prevMode;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Issue 661: built-in default public GitHub OAuth Client ID is enabled and overridable", async () => {
+  clearGitHubTables();
+  const { DEFAULT_SOVREL_GITHUB_CLIENT_ID } = await import("../src/db/githubAuthSchema.js");
+  assert.equal(DEFAULT_SOVREL_GITHUB_CLIENT_ID, "Ov23liywLIwBKWkAcW2y");
+
+  const app = express();
+  app.use(express.json());
+  app.use((req: Request, _res, next) => {
+    const header = req.headers.cookie ?? "";
+    const parsed: Record<string, string> = {};
+    for (const part of header.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) parsed[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+    }
+    (req as Request & { cookies: Record<string, string> }).cookies = parsed;
+    next();
+  });
+  app.use(
+    "/api/auth/github",
+    createGitHubAuthRouter({
+      database: rawSqlite,
+      fetchFn: async () => jsonResponse({}),
+      getEnvClientId: () => "",
+      getClientSecret: () => "",
+    }),
+  );
+  const { server, url: base } = await listenOnEphemeralPort(() => createServer(app));
+  try {
+    const statusRes = await fetch(`${base}/api/auth/github/status`, {
+      headers: { Cookie: `ch_session=${sessionA}` },
+    });
+    assert.equal(statusRes.status, 200);
+    const body = (await statusRes.json()) as Record<string, unknown>;
+    assert.equal(body.configured, true);
+    assert.equal(body.deviceFlowEnabled, true);
+    assert.equal(body.oauthFlowEnabled, false);
+    assert.equal(body.clientIdSource, "default");
+    assert.equal(body.clientId, "Ov23liywLIwBKWkAcW2y");
+
+    // DB override still wins over built-in default
+    const overrideRes = await fetch(`${base}/api/auth/github/config`, {
+      method: "PUT",
+      headers: { Cookie: `ch_session=${sessionA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId: "Ov23liCustomOverride01" }),
+    });
+    assert.equal(overrideRes.status, 200);
+    const afterOverride = (await overrideRes.json()) as Record<string, unknown>;
+    assert.equal(afterOverride.clientIdSource, "db");
+    assert.equal(afterOverride.clientId, "Ov23liCustomOverride01");
+  } finally {
+    clearGitHubTables();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

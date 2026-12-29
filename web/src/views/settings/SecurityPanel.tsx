@@ -16,6 +16,7 @@ import { VaultBackupPanel } from './VaultBackupPanel';
 import { ExternalMcpTokensSection } from './ExternalMcpTokensSection';
 import { ToolPolicySettingsCard } from './ToolPolicySettingsCard';
 import { AutomationPolicyPanel } from './AutomationPolicyPanel';
+import { SovrelRelayConfigCard } from './SovrelRelayConfigCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -82,6 +83,8 @@ export function SecurityPanel({ snapshot, actions, onOpenDevices }: SecurityPane
           <div className="settings-loading">{t('settings.security.loadingRemote')}</div>
         )}
       </section>
+
+      <SovrelRelayConfigCard />
 
       <section className="settings-section" data-settings-section="labs">
         <div className="settings-section-head">

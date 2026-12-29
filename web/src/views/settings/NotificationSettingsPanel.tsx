@@ -114,11 +114,16 @@ export function NotificationSettingsPanel() {
     setFeedback('');
     try {
       const result = await boundedTest();
-      setFeedback(
-        result.ok
-          ? t('settings.notifications.testSent')
-          : t('settings.notifications.testFailed'),
-      );
+      if (result.ok) {
+        setFeedback(t('settings.notifications.testSent'));
+      } else {
+        const reason = result.error?.trim();
+        setFeedback(
+          reason
+            ? t('settings.notifications.testFailedWithReason', { reason })
+            : t('settings.notifications.testFailed'),
+        );
+      }
     } finally {
       setBusy(false);
       await refreshCapabilities();
@@ -261,7 +266,7 @@ export function NotificationSettingsPanel() {
         ) : null}
         {capabilities?.lastError ? (
           <p className="settings-pref-note settings-pref-note--warn">
-            {t('settings.notifications.lastError')}
+            {`${t('settings.notifications.lastError')} (${capabilities.lastError})`}
           </p>
         ) : null}
         <p className="settings-pref-note">

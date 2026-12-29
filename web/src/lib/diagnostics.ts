@@ -339,10 +339,6 @@ export function describeDiagnostics(
   };
   if (status?.phase === 'failed') gatewayRow.tone = 'warn';
   const rows: DiagnosticsRow[] = [
-    {
-      label: t ? t('common.label.app') : 'App',
-      value: status?.productVersion || (t ? t('common.state.unknown') : 'unknown'),
-    },
     gatewayRow,
     {
       label: t ? t('common.label.url') : 'URL',

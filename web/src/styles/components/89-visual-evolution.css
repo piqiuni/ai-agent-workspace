@@ -322,7 +322,7 @@
 }
 
 .settings-page-content {
-  max-width: 760px;
+  max-width: min(1240px, 100%);
   margin-inline: auto;
 }
 

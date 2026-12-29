@@ -127,10 +127,15 @@ deviceStorageRouter.post("/:id/storage/policy/execute", async (req, res) => {
       res.status(409).json(disabledHostPayload());
       return;
     }
-    const body = (req.body ?? {}) as { policy?: unknown; confirmed?: boolean };
+    const body = (req.body ?? {}) as {
+      policy?: unknown;
+      confirmed?: boolean;
+      doubleConfirmed?: boolean;
+    };
     const active = await activeSessionIds(userId, host);
     const result = executeStoragePolicy(host, body.policy, {
       confirmed: body.confirmed,
+      doubleConfirmed: body.doubleConfirmed,
       activeSessionIds: active,
     });
     const report = await inspectDeviceStorage(host, { refresh: true });

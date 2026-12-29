@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   AppWindow,
   Bell,
-  Blocks,
+  BookOpen,
   FolderKanban,
   GitBranch,
   HardDrive,
@@ -10,6 +10,7 @@ import {
   Mic,
   Palette,
   Server,
+  ServerCog,
   ShieldCheck,
   Smartphone,
   UserRound,
@@ -29,7 +30,8 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   projects: FolderKanban,
   'git-worktrees': GitBranch,
   storage: HardDrive,
-  'mcp-skills': Blocks,
+  mcp: ServerCog,
+  skills: BookOpen,
   general: Palette,
   notifications: Bell,
   voice: Mic,
@@ -47,10 +49,12 @@ export function SettingsGroupTabs({
   active,
   onSelect,
   scalePercent,
+  versionLabel,
 }: {
   active: SettingsGroupId;
   onSelect: (group: SettingsGroupId) => void;
   scalePercent?: number;
+  versionLabel?: string | null;
 }) {
   const { t } = useT();
   const list = useRef<HTMLDivElement>(null);
@@ -107,7 +111,12 @@ export function SettingsGroupTabs({
         })}
       </div>
 
-      <div className="settings-sidebar-footer" aria-hidden="true">
+      <div className="settings-sidebar-footer" data-testid="settings-sidebar-footer">
+        {versionLabel ? (
+          <div className="settings-sidebar-version" data-testid="settings-sidebar-version">
+            <span>{t('settings.sidebar.versionLabel', { version: versionLabel })}</span>
+          </div>
+        ) : null}
         {scalePercent !== undefined ? (
           <div className="settings-sidebar-scale">
             <span>{t('settings.page.scaleBadge', { percent: scalePercent })}</span>

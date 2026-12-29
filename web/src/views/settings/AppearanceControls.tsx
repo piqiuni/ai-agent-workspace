@@ -12,6 +12,7 @@ import {
 import type { SettingsPanelProps } from './view';
 import { AppearanceLayoutCard } from './AppearanceLayoutCard';
 import { CodeDisplaySettingsCard } from './CodeDisplaySettingsCard';
+import { useAppearanceStudioPrefs } from '../../lib/uiAppearancePrefs';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
@@ -55,6 +56,7 @@ const UI_FONT_LABELS: Record<UiFontPreset, MessageKey> = {
 
 export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
+  const { studio, updateStudio } = useAppearanceStudioPrefs();
   const scalePercent = uiScalePercent(snapshot.uiFontSize);
 
   return (
@@ -99,6 +101,63 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
               </button>
             );
           })}
+        </div>
+
+        <div className="appearance-custom-colors" data-testid="appearance-custom-colors">
+          <div className="appearance-custom-colors__head">
+            <span className="settings-pref-label">{t('settings.appearance.customColorsTitle')}</span>
+            {studio.customAccentColor || studio.customSurfaceColor ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                onClick={() => updateStudio({ customAccentColor: '', customSurfaceColor: '' })}
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                <span>{t('settings.appearance.customColorReset')}</span>
+              </button>
+            ) : null}
+          </div>
+          <p className="settings-note">{t('settings.appearance.customColorsHint')}</p>
+          <div className="appearance-custom-colors__grid">
+            <label className="appearance-color-field">
+              <span>{t('settings.appearance.customAccentLabel')}</span>
+              <div className="appearance-color-field__controls">
+                <input
+                  type="color"
+                  aria-label={t('settings.appearance.customAccentLabel')}
+                  value={studio.customAccentColor || '#4b9bf0'}
+                  onChange={(e) => updateStudio({ customAccentColor: e.target.value })}
+                />
+                <input
+                  type="text"
+                  className="settings-text-input"
+                  data-testid="appearance-custom-accent-input"
+                  value={studio.customAccentColor}
+                  placeholder={t('settings.appearance.customColorPlaceholder')}
+                  onChange={(e) => updateStudio({ customAccentColor: e.target.value })}
+                />
+              </div>
+            </label>
+            <label className="appearance-color-field">
+              <span>{t('settings.appearance.customSurfaceLabel')}</span>
+              <div className="appearance-color-field__controls">
+                <input
+                  type="color"
+                  aria-label={t('settings.appearance.customSurfaceLabel')}
+                  value={studio.customSurfaceColor || '#15171c'}
+                  onChange={(e) => updateStudio({ customSurfaceColor: e.target.value })}
+                />
+                <input
+                  type="text"
+                  className="settings-text-input"
+                  data-testid="appearance-custom-surface-input"
+                  value={studio.customSurfaceColor}
+                  placeholder="#15171c"
+                  onChange={(e) => updateStudio({ customSurfaceColor: e.target.value })}
+                />
+              </div>
+            </label>
+          </div>
         </div>
       </div>
 

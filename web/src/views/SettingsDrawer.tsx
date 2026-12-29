@@ -84,8 +84,8 @@ const SEARCH_ENTRIES: readonly {
   { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
   { group: 'git-worktrees', labelKey: 'settings.group.gitWorktrees', keywords: 'git worktree branch prefix prune hook ssh remote' },
   { group: 'storage', labelKey: 'settings.group.storage', keywords: 'storage disk space cache cleanup codex claude agy paseo sovrel' },
-  { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
-  { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
+  { group: 'mcp', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
+  { group: 'skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
   { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'appearance interface skin theme dark light color palette' },
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography density layout sidebar' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
@@ -106,6 +106,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
   { group: 'devices', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke phone remote' },
   { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
+  { group: 'security', labelKey: 'account.relay.heading', keywords: 'relay tunnel wss route token remote' },
   { group: 'security', labelKey: 'settings.automation.heading', keywords: 'automation desktop browser cdp bridge approval security' },
   { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
   { group: 'security', labelKey: 'vault.title', keywords: 'vault backup restore export import sha256' },
@@ -130,6 +131,7 @@ const SEARCH_TARGETS: Partial<Record<MessageKey, string>> = {
   'account.sessions.heading': '[data-settings-section="account-sessions"]',
   'settings.section.devicePairing': '[data-settings-section="device-pairing"]',
   'settings.section.remoteEntry': '[data-settings-section="remote-entry"]',
+  'account.relay.heading': '[data-settings-section="sovrel-relay-config"]',
   'settings.section.users': '[data-settings-section="users"]',
   'vault.title': '[data-settings-section="vault-backup"]',
 };
@@ -228,9 +230,6 @@ export function SettingsDrawer({
   }, [group, sectionTarget]);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchIndex, setSearchIndex] = useState(0);
-  const [mcpDestination, setMcpDestination] = useState<{ tab: 'mcp' | 'skills'; revision: number }>({
-    tab: 'mcp', revision: 0,
-  });
   const searchOpen = !!searchQuery.trim();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -280,12 +279,6 @@ export function SettingsDrawer({
   function chooseSearchResult(index: number) {
     const item = searchResults[index];
     if (!item) return;
-    if (item.group === 'mcp-skills') {
-      setMcpDestination(({ revision }) => ({
-        tab: item.labelKey === 'mcpSkills.tab.skills' ? 'skills' : 'mcp',
-        revision: revision + 1,
-      }));
-    }
     setGroup(item.group);
     setSearchQuery('');
     requestAnimationFrame(() => {
@@ -472,8 +465,10 @@ export function SettingsDrawer({
       <GitWorktreesPanel hosts={hosts} logicalProjects={logicalProjects} />
     ) : group === 'storage' ? (
       <DeviceStoragePanel hosts={hosts} />
-    ) : group === 'mcp-skills' ? (
-      <McpSkillsPanel key={mcpDestination.revision} initialTab={mcpDestination.tab} />
+    ) : group === 'mcp' ? (
+      <McpSkillsPanel key="mcp" initialTab="mcp" standalone />
+    ) : group === 'skills' ? (
+      <McpSkillsPanel key="skills" initialTab="skills" standalone />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
     ) : group === 'notifications' ? (
@@ -618,6 +613,7 @@ export function SettingsDrawer({
             active={group}
             onSelect={setGroup}
             scalePercent={uiScalePercent(uiFontSize)}
+            versionLabel={gatewayState.gatewayStatus?.productVersion ?? gatewayState.gatewayStatus?.version ?? null}
           />
           <div
             ref={scrollContainerRef}
