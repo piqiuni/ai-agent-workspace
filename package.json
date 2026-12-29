@@ -1,7 +1,7 @@
 {
   "name": "ai-agent-workspace",
   "private": true,
-  "version": "0.1.81",
+  "version": "0.1.82",
   "type": "module",
   "description": "A desktop-first workspace for multiple coding agents and development hosts",
   "engines": {

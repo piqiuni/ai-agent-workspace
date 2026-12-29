@@ -225,19 +225,49 @@ try {
   });
   await page.route("**/api/sessions*", async (route) => {
     const reqUrl = new URL(route.request().url());
-    const hostParam = reqUrl.searchParams.get("hostId");
+    if (reqUrl.pathname !== "/api/sessions") {
+      await route.continue();
+      return;
+    }
+    const hostParam = reqUrl.searchParams.get("host") || reqUrl.searchParams.get("hostId");
     const sessions =
       hostParam === sshHostId
         ? sshSessions
         : hostParam === localHostId
           ? localSessions
           : [...localSessions, ...sshSessions];
-    await route.fulfill({ json: { sessions, total: sessions.length, warning: null } });
+    await route.fulfill({
+      json: { sessions, nextCursor: null, total: sessions.length, warnings: [] },
+    });
   });
   await page.route("**/api/hosts/*/sessions*", async (route) => {
-    const reqUrl = route.request().url();
-    const sessions = reqUrl.includes(sshHostId) ? sshSessions : localSessions;
-    await route.fulfill({ json: { sessions, total: sessions.length, warning: null } });
+    const reqUrl = new URL(route.request().url());
+    const listMatch = reqUrl.pathname.match(/^\/api\/hosts\/([^/]+)\/sessions$/);
+    if (listMatch) {
+      const targetHostId = decodeURIComponent(listMatch[1]);
+      const sessions = targetHostId === sshHostId ? sshSessions : localSessions;
+      await route.fulfill({
+        json: { sessions, nextCursor: null, total: sessions.length, warnings: [] },
+      });
+      return;
+    }
+    const streamMatch = reqUrl.pathname.match(/^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/stream$/);
+    if (route.request().method() === "GET" && streamMatch) {
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ok\n\n" });
+      return;
+    }
+    const detailMatch = reqUrl.pathname.match(/^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)$/);
+    if (route.request().method() === "GET" && detailMatch) {
+      const targetHostId = decodeURIComponent(detailMatch[1]);
+      const targetSessionId = decodeURIComponent(detailMatch[2]);
+      const pool = targetHostId === sshHostId ? sshSessions : localSessions;
+      const session = pool.find((entry) => entry.id === targetSessionId) ?? pool[0];
+      await route.fulfill({
+        json: { session, turns: [], nextCursor: null, hasOlder: false, warning: null, usage: null },
+      });
+      return;
+    }
+    await route.continue();
   });
   await page.route("**/api/hosts/*/telemetry*", async (route) => {
     const reqUrl = route.request().url();
@@ -433,19 +463,40 @@ try {
   await runCheck(
     "font-and-rail-row-min-wiring",
     async () => {
-      const fontInfo = await page.evaluate(() => {
+      const fontInfo = await page.evaluate(async () => {
+        await document.fonts.ready;
         const uiFont = getComputedStyle(document.documentElement).getPropertyValue("--ui-font");
         const railRowMin = getComputedStyle(document.documentElement).getPropertyValue("--rail-row-min").trim();
         const loadedFamilies = Array.from(document.fonts)
           .filter((f) => f.status === "loaded")
           .map((f) => f.family);
-        return { uiFont, railRowMin, loadedFamilies };
+        const registeredMiSans = Array.from(document.fonts).some((f) => /MiSans/i.test(f.family));
+        return { uiFont, railRowMin, loadedFamilies, registeredMiSans };
       });
       assert.match(fontInfo.uiFont, /MiSans/i, `--ui-font missing MiSans: ${fontInfo.uiFont}`);
       assert.ok(Boolean(fontInfo.railRowMin), "--rail-row-min must be defined");
+      assert.ok(fontInfo.registeredMiSans, "MiSans @font-face rules must be registered");
+      let renderedMiSans = fontInfo.loadedFamilies.some((f) => /MiSans/i.test(f));
+      let platformFonts = [];
+      if (!renderedMiSans) {
+        // When MiSans VF is installed locally (e.g. Windows), Chromium uses the local font
+        // directly instead of loading the bundled fallback @font-face webfont.
+        const cdp = await context.newCDPSession(page);
+        await cdp.send("DOM.enable");
+        await cdp.send("CSS.enable");
+        const { root } = await cdp.send("DOM.getDocument");
+        const { nodeId } = await cdp.send("DOM.querySelector", {
+          nodeId: root.nodeId,
+          selector: ".rail-title",
+        });
+        const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+        platformFonts = fonts.map((f) => f.familyName);
+        renderedMiSans = platformFonts.some((f) => /MiSans/i.test(f));
+        await cdp.detach();
+      }
       assert.ok(
-        fontInfo.loadedFamilies.some((f) => /MiSans/i.test(f)),
-        `MiSans font not loaded: ${fontInfo.loadedFamilies.join(", ")}`,
+        renderedMiSans,
+        `MiSans font not loaded or rendered: web=${fontInfo.loadedFamilies.join(", ")} platform=${platformFonts.join(", ")}`,
       );
     },
     { pendingOk: true },
@@ -456,14 +507,28 @@ try {
     "session-context-menus",
     async () => {
       const sessionRow = page.locator(".paseo-session-row").first();
-      if ((await sessionRow.count()) > 0) {
-        await sessionRow.click({ button: "right" });
-        const menuItems = await page.locator('.context-menu [role="menuitem"], .context-menu button').count();
-        await page.keyboard.press("Escape");
-        assert.ok(menuItems > 2, `Native session menu expected >2 items, got ${menuItems}`);
-      } else {
-        throw new Error("No visible .paseo-session-row found to verify context menu");
+      const wsChevron = page.locator(".paseo-workspace__chevron").first();
+      const unmanagedToggle = page.locator("[data-unmanaged-toggle]").first();
+      await page
+        .locator(".paseo-session-row, .paseo-workspace__chevron, [data-unmanaged-toggle]")
+        .first()
+        .waitFor({ state: "visible", timeout: 10_000 });
+      if ((await sessionRow.count()) === 0) {
+        if ((await wsChevron.count()) === 0 && (await unmanagedToggle.count()) > 0) {
+          await unmanagedToggle.click();
+          await wsChevron.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {});
+        }
+        if ((await wsChevron.count()) > 0) {
+          await wsChevron.click();
+        }
       }
+      await sessionRow.waitFor({ state: "visible", timeout: 10_000 });
+      await sessionRow.click({ button: "right" });
+      const menu = page.locator('.desktop-context-menu, [data-testid="desktop-context-menu"]');
+      await menu.waitFor({ state: "visible", timeout: 5_000 });
+      const menuItems = await menu.locator('[role="menuitem"]').count();
+      await page.keyboard.press("Escape");
+      assert.ok(menuItems > 2, `Native session menu expected >2 items, got ${menuItems}`);
     },
     { pendingOk: true },
   );
@@ -475,7 +540,9 @@ try {
       const trigger = page.locator("#session-actions-trigger");
       const tabs = page.locator(".workspace-header__tabs");
       if ((await trigger.count()) === 0 || (await tabs.count()) === 0) {
-        throw new Error("SessionActions trigger or .workspace-header__tabs not rendered");
+        await page.locator(".paseo-session-row").first().click();
+        await trigger.waitFor({ state: "visible", timeout: 10_000 });
+        await tabs.waitFor({ state: "visible", timeout: 10_000 });
       }
       const before = await tabs.boundingBox();
       await trigger.click();

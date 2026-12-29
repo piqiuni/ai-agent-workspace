@@ -745,11 +745,7 @@ code {
   font-feature-settings: "calt" 0, "liga" 0;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1023px) {
   .console {
