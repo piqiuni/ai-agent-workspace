@@ -11,7 +11,9 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import type { UsageOverviewResponse } from '../../lib/api';
+import { ActivityHeatmap, type ActivityHeatmapCell } from '../../components/ActivityHeatmap';
 import { useT } from '../../i18n/store';
+import '../../i18n/usageCatalogs';
 import { UsageStackedChart } from './UsageStackedChart';
 import {
   clampPercent,
@@ -57,6 +59,20 @@ export function UsageChartsSection({
 
   const hasSubscriptionCost = byCost.estimatedSubscriptionUsd > 0;
   const knownCostDenom = Math.max(0.0001, byCost.totalKnownUsd);
+  const heatmapCells: ActivityHeatmapCell[] = daily.map((point) => {
+    const dateKey = point.day || point.dayUtc;
+    return {
+      dateKey,
+      count: point.totalTokens,
+      tooltip: t('usage.heatmap.tooltip', {
+        date: dateKey,
+        tokens: formatTokensCompact(point.totalTokens),
+        sessions: point.sessionsCount,
+        turns: point.turnCount,
+        cost: formatUsd(point.totalKnownCostUsd),
+      }),
+    };
+  });
 
   return (
     <>
@@ -245,6 +261,25 @@ export function UsageChartsSection({
           totalTokens={totals.totalTokens}
           timezone={overview.timezone}
         />
+
+        <div className="usage-chart-card--wide">
+          <ActivityHeatmap
+            title={t('usage.heatmap.title')}
+            subtitle={t('usage.heatmap.subtitle')}
+            cells={heatmapCells}
+            weeks={16}
+            mode="intensity"
+            lessLabel={t('usage.heatmap.less')}
+            moreLabel={t('usage.heatmap.more')}
+            weekdayLabels={[
+              t('usage.heatmap.mon'),
+              t('usage.heatmap.wed'),
+              t('usage.heatmap.fri'),
+            ]}
+            emptyLabel={t('usage.heatmap.empty')}
+            testId="usage-daily-heatmap"
+          />
+        </div>
 
         <article className="canvas-card usage-chart-card">
           <header className="canvas-card__head">

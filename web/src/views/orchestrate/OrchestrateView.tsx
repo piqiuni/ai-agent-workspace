@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ArrowUpRight,
-  Bot,
-  ChevronDown,
-  ChevronRight,
-  GitBranch,
-  Plus,
-  RefreshCw,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Bot, ChevronDown, ChevronRight, GitBranch, Plus, RefreshCw, Workflow } from 'lucide-react';
+import { ActivityCanvasHead } from '../../components/ActivityCanvasHead';
 import {
   api,
   ApiError,
@@ -44,6 +37,7 @@ export interface OrchestrateViewProps {
   onOpenDelegationReview: (delegationId: string | null) => void;
   onOpenWorkerInspector: () => void;
   onOpenSettings: () => void;
+  onOpenPlan?: () => void;
   onOpenChatDelegation?: () => void;
   workflowPresets?: readonly ContributedWorkflowPreset[];
   initialTab?: OrchestrateTabId;
@@ -115,6 +109,7 @@ export function OrchestrateView({
   onOpenDelegationReview,
   onOpenWorkerInspector,
   onOpenSettings,
+  onOpenPlan,
   onOpenChatDelegation,
   workflowPresets,
   initialTab = 'all',
@@ -269,8 +264,30 @@ export function OrchestrateView({
     }
   };
 
+  const handleOpenPlan = () => {
+    if (onOpenPlan) return onOpenPlan();
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(NAVIGATE_ACTIVITY_EVENT, { detail: { activity: 'plan' } }));
+  };
+
   return (
     <div className="activity-canvas-stack" data-testid="orchestrate-view">
+      <ActivityCanvasHead
+        icon={<Workflow size={16} />}
+        title={t('shell.orchestrate.title')}
+        description={t('shell.orchestrate.subtitle')}
+        flowIndicator={
+          <span className="plan-orch-flow" data-testid="orchestrate-plan-flow">
+            <span className="plan-orch-flow__step">{t('shell.orchestrate.flowStepPlan')}</span>
+            <ArrowRight size={11} className="plan-orch-flow__arrow" aria-hidden="true" />
+            <span className="plan-orch-flow__step is-current">{t('shell.orchestrate.flowStepOrchestrate')}</span>
+          </span>
+        }
+        actions={
+          <button type="button" className="button button--small button--ghost" data-testid="orchestrate-nav-plan-btn" onClick={handleOpenPlan}>
+            <ArrowLeft size={12} aria-hidden="true" /><span>{t('shell.orchestrate.goPlan')}</span>
+          </button>
+        }
+      />
       <section className="canvas-card orchestrate-hero" data-testid="orchestrate-hero">
         <div className="orchestrate-hero__bar">
           <div

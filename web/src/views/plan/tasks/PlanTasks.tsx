@@ -8,6 +8,8 @@ import '../../../i18n/pmCatalogs';
 import { taskDataset, filterTasks, reconcileSelection, statusCounts, TASK_STATUSES, type TaskProject } from './model';
 import { defaultTaskView, parseTaskView, preferenceKey, serializeTaskView } from './preferences';
 import { executeBulk, previewBulk, type BulkChange, type BulkPreview, type BulkResult } from './bulk';
+import { PlanLoadIssueBanner } from '../PlanLoadIssueBanner';
+import { classifyPlanLoadError, type ClassifiedPlanLoadError } from '../planLoadErrors';
 import { TaskFilters } from './TaskFilters';
 import { TaskRows } from './TaskRows';
 import { TimeViews } from './time/TimeViews';
@@ -17,11 +19,17 @@ export interface PlanTasksProps {
   userId: string;
   projects: readonly { id: string; name: string }[];
   onSelectItem?: (projectId: string, item: WorkItem) => void;
+  onConfigureProject?: (projectId: string, kind: 'workspace' | 'github') => void;
 }
 export function PlanTasks(props: PlanTasksProps) {
   return <TaskScope key={props.userId} {...props} />;
 }
-function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
+interface TaskLoadFailure {
+  projectId: string;
+  projectName: string;
+  error: ClassifiedPlanLoadError;
+}
+function TaskScope({ userId, projects, onSelectItem, onConfigureProject }: PlanTasksProps) {
   const { t } = useT();
   const storageKey = preferenceKey(userId, 'accessible-projects');
   const fenceKey = `${storageKey}:unknown`;
@@ -37,7 +45,7 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     } catch { return {}; }
   });
   const [selected, setSelected] = useState(new Set<string>());
-  const [failures, setFailures] = useState<string[]>([]);
+  const [failures, setFailures] = useState<TaskLoadFailure[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -72,11 +80,19 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
         const tracker = config.mode === 'markdown' ? 'markdown' : `github:${config.githubRepo}`;
         if (after.mode !== config.mode || after.githubRepo !== config.githubRepo) throw new Error('source_changed');
         return { project: { ...project, tracker, items } as TaskProject };
-      } catch { return { failed: project.id }; }
+      } catch (cause) {
+        return {
+          failure: {
+            projectId: project.id,
+            projectName: project.name,
+            error: classifyPlanLoadError(cause),
+          } satisfies TaskLoadFailure,
+        };
+      }
     }));
     if (token !== generation.current || access.current !== before) return;
     setData(loaded.flatMap(result => result.project ? [result.project] : []));
-    setFailures(loaded.flatMap(result => result.failed ? [result.failed] : []));
+    setFailures(loaded.flatMap(result => result.failure ? [result.failure] : []));
     setLoading(false);
   }, [identity]);
   useEffect(() => { void load(); return () => { generation.current++; }; }, [load]);
@@ -158,7 +174,37 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
           catch { setStorageFailure(true); }
         }} />
     </label>)}</div>
-    {failures.filter(id => allowedIds.has(id)).map(id => <p key={id} role="status">{projects.find(project => project.id === id)?.name}: {t('pm.error.load')}</p>)}
+    {failures.filter(failure => allowedIds.has(failure.projectId)).length > 0 ? (
+      <div className="pm-tasks__issues" data-testid="plan-tasks-issues">
+        {failures
+          .filter(failure => allowedIds.has(failure.projectId))
+          .map(failure => (
+            <PlanLoadIssueBanner
+              key={failure.projectId}
+              projectName={failure.projectName}
+              error={failure.error}
+              compact
+              testId={
+                failure.error.kind === 'error'
+                  ? `plan-tasks-error-${failure.projectId}`
+                  : `plan-tasks-unconfigured-${failure.projectId}`
+              }
+              onSelectWorkspace={
+                onConfigureProject
+                  ? () => onConfigureProject(failure.projectId, 'workspace')
+                  : undefined
+              }
+              onLinkGithub={
+                onConfigureProject
+                  ? () => onConfigureProject(failure.projectId, 'github')
+                  : undefined
+              }
+              onRetry={() => void load()}
+              retryDisabled={loading || busy}
+            />
+          ))}
+      </div>
+    ) : null}
     <div className="pm-tasks__counts"><output data-testid="task-total">{filtered.length}</output>
       {TASK_STATUSES.map(status => <span key={status}>{t(`pm.board.col.${status}`)} <output>{counts[status]}</output></span>)}</div>
     {!timeMode ? <div className="pm-tasks__bulk">

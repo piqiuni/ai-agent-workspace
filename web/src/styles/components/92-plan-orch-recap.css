@@ -1,0 +1,594 @@
+/* Unified ActivityCanvasHead, Plan/Orchestrate shell parity, PM load/unconfigured
+   banners, Recap CLI provider switcher, and reusable GitHub-style ActivityHeatmap.
+   Uses theme.css semantic variables exclusively (zero color literals, zero static
+   transitions, zero backdrop blur). */
+
+/* 1. Unified top-level canvas page header */
+.activity-canvas-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.activity-canvas-head__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.activity-canvas-head__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--accent-text);
+  flex: none;
+}
+
+.activity-canvas-head__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.activity-canvas-head__title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-canvas-head__title {
+  margin: 0;
+  font-size: var(--fs-head);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.activity-canvas-head__desc {
+  margin: 0;
+  max-width: 780px;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.activity-canvas-head__aside {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-left: auto;
+}
+
+.activity-canvas-head__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Upstream / downstream flow pill indicator connecting Plan & Orchestrate */
+.plan-orch-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.plan-orch-flow__step.is-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plan-orch-flow__arrow {
+  color: var(--faint);
+}
+
+/* 2. Unified Plan & Orchestrate shell tokens (tab bar, cards, filters) */
+.plan-canvas .activity-canvas-head,
+[data-testid="orchestrate-view"] .activity-canvas-head {
+  box-shadow: none;
+  background: var(--surface-recessed);
+  border-color: var(--line-subtle);
+}
+
+.plan-subtabs,
+[data-testid="orchestrate-view"] .orchestrate-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-testid="orchestrate-view"] .orchestrate-tabs__btn {
+  min-height: 30px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+[data-testid="orchestrate-view"] .orchestrate-tabs__btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+[data-testid="orchestrate-view"] .orchestrate-tabs__btn.is-active {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+[data-testid="orchestrate-view"] .orchestrate-hero {
+  padding: 6px 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+  box-shadow: none;
+}
+
+[data-testid="orchestrate-view"] .canvas-card:not(.orchestrate-hero),
+.plan-canvas .plan-overview--signals section,
+.plan-canvas .plan-phase-card {
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+[data-testid="orchestrate-view"] .canvas-card:not(.orchestrate-hero) .canvas-card__head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+/* 3. Unified PM unconfigured guide & diagnostic error banners */
+.plan-load-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-raised);
+  min-width: 0;
+}
+
+.plan-load-banner--compact {
+  padding: 8px 12px;
+}
+
+.plan-load-banner--guide {
+  border-color: var(--line-strong);
+  background: var(--surface-recessed);
+}
+
+.plan-load-banner--error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.plan-load-banner__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.plan-load-banner__head svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.plan-load-banner--guide .plan-load-banner__head svg {
+  color: var(--accent-text);
+}
+
+.plan-load-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.plan-load-banner__copy h4 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.plan-load-banner__copy p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.plan-load-banner__detail {
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.plan-load-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.pm-tasks__issues {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* 4. Recap unified header shell & visible CLI provider switcher */
+.recap-view .activity-canvas-head {
+  border-radius: 0;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  box-shadow: none;
+  background: var(--surface-recessed);
+  padding: 12px 20px;
+  flex-shrink: 0;
+}
+
+.recap-head-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recap-period-pill {
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.recap-provider-switcher {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.recap-provider-switcher--compact {
+  align-items: flex-end;
+}
+
+.recap-provider-switcher__group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.recap-provider-switcher__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.recap-provider-switcher__btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.recap-provider-switcher__btn.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.recap-provider-switcher__btn.is-unavailable:not(.is-active) {
+  opacity: 0.72;
+}
+
+.recap-provider-switcher__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  flex: none;
+  background: var(--faint);
+}
+
+.recap-provider-switcher__dot--available {
+  background: var(--ok);
+}
+
+.recap-provider-switcher__dot--unavailable {
+  background: var(--warn);
+}
+
+.recap-provider-switcher__reason {
+  color: var(--warn-text);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+}
+
+.recap-provider-switcher__hint {
+  color: var(--warn-text);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+/* 5. Reusable GitHub-style daily ActivityHeatmap */
+.activity-heatmap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  min-width: 0;
+}
+
+.activity-heatmap__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.activity-heatmap__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.activity-heatmap__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.activity-heatmap__subtitle {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.activity-heatmap__legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.activity-heatmap__scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.activity-heatmap__legend-item,
+.activity-heatmap__legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.activity-heatmap__legend-btn {
+  cursor: pointer;
+}
+
+.activity-heatmap__legend-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.activity-heatmap__legend-btn.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.activity-heatmap__empty {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.activity-heatmap__scroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.activity-heatmap__body {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.activity-heatmap__weekdays {
+  display: grid;
+  grid-template-rows: 14px repeat(7, 12px);
+  gap: 3px;
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+  line-height: 12px;
+  text-align: right;
+  padding-right: 2px;
+}
+
+.activity-heatmap__month-spacer {
+  height: 14px;
+}
+
+.activity-heatmap__weeks {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.activity-heatmap__col {
+  display: grid;
+  grid-template-rows: 14px repeat(7, 12px);
+  gap: 3px;
+}
+
+.activity-heatmap__month {
+  font-size: var(--fs-2xs);
+  line-height: 14px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-heatmap__swatch,
+.activity-heatmap__cell {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+button.activity-heatmap__cell {
+  cursor: pointer;
+}
+
+button.activity-heatmap__cell:hover,
+button.activity-heatmap__cell:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.activity-heatmap__cell.is-active {
+  outline: 1.5px solid var(--text);
+  outline-offset: 1px;
+}
+
+.activity-heatmap__cell.is-future {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.activity-heatmap__cell.is-dimmed {
+  opacity: 0.22;
+}
+
+/* Intensity levels (daily token volume) */
+.activity-heatmap__cell--l0 {
+  background: var(--surface-recessed);
+}
+.activity-heatmap__cell--l1 {
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface-recessed));
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.activity-heatmap__cell--l2 {
+  background: color-mix(in srgb, var(--accent) 48%, var(--surface-recessed));
+  border-color: color-mix(in srgb, var(--accent) 56%, transparent);
+}
+.activity-heatmap__cell--l3 {
+  background: color-mix(in srgb, var(--accent) 72%, var(--surface-recessed));
+  border-color: color-mix(in srgb, var(--accent) 78%, transparent);
+}
+.activity-heatmap__cell--l4 {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Work-category colors (daily recap) */
+.activity-heatmap__cell--cat-coding {
+  background: color-mix(in srgb, var(--accent) 78%, var(--surface-recessed));
+  border-color: var(--accent);
+}
+.activity-heatmap__cell--cat-writing {
+  background: color-mix(in srgb, var(--ok) 72%, var(--surface-recessed));
+  border-color: var(--ok);
+}
+.activity-heatmap__cell--cat-data {
+  background: color-mix(in srgb, var(--warn) 78%, var(--surface-recessed));
+  border-color: var(--warn);
+}
+
+@media (max-width: 767px) {
+  .activity-canvas-head {
+    padding: 10px 12px;
+  }
+  .activity-canvas-head__aside {
+    margin-left: 0;
+  }
+  .recap-provider-switcher--compact {
+    align-items: flex-start;
+  }
+}

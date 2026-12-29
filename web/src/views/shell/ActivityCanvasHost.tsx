@@ -141,6 +141,7 @@ export function ActivityCanvasHost({
             }
             onOpenWorkerInspector={onOpenWorkerInspector}
             onOpenSettings={onOpenSettings}
+            onOpenPlan={() => onSelectActivity('plan')}
             onOpenChatDelegation={() => onSelectActivity('sessions')}
           />
         )}

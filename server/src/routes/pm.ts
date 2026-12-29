@@ -75,7 +75,11 @@ function handlePmError(res: Response, error: unknown): void {
   }
   if (error instanceof ProjectDefinitionError) {
     res.status(error.status).json({
-      error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
+      error: {
+        code: error.code,
+        message: sanitizePmErrorMessage(error.message),
+        ...(error.details ? { details: error.details } : {}),
+      },
     });
     return;
   }
@@ -311,13 +315,15 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
 
   const adapterForRead = (ctx: ReturnType<typeof resolveProjectPmContext>) =>
     ctx.config.mode === "github"
-      ? ctx.config.syncGitHubBoard === true && ctx.config.githubRepo
-        ? new GitHubGhAdapter({
-            githubRepo: ctx.config.githubRepo,
-            githubProjectNumber: ctx.config.githubProjectNumber,
-            syncGitHubBoard: true,
-            runner: deps.ghRunner,
-          })
+      ? ctx.config.syncGitHubBoard === true
+        ? ctx.config.githubRepo
+          ? new GitHubGhAdapter({
+              githubRepo: ctx.config.githubRepo,
+              githubProjectNumber: ctx.config.githubProjectNumber,
+              syncGitHubBoard: true,
+              runner: deps.ghRunner,
+            })
+          : createAdapterForContext(ctx, deps)
         : null
       : createAdapterForContext(ctx, deps);
 
@@ -597,7 +603,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
       if (!ctx.localRoot) {
-        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        res.status(400).json({ error: { code: "workspace_not_configured", message: "Verified local root required", details: { projectId, missing: "localRoot" } } });
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -621,7 +627,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
       if (!ctx.localRoot) {
-        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        res.status(400).json({ error: { code: "workspace_not_configured", message: "Verified local root required", details: { projectId, missing: "localRoot" } } });
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -688,7 +694,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
       if (!ctx.localRoot) {
-        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        res.status(400).json({ error: { code: "workspace_not_configured", message: "Verified local root required", details: { projectId, missing: "localRoot" } } });
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -697,7 +703,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
           ? body.githubRepo.trim()
           : (ctx.config.githubRepo ?? "");
       if (!githubRepo) {
-        res.status(400).json({ error: { code: "validation_failed", message: "githubRepo is required" } });
+        res.status(400).json({ error: { code: "github_repo_not_configured", message: "githubRepo is required", details: { projectId, missing: "githubRepo" } } });
         return;
       }
       const result = await promoteMarkdownPhaseToGitHub(
@@ -729,7 +735,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const projectId = String(req.params.id ?? "");
       const ctx = resolveProjectPmContext(userId, projectId);
       if (!ctx.localRoot) {
-        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        res.status(400).json({ error: { code: "workspace_not_configured", message: "Verified local root required", details: { projectId, missing: "localRoot" } } });
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;

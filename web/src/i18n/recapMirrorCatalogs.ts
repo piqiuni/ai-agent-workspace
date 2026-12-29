@@ -1,11 +1,11 @@
 import { registerCatalogMessages } from './store';
 
 export const recapMirrorZh = {
-  'recap.mirror.heading': '本地 Markdown 目录自动镜像',
-  'recap.mirror.hint': '启用后，保存或生成复盘时同步写入 daily/weekly/monthly/yearly 子目录，保留托管标记外的手写批注。',
+  'recap.mirror.heading': '本地 Markdown 自动镜像（Obsidian / Git 备份）',
+  'recap.mirror.hint': '将复盘同步写入本地 daily/weekly/monthly/yearly 目录中的 .md 文件，方便接入 Obsidian 知识库或 Git 版本备份；仅更新托管标记内的 AI 区域，绝不覆盖标记外的手写批注。',
   'recap.mirror.enableLabel': '启用本地 Markdown 目录镜像',
   'recap.mirror.pathLabel': '镜像根目录（绝对路径）',
-  'recap.mirror.pathPlaceholder': '例如 C:\\Notes\\Recap 或 /Users/me/Vault/Recap',
+  'recap.mirror.pathPlaceholder': '例如 Obsidian Vault 或 Git 仓库目录：C:\\Notes\\Recap',
   'recap.mirror.validateBtn': '校验目录',
   'recap.mirror.validating': '校验中…',
   'recap.mirror.saveBtn': '保存镜像设置',
@@ -46,11 +46,11 @@ export const recapMirrorZh = {
 } as const;
 
 export const recapMirrorEn: Record<keyof typeof recapMirrorZh, string> = {
-  'recap.mirror.heading': 'Local Markdown Directory Mirror',
-  'recap.mirror.hint': 'When enabled, saves and runs mirror into daily/weekly/monthly/yearly subdirectories while preserving hand-written notes outside managed markers.',
+  'recap.mirror.heading': 'Local Markdown Mirror (Obsidian / Git backup)',
+  'recap.mirror.hint': 'Writes recaps as .md files under daily/weekly/monthly/yearly folders for easy Obsidian vault or Git backup. Only the managed AI region is updated; hand-written notes outside the markers are preserved.',
   'recap.mirror.enableLabel': 'Enable local Markdown directory mirror',
   'recap.mirror.pathLabel': 'Mirror root directory (absolute path)',
-  'recap.mirror.pathPlaceholder': 'e.g. C:\\Notes\\Recap or /Users/me/Vault/Recap',
+  'recap.mirror.pathPlaceholder': 'e.g. Obsidian vault or Git repo folder: /Users/me/Vault/Recap',
   'recap.mirror.validateBtn': 'Validate path',
   'recap.mirror.validating': 'Validating…',
   'recap.mirror.saveBtn': 'Save mirror settings',
