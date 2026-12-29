@@ -240,7 +240,27 @@ export default function App() {
     document.addEventListener('visibilitychange', syncVisibility);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
+    let disposed = false;
+    let unlistenFocus: (() => void) | null = null;
+    if (desktopBridge.hasNativeShell) {
+      void import('@tauri-apps/api/event')
+        .then(({ listen }) =>
+          listen<boolean>('sovrel:window-focus', (event) => {
+            document.documentElement.classList.toggle('is-window-blurred', !event.payload);
+          }),
+        )
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlistenFocus = unlisten;
+          }
+        })
+        .catch(() => undefined);
+    }
     return () => {
+      disposed = true;
+      unlistenFocus?.();
       document.removeEventListener('visibilitychange', syncVisibility);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);

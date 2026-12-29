@@ -83,16 +83,24 @@ test('createItemBatcher falls back synchronously when requestAnimationFrame is u
   }
 });
 
-test('animations cancel on hidden/blurred windows and sidebar heartbeat dot stays static', () => {
+test('status dots stay static and animations cancel on hidden/blurred windows', () => {
   const usageCss = fs.readFileSync(
     path.join(webRoot, 'src/styles/components/38-usage-analytics.css'),
     'utf8',
   );
-  const pulseMatch = /@keyframes\s+agent-speed-pulse\s*\{([\s\S]*?)\}/m.exec(usageCss);
-  assert.ok(pulseMatch, 'agent-speed-pulse keyframes must exist');
-  assert.equal(/box-shadow/i.test(pulseMatch[1] ?? ''), false);
-  assert.match(pulseMatch[1] ?? '', /opacity/i);
-  assert.match(pulseMatch[1] ?? '', /transform/i);
+  const speedDotMatch = /\.agent-speed-pill__dot\.is-active\s*\{([\s\S]*?)\}/m.exec(usageCss);
+  assert.ok(speedDotMatch, '.agent-speed-pill__dot.is-active rule must exist');
+  assert.equal(/animation\s*:/i.test(speedDotMatch[1] ?? ''), false);
+  assert.equal(/agent-speed-pulse/.test(usageCss), false);
+
+  const badgesCss = fs.readFileSync(
+    path.join(webRoot, 'src/styles/components/45-agent-badges.css'),
+    'utf8',
+  );
+  const runningDotMatch = /\.paseo-session-row__status--running\s*\{([\s\S]*?)\}/m.exec(badgesCss);
+  assert.ok(runningDotMatch, '.paseo-session-row__status--running rule must exist');
+  assert.equal(/animation\s*:/i.test(runningDotMatch[1] ?? ''), false);
+  assert.equal(/agent-status-pulse/.test(badgesCss), false);
 
   const foundationsCss = fs.readFileSync(
     path.join(webRoot, 'src/styles/components/03-foundations.css'),
@@ -108,6 +116,7 @@ test('animations cancel on hidden/blurred windows and sidebar heartbeat dot stay
   assert.match(appSrc, /is-window-blurred/);
   assert.match(appSrc, /window\.addEventListener\('focus'/);
   assert.match(appSrc, /window\.addEventListener\('blur'/);
+  assert.match(appSrc, /sovrel:window-focus/);
 
   const richnessCss = fs.readFileSync(
     path.join(webRoot, 'src/styles/components/68-w2b-paseo-richness.css'),

@@ -2,6 +2,10 @@
 
 ## 当前状态（2026-12-29）
 
+- 2026-12-29 `v0.1.80` 顶栏/侧栏状态圆点 120Hz 重绘根除与原生失焦同步（`#641`）：
+  - 移除 `38-usage-analytics.css` 的 `@keyframes agent-speed-pulse` 与 `45-agent-badges.css` 的 `@keyframes agent-status-pulse`，保留静态柔光绿点（仅语义 CSS 变量）。
+  - 在 `src-tauri/src/lib.rs` 的 `WindowEvent::Focused` 向主窗口发送 `sovrel:window-focus`，并在 `web/src/App.tsx` 订阅同步 `:root.is-window-blurred`。
+
 - 2026-12-29 `v0.1.79` 失焦可见态 120Hz GPU 重绘修复（`#639`）：
   - `03-foundations.css` 对 `:root.is-doc-hidden` 与新增 `:root.is-window-blurred` 均改为 `animation: none !important`，并在 `App.tsx` 同步监听 `visibilitychange`/`focus`/`blur`。
   - 将侧栏常驻 `.paseo-heartbeat-dot` 改为静态柔光圆点（仅语义 CSS 变量），移除 `@keyframes paseo-heartbeat-quiet`，避免 120Hz 失焦可见态持续触发合成帧提交。
