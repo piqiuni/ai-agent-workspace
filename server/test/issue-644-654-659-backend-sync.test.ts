@@ -298,11 +298,13 @@ test("#654: remote AGY dynamically detects running status (clock-skew safe) and 
 
   // Route wiring guards
   const agyRoute = fs.readFileSync(path.resolve("server/src/routes/agy.ts"), "utf8");
-  assert.match(agyRoute, /recordRemoteAgySpeedEvent/);
-  assert.match(agyRoute, /REMOTE_AGY_ACTIVE_POLL_MS/);
+  assert.match(agyRoute, /startRemoteAgySseStream/);
   const streamRoute = fs.readFileSync(path.resolve("server/src/routes/sessions/stream.ts"), "utf8");
   assert.match(streamRoute, /readRemotePaseoSessionTranscript/);
-  assert.match(streamRoute, /REMOTE_AGY_ACTIVE_POLL_MS/);
+  assert.match(streamRoute, /startRemoteAgySseStream/);
+  const remoteAgySse = fs.readFileSync(path.resolve("server/src/routes/remoteAgySse.ts"), "utf8");
+  assert.match(remoteAgySse, /recordRemoteAgySpeedEvent/);
+  assert.match(remoteAgySse, /REMOTE_AGY_ACTIVE_POLL_MS/);
 });
 
 test("#659: remote AGY discovery Python script avoids false-positive internal filtering and raises 4000 dir cap", async (t) => {

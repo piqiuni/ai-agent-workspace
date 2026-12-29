@@ -417,6 +417,7 @@ test('Issue 349: AGY model and effort route on the send, not conversation creati
     model: 'gemini-2.5-pro',
     effort: 'max',
     mode: 'plan',
+    cwd: '/srv/repo',
   });
 });
 

@@ -5,6 +5,8 @@ import { acpSessionFor, subscribeAcpState } from "../providers/acp.js";
 import { subscribeAcpSessionActivated, type AcpSessionState } from "../providers/acp/sessionStore.js";
 import { rememberSummary } from "../sessions/cache.js";
 import {
+  REMOTE_AGY_ACTIVE_POLL_MS,
+  REMOTE_AGY_IDLE_POLL_MS,
   readRemoteAgySessionTranscriptChecked,
   recordRemoteAgySpeedEvent,
 } from "../sessions/remoteAgySessions.js";
@@ -18,8 +20,8 @@ export function computeRemoteIdleBackoffDelayMs(input: {
 }): number {
   const active = input.status === "running" || input.externalBusy;
   const baseDelay = active
-    ? 2_500
-    : Math.min(60_000, 8_000 * 2 ** Math.min(Math.max(0, input.unchangedTicks), 3));
+    ? REMOTE_AGY_ACTIVE_POLL_MS
+    : Math.min(60_000, REMOTE_AGY_IDLE_POLL_MS * 2 ** Math.min(Math.max(0, input.unchangedTicks), 3));
   if (input.lastSnapshotElapsedMs >= 2_000) {
     return Math.min(60_000, Math.max(baseDelay, input.lastSnapshotElapsedMs * 2));
   }
@@ -115,6 +117,7 @@ export async function startRemoteAgySseStream(
   const startPolling = (sendInitial: boolean): void => {
     if (closed || pollingActive) return;
     pollingActive = true;
+    let forceRead = sendInitial;
     const schedule = (): void => {
       if (closed || !pollingActive) return;
       const delay = computeRemoteIdleBackoffDelayMs({
@@ -131,14 +134,15 @@ export async function startRemoteAgySseStream(
       try {
         const checked = await readRemoteAgySessionTranscriptChecked(hostConfig, cid, {
           turns: 80,
-          prevMtimeMs: sendInitial ? null : lastMtimeMs,
-          prevSize: sendInitial ? null : lastSize,
+          prevMtimeMs: forceRead ? null : lastMtimeMs,
+          prevSize: forceRead ? null : lastSize,
         });
         if (closed || !pollingActive) return;
         lastSnapshotElapsedMs = Date.now() - startedAt;
         if (checked.status === "unchanged") {
           unchangedTicks = Math.min(10, unchangedTicks + 1);
         } else if (checked.status === "ok") {
+          forceRead = false;
           const snap = checked.result;
           const enrichedSession = enrichRemoteAgySummary(userId, host.id, snap.session);
           const payload = { ...snap, session: enrichedSession, provider: "agy" };
@@ -169,11 +173,20 @@ export async function startRemoteAgySseStream(
     }
   };
 
-  const attachAcp = (acp: AcpSessionState): void => {
+  const attachAcp = (acp: AcpSessionState, preserveHistory = false): void => {
     if (closed) return;
     stopTimer();
     detachAcp();
+    let skipInitialSnapshot = preserveHistory;
     unsubAcp = subscribeAcpState(acp, (event, data) => {
+      if (skipInitialSnapshot && event === "snapshot") {
+        skipInitialSnapshot = false;
+        const snap = data as { session?: unknown; turns?: unknown[] } | null;
+        if (snap && Array.isArray(snap.turns) && snap.turns.length > 0) {
+          send("patch", { session: snap.session, turns: snap.turns });
+        }
+        return;
+      }
       send(event, data);
       if (event === "handoff" && !closed) {
         detachAcp();
@@ -193,7 +206,7 @@ export async function startRemoteAgySseStream(
         state.hostId === host.id &&
         state.acpSessionId === cid
       ) {
-        attachAcp(state);
+        attachAcp(state, true);
       }
     });
     req.on("close", () => {
@@ -252,7 +265,7 @@ export async function startRemoteAgySseStream(
   // If ACP hydrated while the initial SSH transcript read was in flight, attach now.
   const lateAcp = acpSessionFor(userId, host.id, cid);
   if (lateAcp) {
-    attachAcp(lateAcp);
+    attachAcp(lateAcp, true);
   } else {
     startPolling(false);
   }

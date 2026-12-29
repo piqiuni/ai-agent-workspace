@@ -654,6 +654,7 @@ test('Item 6 [P1]: DraftSessionView reuses created session on send retry, expose
       model: 'claude-opus-4-6',
       effort: 'high',
       mode: 'accept-edits',
+      cwd: 'C:/Projects/demo',
     });
   } finally {
     api.createSession = origCreate;

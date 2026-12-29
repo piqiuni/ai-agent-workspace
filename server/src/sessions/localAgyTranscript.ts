@@ -599,8 +599,8 @@ export function buildLocalAgyReadResult(
   const title =
     state.explicitTitle ||
     headTitle ||
-    dbTitle ||
     (!options.truncated ? state.userTitle : null) ||
+    dbTitle ||
     dbPreviewTitle ||
     state.userTitle ||
     state.swarmLabel ||
