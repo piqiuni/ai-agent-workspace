@@ -3,10 +3,8 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Bot,
   Columns2,
-  Folder,
   GitBranch,
   Globe,
-  Monitor,
   MoreHorizontal,
   PanelLeft,
   PanelLeftClose,
@@ -14,6 +12,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { IconButton } from './ui';
+import { HeaderTooltipHost } from './HeaderTooltipHost';
 import { useT } from '../i18n/store';
 
 export type InspectorMode = 'changes' | 'git' | 'terminal' | 'preview' | 'worker';
@@ -22,6 +21,7 @@ const PRIMARY_INSPECTOR_MODES: readonly InspectorMode[] = ['changes', 'terminal'
 const SECONDARY_INSPECTOR_MODES: readonly InspectorMode[] = ['git', 'preview', 'worker'];
 
 export interface WorkspaceHeaderProps {
+  /** @deprecated Removed from tab row in Issue #653 to maximize horizontal tab space. */
   title: string;
   railCollapsed: boolean;
   onToggleRail: () => void;
@@ -33,9 +33,9 @@ export interface WorkspaceHeaderProps {
   splitActive?: boolean;
   defaultMoreOpen?: boolean;
   sessionActions?: ReactNode;
-  /** Desktop session tabs embedded in the same 40px band as project/Host. */
+  /** Desktop session tabs embedded in the 40px workspace header row. */
   tabs?: ReactNode;
-  /** Host identity kept beside the project without adding another header row. */
+  /** @deprecated Removed from tab row in Issue #653. */
   contextLabel?: string;
   /** @deprecated Moved to full-width GlobalTopBar in Wave 11. */
   windowControls?: ReactNode;
@@ -60,7 +60,6 @@ export interface WorkspaceHeaderProps {
  * Terminal, optional Split) plus a `···` overflow menu for secondary panels.
  */
 export function WorkspaceHeader({
-  title,
   railCollapsed,
   onToggleRail,
   inspector,
@@ -78,13 +77,13 @@ export function WorkspaceHeader({
   defaultMoreOpen = false,
   sessionActions,
   tabs,
-  contextLabel,
 }: WorkspaceHeaderProps) {
   const { t } = useT();
   const [switchOpen, setSwitchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(defaultMoreOpen);
   const switchId = useId();
   const moreId = useId();
+  const headerRef = useRef<HTMLElement>(null);
   const switchRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
@@ -128,42 +127,32 @@ export function WorkspaceHeader({
   const secondaryChoices = SECONDARY_INSPECTOR_MODES.map((mode) => choiceByMode.get(mode)!);
   const overflowVisible = moreOpen || switchOpen;
 
+  const railLabel = railCollapsed
+    ? t('common.action.expandSidebar')
+    : t('common.action.collapseSidebar');
+
   return (
     <header
+      ref={headerRef}
       className={`workspace-header${tabs ? ' workspace-header--with-tabs' : ''}`}
       aria-label={t('common.label.workspaceHeader')}
       data-tauri-drag-region=""
     >
       <IconButton
         icon={railCollapsed ? PanelLeft : PanelLeftClose}
-        label={
-          railCollapsed
-            ? t('common.action.expandSidebar')
-            : t('common.action.collapseSidebar')
-        }
+        label={railLabel}
         className="workspace-header__rail"
+        data-header-tooltip={railLabel}
         data-tauri-drag-region="false"
         onClick={onToggleRail}
       />
-      <div
-        className="workspace-header__title"
-        title={title}
-        data-tauri-drag-region=""
-      >
-        <Folder size={13} aria-hidden="true" />
-        <span className="workspace-header__name">{title}</span>
-        {contextLabel ? (
-          <span className="workspace-header__context" title={contextLabel}>
-            <Monitor size={11} aria-hidden="true" />
-            <span>{contextLabel}</span>
-          </span>
-        ) : null}
-      </div>
       {tabs ? (
         <div className="workspace-header__tabs" data-tauri-drag-region="false">
           {tabs}
         </div>
-      ) : null}
+      ) : (
+        <div className="workspace-header__spacer" data-tauri-drag-region="" />
+      )}
       <div className="workspace-header__actions" data-tauri-drag-region="false">
         {sessionActions}
         <div
@@ -188,6 +177,7 @@ export function WorkspaceHeader({
             type="button"
             aria-label={t('common.label.inspectorView')}
             title={t('common.label.inspectorView')}
+            data-header-tooltip={t('common.label.inspectorView')}
             aria-expanded={switchOpen}
             aria-controls={switchId}
             onClick={() => setSwitchOpen((open) => !open)}
@@ -207,6 +197,7 @@ export function WorkspaceHeader({
                 className={`inspector-switch__button${splitActive ? ' is-active' : ''}`}
                 data-testid="workspace-header-split"
                 data-tauri-drag-region="false"
+                data-header-tooltip={t('workspace.header.splitPane')}
                 aria-label={t('workspace.header.splitPane')}
                 aria-pressed={splitActive}
                 title={t('workspace.header.splitPane')}
@@ -219,6 +210,7 @@ export function WorkspaceHeader({
             {primaryChoices.map(([mode, Glyph, label]) => {
               const available = inspectorAvailable[mode] !== false;
               const active = available && inspectorOpen && inspector === mode;
+              const tooltipText = t('workspace.inspector.show', { name: label });
               return (
                 <button
                   type="button"
@@ -226,9 +218,10 @@ export function WorkspaceHeader({
                   className={`inspector-switch__button${active ? ' is-active' : ''}`}
                   data-inspector-mode={mode}
                   data-tauri-drag-region="false"
-                  aria-label={t('workspace.inspector.show', { name: label })}
+                  data-header-tooltip={tooltipText}
+                  aria-label={tooltipText}
                   aria-pressed={active}
-                  title={t('workspace.inspector.show', { name: label })}
+                  title={tooltipText}
                   disabled={!available}
                   onClick={() => {
                     if (switchOpen) {
@@ -253,6 +246,7 @@ export function WorkspaceHeader({
                 }`}
                 data-testid="workspace-header-more"
                 data-tauri-drag-region="false"
+                data-header-tooltip={t('workspace.header.moreTools')}
                 aria-label={t('workspace.header.moreTools')}
                 title={t('workspace.header.moreTools')}
                 aria-haspopup="menu"
@@ -312,6 +306,7 @@ export function WorkspaceHeader({
           </div>
         </div>
       </div>
+      <HeaderTooltipHost containerRef={headerRef} />
     </header>
   );
 }

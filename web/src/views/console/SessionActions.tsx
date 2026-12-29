@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { IconButton } from '../../components/ui';
-import { LazyPanel } from '../../components/LazyPanel';
+import { SessionActionsMenu } from './SessionActionsMenu';
 import { useT } from '../../i18n/store';
 
 export interface SessionActionsProps {
@@ -74,33 +74,24 @@ export function SessionActions({
         id="session-actions-trigger"
         icon={MoreHorizontal}
         label={t('console.action.moreSessionActions')}
+        data-header-tooltip={t('console.action.moreSessionActions')}
         aria-expanded={open}
         aria-controls="session-actions-menu"
         onClick={() => setOpen((current) => !current)}
       />
       {open ? (
-        <LazyPanel
-          label={t('console.action.moreSessionActions')}
-          load={() =>
-            import('./SessionActionsMenu').then((module) => ({
-              default: module.SessionActionsMenu,
-            }))
+        <SessionActionsMenu
+          provider={provider}
+          selectedClaude={selectedClaude}
+          forkId={forkId}
+          showActivity={showActivity}
+          onForkDetails={(nextId: string) =>
+            run(() => onForkDetails(nextId))
           }
-          render={(SessionActionsMenu) => (
-            <SessionActionsMenu
-              provider={provider}
-              selectedClaude={selectedClaude}
-              forkId={forkId}
-              showActivity={showActivity}
-              onForkDetails={(nextId: string) =>
-                run(() => onForkDetails(nextId))
-              }
-              onForkConversation={() => run(onForkConversation)}
-              onSideChat={() => run(onSideChat)}
-              onOpenServices={() => run(onOpenServices)}
-              onToggleActivity={() => run(onToggleActivity)}
-            />
-          )}
+          onForkConversation={() => run(onForkConversation)}
+          onSideChat={() => run(onSideChat)}
+          onOpenServices={() => run(onOpenServices)}
+          onToggleActivity={() => run(onToggleActivity)}
         />
       ) : null}
     </div>

@@ -51,11 +51,17 @@ export function TaskWorkspaceGitLine({ workspace, context }: {
   </span>;
 }
 
-export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWorkspace }) {
+export function TaskWorkspaceWorktreeDialog({
+  workspace,
+  onClose,
+  returnFocusRef,
+}: {
+  workspace: TaskWorkspace;
+  onClose: () => void;
+  returnFocusRef?: { current: HTMLElement | null };
+}) {
   const { t } = useT();
-  const anchor = useRef<HTMLSpanElement>(null);
   const [context, setContext] = useState<TaskWorkspaceGitContext>();
-  const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState(workspace);
   const [entries, setEntries] = useState<GitWorktreeEntry[]>([]);
   const [target, setTarget] = useState('');
@@ -66,7 +72,6 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
   busyRef.current = busy;
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLSpanElement>(null);
   const generation = useRef(0);
   const bindingKey = useRef(contextKey(workspace));
   useEffect(() => {
@@ -89,25 +94,11 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
     }
   }
   useEffect(() => {
-    let alive = true;
-    let visible = false;
-    const update = () => {
-      if (!visible || document.visibilityState === 'hidden') return;
-      const key = contextKey(current);
-      void loadContext(current).then(value => {
-        if (alive && bindingKey.current === key) setContext(value);
-      }, () => {});
-    };
-    const observer = new IntersectionObserver(([entry]) => { visible = entry?.isIntersecting ?? false; update(); });
-    if (anchor.current) observer.observe(anchor.current);
-    const timer = window.setInterval(update, 15_000);
-    window.addEventListener('focus', update);
-    return () => { alive = false; observer.disconnect(); window.clearInterval(timer); window.removeEventListener('focus', update); };
-  }, [current.id, current.worktreePath]);
-  useEffect(() => {
-    if (!open) return;
     const revision = ++generation.current;
-    const previousFocus = trigger.current?.querySelector<HTMLButtonElement>('button') ?? document.activeElement as HTMLElement | null;
+    const previousFocus =
+      returnFocusRef?.current?.querySelector<HTMLButtonElement>('button') ??
+      returnFocusRef?.current ??
+      (document.activeElement as HTMLElement | null);
     setConfirmed(false); setError(''); setTarget('');
     void refresh();
     void api.gitWorktrees(current.hostId, current.projectCwd)
@@ -115,7 +106,7 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
       .catch(cause => { if (generation.current === revision) setError(isWorkspaceScopeError(cause) ? localizedWorkspaceError(cause, t) : String(cause.message ?? cause)); });
     dialog.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busyRef.current) setOpen(false);
+      if (event.key === 'Escape' && !busyRef.current) onClose();
       if (event.key !== 'Tab') return;
       const nodes = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
       if (!nodes?.length) return;
@@ -125,7 +116,7 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
     };
     window.addEventListener('keydown', escape);
     return () => { generation.current++; window.removeEventListener('keydown', escape); previousFocus?.focus(); };
-  }, [open]);
+  }, [current.id]);
   async function change(action: 'bind' | 'cleanup' | 'unbind', create = false) {
     setBusy(true); setError('');
     try {
@@ -151,45 +142,52 @@ export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWor
       void loadContext(result.taskWorkspace, true).then(value => {
         if (bindingKey.current === bindKey) setContext(value);
       }, () => {});
-      setOpen(false);
+      onClose();
     } catch (cause) { setError(isWorkspaceScopeError(cause) ? localizedWorkspaceError(cause, t) : cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
   const blocked = busy || current.sessions.length > 0 || !confirmed ||
     (current.worktreePath !== null && context?.state !== 'clean');
-  return <>
-    <span ref={anchor} className="task-ws-worktree-control">
-      <span ref={trigger}><IconButton icon={Settings} iconSize={12} label={t('workspace.worktree.manage')} onClick={() => setOpen(true)} /></span>
-    </span>
-    {open ? createPortal(<div className="dialog-layer" role="presentation">
-      <div ref={dialog} className="dialog task-ws-dialog" role="dialog" aria-modal="true" aria-label={t('workspace.worktree.manage')}>
-        <header className="dialog-head"><h2>{current.title}</h2>
-          <IconButton icon={X} disabled={busy} label={t('common.action.close')} onClick={() => setOpen(false)} />
-        </header>
-        <div className="dialog-body">
-          <TaskWorkspaceGitLine workspace={current} context={context} />
-          <IconButton icon={RefreshCw} label={t('workspace.worktree.refresh')} onClick={() => void refresh()} />
-          {current.sessions.length ? <p>{t('workspace.worktree.busy')}</p> : null}
-          {error ? <p role="alert">{error}</p> : null}
-          <label className="field"><span>{t('workspace.worktree.target')}</span>
-            <select value={target} onChange={event => setTarget(event.target.value)}>
-              <option value="">{t('workspace.worktree.choose')}</option>
-              {entries.map(entry => <option key={entry.path} value={entry.path}>{entry.branch ?? entry.head} · {entry.path}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>{t('workspace.taskDialog.branchLabel')}</span>
-            <input value={branch} onChange={event => setBranch(event.target.value)} />
-          </label>
-          <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-            {t('workspace.worktree.confirm')}</label>
-          <div className="dialog-foot task-ws-worktree-actions">
-            <button className="button button--small button--accent" type="button" disabled={blocked || !target} onClick={() => void change('bind')}>{t('workspace.worktree.bind')}</button>
-            <button className="button button--small" type="button" disabled={blocked || !branch.trim()} onClick={() => void change('bind', true)}>{t('workspace.worktree.create')}</button>
-            <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('unbind')}>{t('workspace.worktree.unbind')}</button>
-            <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('cleanup')}><Trash2 size={13} />{t('workspace.worktree.cleanup')}</button>
-          </div>
+  return createPortal(<div className="dialog-layer" role="presentation">
+    <div ref={dialog} className="dialog task-ws-dialog" role="dialog" aria-modal="true" aria-label={t('workspace.worktree.manage')}>
+      <header className="dialog-head"><h2>{current.title}</h2>
+        <IconButton icon={X} disabled={busy} label={t('common.action.close')} onClick={onClose} />
+      </header>
+      <div className="dialog-body">
+        <TaskWorkspaceGitLine workspace={current} context={context} />
+        <IconButton icon={RefreshCw} label={t('workspace.worktree.refresh')} onClick={() => void refresh()} />
+        {current.sessions.length ? <p>{t('workspace.worktree.busy')}</p> : null}
+        {error ? <p role="alert">{error}</p> : null}
+        <label className="field"><span>{t('workspace.worktree.target')}</span>
+          <select value={target} onChange={event => setTarget(event.target.value)}>
+            <option value="">{t('workspace.worktree.choose')}</option>
+            {entries.map(entry => <option key={entry.path} value={entry.path}>{entry.branch ?? entry.head} · {entry.path}</option>)}
+          </select>
+        </label>
+        <label className="field"><span>{t('workspace.taskDialog.branchLabel')}</span>
+          <input value={branch} onChange={event => setBranch(event.target.value)} />
+        </label>
+        <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          {t('workspace.worktree.confirm')}</label>
+        <div className="dialog-foot task-ws-worktree-actions">
+          <button className="button button--small button--accent" type="button" disabled={blocked || !target} onClick={() => void change('bind')}>{t('workspace.worktree.bind')}</button>
+          <button className="button button--small" type="button" disabled={blocked || !branch.trim()} onClick={() => void change('bind', true)}>{t('workspace.worktree.create')}</button>
+          <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('unbind')}>{t('workspace.worktree.unbind')}</button>
+          <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('cleanup')}><Trash2 size={13} />{t('workspace.worktree.cleanup')}</button>
         </div>
       </div>
-    </div>, document.body) : null}
+    </div>
+  </div>, document.body);
+}
+
+export function TaskWorkspaceWorktreeControl({ workspace }: { workspace: TaskWorkspace }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLSpanElement>(null);
+  return <>
+    <span className="task-ws-worktree-control">
+      <span ref={trigger}><IconButton icon={Settings} iconSize={12} label={t('workspace.worktree.manage')} onClick={() => setOpen(true)} /></span>
+    </span>
+    {open ? <TaskWorkspaceWorktreeDialog workspace={workspace} onClose={() => setOpen(false)} returnFocusRef={trigger} /> : null}
   </>;
 }

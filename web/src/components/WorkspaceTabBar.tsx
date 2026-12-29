@@ -29,6 +29,7 @@ import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
 import { useRevealWorkspaceTab } from './useRevealWorkspaceTab';
+import { WorkspaceTabOverflowMenu, useTabStripOverflow } from './WorkspaceTabOverflow';
 
 export interface WorkspaceTabItem {
   id: string;
@@ -150,7 +151,14 @@ export function WorkspaceTabBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   useRevealWorkspaceTab(navRef, activeId, compact, items.length);
+  const { visibleItems, overflowItems } = useTabStripOverflow(
+    scrollRef,
+    items,
+    activeId,
+    compact,
+  );
 
   useEffect(() => {
     const nav = navRef.current;
@@ -387,13 +395,22 @@ export function WorkspaceTabBar({
     strip.scrollLeft += event.deltaY;
   };
 
+  const statusModifier = (item: WorkspaceTabItem) =>
+    item.approval
+      ? ' workspace-tab__dot--approval'
+      : item.running
+        ? ' workspace-tab__dot--running'
+        : item.dormant
+          ? ' workspace-tab__dot--dormant'
+          : '';
+
   return (
     <nav ref={navRef} className="workspace-tabs" aria-label={t('common.label.workspaceTabs')}>
-      <div className="workspace-tabs__scroll" role="tablist" onWheel={handleStripWheel}>
+      <div ref={scrollRef} className="workspace-tabs__scroll" role="tablist" onWheel={handleStripWheel}>
         {items.length === 0 ? (
           <span className="workspace-tabs__empty">{t('workspace.tabs.empty')}</span>
         ) : (
-          items.map((item) => {
+          visibleItems.map((item) => {
             const selected = item.id === activeId;
             const isSecondary = Boolean(secondaryTabId && item.id === secondaryTabId);
             const canSplit =
@@ -521,12 +538,31 @@ export function WorkspaceTabBar({
           })
         )}
       </div>
+      <WorkspaceTabOverflowMenu
+        items={overflowItems.map((item) => ({
+          id: item.id,
+          title: item.title,
+          active: item.id === activeId,
+          dormant: item.dormant,
+          glyph: <TabGlyph item={item} />,
+          statusClass: statusModifier(item),
+          statusLabel: statusLabel(item, t),
+        }))}
+        onSelect={onSelect}
+        onClose={onClose}
+      />
       <div className="workspace-tabs__actions">
         {historyMenu}
-        <IconButton icon={Plus} label={t('common.action.newSession')} onClick={onNewSession} />
+        <IconButton
+          icon={Plus}
+          label={t('common.action.newSession')}
+          data-header-tooltip={t('common.action.newSession')}
+          onClick={onNewSession}
+        />
         <IconButton
           icon={TerminalSquare}
           label={terminalLabel}
+          data-header-tooltip={terminalLabel}
           disabled={!hasTerminalTarget}
           onClick={onOpenTerminal}
         />

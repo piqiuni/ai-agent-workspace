@@ -26,9 +26,11 @@ import {
 import { EmptyState, IconButton } from '../../components/ui';
 import { HostStatusDot } from '../../components/HostStatusDot';
 import { dispatchWorkspaceRailKeyDown } from '../../lib/workspaceRailShortcuts';
+import type { SessionContextMenuHandlers } from '../../lib/sessionContextMenu';
 import { buildBoundSessionKeySet, computeActiveRevealTargets, isSessionBoundToAnyTask, matchTaskWorkspacesToHostNodes } from './taskWorkspaceMatch';
 import { useRailActiveReveal } from './useRailActiveReveal';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
+import { TaskWorkspaceWorktreeDialog } from './TaskWorkspaceWorktree';
 import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
 import { WorkspaceRailByHostList } from './WorkspaceRailByHostList';
 import { WorkspaceRailCard } from './WorkspaceRailCard';
@@ -146,11 +148,13 @@ export interface WorkspaceOnlyRailProps {
   }) => void;
   onRenameTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onManageTaskWorkspaceTags?: (workspace: TaskWorkspace) => void;
+  onManageTaskWorkspaceWorktree?: (workspace: TaskWorkspace) => void;
   onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
   onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
   onOpenProjectFolder?: (hostId: string, cwd: string) => void;
   onOpenWorkspaceTerminal?: (node: PaseoWorkspaceNode) => void;
   onVerifyWorkspace?: (workspaceId: string) => void;
+  sessionContextHandlers?: SessionContextMenuHandlers;
   standaloneActions?: {
     onCreate?: (hostId: string) => void;
     onTogglePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
@@ -197,20 +201,10 @@ export function WorkspaceOnlyRail({
   onManageWorkspace,
   onSelectTaskWorkspace,
   onNewSessionForTaskWorkspace,
-  onCreateTaskWorkspace,
-  onRenameTaskWorkspace,
-  onManageTaskWorkspaceTags,
-  onToggleArchiveTaskWorkspace,
-  onOpenTaskWorkspaceFolder,
-  onOpenProjectFolder,
-  onOpenWorkspaceTerminal,
-  onVerifyWorkspace,
-  standaloneActions,
-  onImportProjects,
-  onAddHost,
-  onOpenSettings,
-  onOpenProjectSettings,
-  onCloseDrawer,
+  onCreateTaskWorkspace, onRenameTaskWorkspace, onManageTaskWorkspaceTags, onManageTaskWorkspaceWorktree,
+  onToggleArchiveTaskWorkspace, onOpenTaskWorkspaceFolder, onOpenProjectFolder, onOpenWorkspaceTerminal,
+  onVerifyWorkspace, sessionContextHandlers, standaloneActions,
+  onImportProjects, onAddHost, onOpenSettings, onOpenProjectSettings, onCloseDrawer,
 }: WorkspaceOnlyRailProps) {
   const { t } = useT();
   const { studio } = useAppearanceStudioPrefs();
@@ -218,9 +212,8 @@ export function WorkspaceOnlyRail({
   const asideRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState(initialFilter);
   const [showArchivedTasks, setShowArchivedTasks] = useState(false);
-  const [hiddenUnmanaged, setHiddenUnmanaged] = useState<Set<string>>(() =>
-    loadHiddenUnmanagedDirs(),
-  );
+  const [worktreeTarget, setWorktreeTarget] = useState<TaskWorkspace | null>(null);
+  const [hiddenUnmanaged, setHiddenUnmanaged] = useState<Set<string>>(() => loadHiddenUnmanagedDirs());
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -356,9 +349,13 @@ export function WorkspaceOnlyRail({
   const taskWorkspaceById = useMemo(() => new Map(taskWorkspaces.map((tw) => [tw.id, tw])), [taskWorkspaces]);
   useWorkspaceRailContextMenu({
     asideRef, hostById, projectNodeByKey, taskWorkspaceById,
+    sessionsByHost, selectedHostId, selectedSessionId, unread, sessionContextHandlers,
+    onSelectSession, onSelectTaskSession,
     onNewSessionForWorkspace, onNewSessionForTaskWorkspace, onCreateTaskWorkspace,
-    onRenameTaskWorkspace, onManageTaskWorkspaceTags, onToggleArchiveTaskWorkspace,
-    onOpenTaskWorkspaceFolder, onOpenProjectFolder, onOpenWorkspaceTerminal,
+    onRenameTaskWorkspace, onManageTaskWorkspaceTags,
+    onManageTaskWorkspaceWorktree: (tw) =>
+      onManageTaskWorkspaceWorktree ? onManageTaskWorkspaceWorktree(tw) : setWorktreeTarget(tw),
+    onToggleArchiveTaskWorkspace, onOpenTaskWorkspaceFolder, onOpenProjectFolder, onOpenWorkspaceTerminal,
     onToggleWorkspacePin: standaloneActions?.onTogglePin,
     onRequestArchiveWorkspace: standaloneActions?.onRequestArchive,
     onVerifyWorkspace, onOpenSettings: onOpenProjectSettings ?? onOpenSettings, t,
@@ -485,11 +482,12 @@ export function WorkspaceOnlyRail({
         return (
           <TaskWorkspaceList
             key={projectKey} listKey={projectKey} items={list}
+            hostName={hostById.get(orphanHostId)?.name ?? orphanHostId} projectName={label}
             selectedWorkspaceKey={selectedWorkspaceKey} selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId} sessionIndex={sessionIndex}
             expandedTasks={expandedTasks} openTabCounts={openTabCounts}
             orphanLabel={label} orphanCwd={cwd} collapsed={collapsed}
-            afterList={orphanSessions.length > 0 ? <WorkspaceCardSessionList ws={syntheticWs} sessions={orphanSessions} selectedHostId={selectedHostId} selectedSessionId={selectedSessionId} showStandaloneLabel={list.length > 0} onSelectSession={onSelectSession} /> : null}
+            afterList={orphanSessions.length > 0 ? <WorkspaceCardSessionList ws={syntheticWs} hostName={hostById.get(orphanHostId)?.name ?? orphanHostId} sessions={orphanSessions} selectedHostId={selectedHostId} selectedSessionId={selectedSessionId} showStandaloneLabel={list.length > 0} onSelectSession={onSelectSession} /> : null}
             onToggleCollapse={() => toggleWorkspaceCard(projectKey)} onToggleTask={toggleTask}
             onSelectTaskWorkspace={onSelectTaskWorkspace} onSelectTaskSession={onSelectTaskSession}
             onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
@@ -768,15 +766,12 @@ export function WorkspaceOnlyRail({
         ) : (
           <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
-        <HostWarningPopover
-          mode="aggregated"
-          warnings={hostWarnings}
-          onRetryHost={onRetryHost}
-          onRetryAll={onRetrySessions}
-          placement="top"
-        />
+        <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
       </footer>
+      {worktreeTarget ? (
+        <TaskWorkspaceWorktreeDialog workspace={worktreeTarget} onClose={() => setWorktreeTarget(null)} />
+      ) : null}
     </aside>
   );
 }

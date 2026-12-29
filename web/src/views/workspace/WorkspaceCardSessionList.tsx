@@ -17,6 +17,7 @@ const PROVIDER_BADGE_LABELS: Record<string, string> = {
 
 export interface WorkspaceCardSessionListProps {
   ws: PaseoWorkspaceNode;
+  hostName?: string;
   sessions: readonly SessionSummary[];
   selectedHostId?: string | null;
   selectedSessionId?: string | null;
@@ -31,6 +32,7 @@ export interface WorkspaceCardSessionListProps {
  */
 export function WorkspaceCardSessionList({
   ws,
+  hostName,
   sessions,
   selectedHostId,
   selectedSessionId,
@@ -100,7 +102,16 @@ export function WorkspaceCardSessionList({
             data-host-id={rowHostId}
             data-session-id={session.id}
             aria-current={active ? 'true' : undefined}
-            title={title}
+            title={[
+              t('workspace.hierarchy.standaloneSession', {
+                host: hostName ?? rowHostId,
+                project: ws.name,
+                session: title,
+              }),
+              session.cwd || ws.cwd,
+            ]
+              .filter(Boolean)
+              .join('\n')}
             onClick={() => onSelectSession?.(ws, session)}
           >
             <span className={`ws-card-session-row__dot${statusClass}`} aria-hidden="true" />

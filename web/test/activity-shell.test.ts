@@ -133,7 +133,8 @@ test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector
   assert.match(enMoreMarkup, /data-inspector-menu-mode="preview"/);
   assert.match(enMoreMarkup, /data-inspector-menu-mode="worker"/);
   assert.match(enMarkup, /<header[^>]*data-tauri-drag-region=""/);
-  assert.match(enMarkup, /workspace-header__title"[^>]*data-tauri-drag-region=""/);
+  assert.doesNotMatch(enMarkup, /workspace-header__title/);
+  assert.match(enMarkup, /workspace-header__spacer"[^>]*data-tauri-drag-region=""/);
   assert.match(enMarkup, /workspace-header__actions"[^>]*data-tauri-drag-region="false"/);
   assert.match(enMarkup, /workspace-header__rail"[^>]*data-tauri-drag-region="false"/);
 
