@@ -420,7 +420,7 @@
 }
 
 @container terminal-inspector (max-width: 360px) {
-  .terminal-panel .artifact-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px; }
+  .terminal-panel .artifact-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px; height: auto; padding-top: 6px; padding-bottom: 6px; }
   .terminal-actions { display: contents; }
   .terminal-actions > .icon-button:last-child { grid-column: 3; grid-row: 1; }
   .terminal-actions > .icon-button:not(:last-child) { grid-column: 2; grid-row: 1; }

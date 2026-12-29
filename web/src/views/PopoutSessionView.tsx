@@ -11,7 +11,7 @@ import {
 } from '../lib/api';
 import { resolveSessionStream, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { TranscriptStore } from '../lib/transcriptStore';
-import { sessionInteractionMode } from '../lib/readonlySession';
+import { normalizeSessionOwnership, sessionInteractionMode } from '../lib/readonlySession';
 import { desktopBridge } from '../lib/desktop';
 import { AgentProviderBadge } from '../components/AgentProviderBadge';
 import { Composer } from '../components/Composer';
@@ -146,10 +146,11 @@ export function PopoutSessionView({
     }
   }, [displayTitle]);
 
-  const interactionMode = sessionInteractionMode(activeSessionId, session);
+  const normalizedSession = session ? normalizeSessionOwnership(session) : null;
+  const interactionMode = sessionInteractionMode(activeSessionId, normalizedSession);
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const activeTurnId = structure.at(-1)?.id ?? null;
-  const running = session?.status === 'running';
+  const running = normalizedSession?.status === 'running';
   const retry = () => {
     setHostMissing(false);
     setError('');

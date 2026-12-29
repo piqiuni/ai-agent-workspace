@@ -107,6 +107,10 @@
     height: 40px;
     min-height: 40px;
   }
+
+  .terminal-panel .artifact-head {
+    height: auto;
+  }
 }
 
 .rail-title-count {

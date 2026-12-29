@@ -12,6 +12,17 @@ import {
 } from "../sessions/remoteAgySessions.js";
 import type { SessionSummary } from "../sessions/types.js";
 
+export function shouldForceRemoteAgyStatusRefresh(input: {
+  status: string;
+  externalBusy: boolean;
+  externalExpiresAt: number | null;
+  now?: number;
+}): boolean {
+  if (input.status !== "running" && !input.externalBusy) return false;
+  if (input.externalExpiresAt === null) return true;
+  return (input.now ?? Date.now()) >= input.externalExpiresAt;
+}
+
 export function computeRemoteIdleBackoffDelayMs(input: {
   status: string;
   externalBusy: boolean;
@@ -75,6 +86,7 @@ export async function startRemoteAgySseStream(
   let lastSig = "";
   let lastStatus = "idle";
   let lastExternalBusy = false;
+  let lastExternalExpiresAt: number | null = null;
   let unchangedTicks = 0;
   let lastSnapshotElapsedMs = 0;
   let pollingActive = false;
@@ -132,10 +144,15 @@ export async function startRemoteAgySseStream(
       if (closed || !pollingActive) return;
       const startedAt = Date.now();
       try {
+        const refreshExpired = shouldForceRemoteAgyStatusRefresh({
+          status: lastStatus,
+          externalBusy: lastExternalBusy,
+          externalExpiresAt: lastExternalExpiresAt,
+        });
         const checked = await readRemoteAgySessionTranscriptChecked(hostConfig, cid, {
           turns: 80,
-          prevMtimeMs: forceRead ? null : lastMtimeMs,
-          prevSize: forceRead ? null : lastSize,
+          prevMtimeMs: forceRead || refreshExpired ? null : lastMtimeMs,
+          prevSize: forceRead || refreshExpired ? null : lastSize,
         });
         if (closed || !pollingActive) return;
         lastSnapshotElapsedMs = Date.now() - startedAt;
@@ -150,6 +167,7 @@ export async function startRemoteAgySseStream(
           lastSize = checked.size;
           lastStatus = enrichedSession.status;
           lastExternalBusy = enrichedSession.externalBusy === true;
+          lastExternalExpiresAt = enrichedSession.externalActivity?.expiresAt ?? null;
           recordSpeed(payload as unknown as { session: Record<string, unknown>; usage?: unknown }, false);
           const sig = JSON.stringify([enrichedSession, snap.turns.length, snap.turns.at(-1) ?? null]);
           if (sig !== lastSig) {
@@ -192,6 +210,7 @@ export async function startRemoteAgySseStream(
         detachAcp();
         lastMtimeMs = null;
         lastSize = null;
+        lastExternalExpiresAt = null;
         unchangedTicks = 0;
         startPolling(true);
       }
@@ -251,6 +270,7 @@ export async function startRemoteAgySseStream(
   lastSize = initial.size;
   lastStatus = enrichedInitial.status;
   lastExternalBusy = enrichedInitial.externalBusy === true;
+  lastExternalExpiresAt = enrichedInitial.externalActivity?.expiresAt ?? null;
   lastSig = JSON.stringify([enrichedInitial, initial.result.turns.length, initial.result.turns.at(-1) ?? null]);
 
   res.writeHead(200, {
