@@ -23,6 +23,8 @@ export function buildRemoteSpeedTailScript(config: HostConfig): string {
 
 export const REMOTE_SPEED_TAIL_BODY = String.raw`
 import base64, json, os, re, sys, time
+try: import fcntl
+except ImportError: fcntl = None
 from datetime import datetime
 CFG = json.loads(base64.b64decode(CFG_B64).decode("utf-8"))
 UUID_RE = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', re.I)
@@ -172,8 +174,9 @@ def reconcile_codex(prev, p):
         return ro + p["pending_est"], rt + p["pending_est"]
     prev["est_pending"] += p["est_total"]; return p["est_total"], p["est_total"]
 
-def scan_agy_locks(agy_brain):
+def scan_agy_locks(agy_brain, now=None):
     locks = set()
+    cur_now = time.time() if now is None else now
     pdir = os.path.join(os.path.dirname(os.path.normpath(agy_brain)), "presence")
     try:
         with os.scandir(pdir) as it:
@@ -181,7 +184,25 @@ def scan_agy_locks(agy_brain):
                 try:
                     if e.is_symlink() or not e.is_file(follow_symlinks=False) or not e.name.lower().endswith(".lock"): continue
                     cid = e.name[:-5]
-                    if SAFE_ID_RE.match(cid) and ".." not in cid: locks.add(cid)
+                    if not (SAFE_ID_RE.match(cid) and ".." not in cid): continue
+                    st = e.stat(follow_symlinks=False)
+                    if st.st_size > 4096: continue
+                    if st.st_size == 0:
+                        if fcntl is not None:
+                            flags = os.O_RDWR if os.access(e.path, os.W_OK) else os.O_RDONLY
+                            fd = os.open(e.path, flags)
+                            try:
+                                try:
+                                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                    fcntl.flock(fd, fcntl.LOCK_UN)
+                                    continue
+                                except BlockingIOError:
+                                    pass
+                            finally:
+                                os.close(fd)
+                        elif st.st_mtime < (cur_now - OPEN_TURN_WIN):
+                            continue
+                    locks.add(cid)
                 except OSError: continue
     except OSError: pass
     return locks
@@ -360,7 +381,7 @@ def main():
     ab, pd = os.path.expanduser(CFG.get("agyBrain") or "~/.gemini/antigravity-cli/brain"), os.path.expanduser(CFG.get("paseoDir") or "~/.paseo")
     state = {}; synth_active = {}
     while True:
-        now = time.time(); seen = set(); locks = scan_agy_locks(ab)
+        now = time.time(); seen = set(); locks = scan_agy_locks(ab, now)
         for prov, fp, sid, size, mtime in discover(ch, cl, ab, now - MTIME_WIN, locks):
             seen.add(fp); is_lk = prov == "agy" and sid.startswith("agy:") and sid[4:] in locks
             process_file(state, prov, fp, sid, size, mtime, now, is_lk)

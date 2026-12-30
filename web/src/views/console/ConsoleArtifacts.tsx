@@ -1,5 +1,6 @@
 import { useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  type AcpUsage,
   type AgySwarmSnapshot,
   type AgySwarmUpdateEvent,
   type ApprovalDecision,
@@ -70,6 +71,7 @@ export interface ConsoleArtifactsProps {
   swarmSnapshot?: AgySwarmSnapshot | null;
   swarmEvent?: AgySwarmUpdateEvent | null;
   hostSessions?: readonly SessionSummary[];
+  liveUsage?: AcpUsage | null;
   terminalHandoff:
     | (TerminalDraftHandoff & { hostId: string; sessionId: string })
     | null;
@@ -117,6 +119,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     swarmSnapshot = null,
     swarmEvent = null,
     hostSessions = [],
+    liveUsage = null,
     terminalHandoff,
     onHandoffPasted,
   } = props;
@@ -371,6 +374,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
                 void decideApproval(approval, decision)
               }
               onOpenSession={selectSession}
+              liveUsage={liveUsage}
               onClose={() => setArtifactOpen(false)}
             />
           )}

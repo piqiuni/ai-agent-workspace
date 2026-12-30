@@ -254,9 +254,9 @@
   height: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  flex: 1 1 180px;
-  min-width: 104px;
-  max-width: 200px;
+  flex: 1 1 188px;
+  min-width: 156px;
+  max-width: 224px;
   transition: background-color var(--motion-fast), border-color var(--motion-fast);
 }
 
@@ -265,6 +265,7 @@
 }
 
 .workspace-tab.is-active {
+  min-width: 176px;
   border-color: var(--line);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-selected);

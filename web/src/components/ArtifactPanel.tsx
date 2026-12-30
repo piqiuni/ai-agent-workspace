@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { ChevronRight, FileDiff, X } from 'lucide-react';
 import type {
+  AcpUsage,
   ApprovalDecision,
   ApprovalEvent,
   Host,
@@ -49,6 +50,7 @@ export function ArtifactPanel({
   onDownloadFile,
   onOpenSession,
   onOpenUsage,
+  liveUsage = null,
 }: {
   session: SessionSummary | null;
   structure: TurnView[];
@@ -75,6 +77,7 @@ export function ArtifactPanel({
   onDownloadFile?: (tab: MediaRef) => void;
   onOpenSession?: (hostId: string, sessionId: string) => void;
   onOpenUsage?: () => void;
+  liveUsage?: AcpUsage | null;
 }) {
   const { t } = useT();
 
@@ -176,6 +179,7 @@ export function ArtifactPanel({
             hostId={hostId}
             sessionId={session.id}
             session={session}
+            liveUsage={liveUsage}
             onOpenUsage={onOpenUsage}
           />
         ) : null}

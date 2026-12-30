@@ -130,47 +130,58 @@ export function useSessionIndexWriter({
     sessionId: string,
     next: SessionSummary,
   ) => {
-    updateIndexes((current) => {
+    const applyPatch = (entry: SessionSummary) =>
+      normalizeSessionOwnership({
+        ...entry,
+        title:
+          entry.customTitle ||
+          (!isGenericSessionTitle(next.title) || isGenericSessionTitle(entry.title)
+            ? next.title
+            : entry.title),
+        preview: next.preview,
+        model: next.model,
+        status: next.status,
+        updatedAt:
+          Math.max(
+            normalizeTimestamp(entry.updatedAt) ?? 0,
+            normalizeTimestamp(next.updatedAt) ?? 0,
+          ) || next.updatedAt || entry.updatedAt,
+        externalBusy:
+          next.externalBusy !== undefined ? next.externalBusy : entry.externalBusy,
+        externalActivity:
+          next.externalActivity !== undefined ? next.externalActivity : entry.externalActivity,
+        liveOwner:
+          next.liveOwner !== undefined ? next.liveOwner : entry.liveOwner,
+        ownership:
+          next.ownership !== undefined ? next.ownership : entry.ownership,
+        lastTurnStatus:
+          next.lastTurnStatus ?? entry.lastTurnStatus ?? null,
+        swarmSummary:
+          next.swarmSummary !== undefined
+            ? next.swarmSummary
+            : entry.swarmSummary,
+      });
+    setSessionsByHost((current) => {
       const list = current.get(hostId);
       if (!list?.some((entry) => entry.id === sessionId)) return current;
       const updated = new Map(current);
       updated.set(
         hostId,
-        list.map((entry) =>
-          entry.id === sessionId
-            ? normalizeSessionOwnership({
-                ...entry,
-                title:
-                  entry.customTitle ||
-                  (!isGenericSessionTitle(next.title) || isGenericSessionTitle(entry.title)
-                    ? next.title
-                    : entry.title),
-                preview: next.preview,
-                model: next.model,
-                status: next.status,
-                updatedAt:
-                  Math.max(
-                    normalizeTimestamp(entry.updatedAt) ?? 0,
-                    normalizeTimestamp(next.updatedAt) ?? 0,
-                  ) || next.updatedAt || entry.updatedAt,
-                externalBusy:
-                  next.externalBusy !== undefined ? next.externalBusy : entry.externalBusy,
-                externalActivity:
-                  next.externalActivity !== undefined ? next.externalActivity : entry.externalActivity,
-                liveOwner:
-                  next.liveOwner !== undefined ? next.liveOwner : entry.liveOwner,
-                ownership:
-                  next.ownership !== undefined ? next.ownership : entry.ownership,
-                lastTurnStatus:
-                  next.lastTurnStatus ?? entry.lastTurnStatus ?? null,
-                swarmSummary:
-                  next.swarmSummary !== undefined
-                    ? next.swarmSummary
-                    : entry.swarmSummary,
-              })
-            : entry,
-        ),
+        list.map((entry) => (entry.id === sessionId ? applyPatch(entry) : entry)),
       );
+      return updated;
+    });
+    setKnownSessionsByHost((current) => {
+      const list = current.get(hostId) ?? [];
+      const updated = new Map(current);
+      if (list.some((entry) => entry.id === sessionId)) {
+        updated.set(
+          hostId,
+          list.map((entry) => (entry.id === sessionId ? applyPatch(entry) : entry)),
+        );
+      } else {
+        updated.set(hostId, [...list, normalizeSessionOwnership({ ...next, hostId })]);
+      }
       return updated;
     });
   };

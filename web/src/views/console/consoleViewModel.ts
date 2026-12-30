@@ -22,6 +22,8 @@ export function buildWorkspaceTabItems({
   tabSessionsByHost,
   services,
   selectedSessionId,
+  selectedHostId = null,
+  activeSession = null,
   approvals,
   unread,
   t,
@@ -30,6 +32,8 @@ export function buildWorkspaceTabItems({
   tabSessionsByHost: Map<string, SessionSummary[]>;
   services: ServiceInfo[];
   selectedSessionId: string | null;
+  selectedHostId?: string | null;
+  activeSession?: SessionSummary | null;
   approvals: ApprovalEvent[];
   unread?: ReadonlySet<string>;
   t: Translator['t'];
@@ -49,10 +53,26 @@ export function buildWorkspaceTabItems({
         dormant: view.dormant,
       }];
     }
-    const row =
-      tabSessionsByHost.get(tab.hostId)?.find(
-        (entry) => entry.id === tab.sessionId,
-      ) ?? null;
+    const hostRows = tabSessionsByHost.get(tab.hostId) ?? [];
+    const exactRow = hostRows.find((entry) => entry.id === tab.sessionId) ?? null;
+    const aliasRow =
+      exactRow ??
+      hostRows.find(
+        (entry) =>
+          entry.nativeId === tab.sessionId ||
+          (entry.nativeId ? `agy:${entry.nativeId}` === tab.sessionId : false) ||
+          (entry.nativeId ? `claude:${entry.nativeId}` === tab.sessionId : false),
+      ) ??
+      null;
+    const activeFallback =
+      !aliasRow &&
+      tab.kind === 'agent' &&
+      activeSession &&
+      tab.hostId === selectedHostId &&
+      (activeSession.id === tab.sessionId || activeSession.nativeId === tab.sessionId)
+        ? activeSession
+        : null;
+    const row = aliasRow ?? activeFallback;
     const indexed = row ? normalizeSessionOwnership(row) : null;
     // Suppress ghost agent tabs with no backing session record so the empty
     // start view never displays a phantom "Untitled session •" tab.

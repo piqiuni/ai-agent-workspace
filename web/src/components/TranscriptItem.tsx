@@ -229,7 +229,7 @@ function UserMessage({
   );
 }
 
-function AgentMessage({
+export function AgentMessage({
   item,
   onOpenFile,
   onOpenMedia,
@@ -242,11 +242,16 @@ function AgentMessage({
 }) {
   const { t } = useT();
   const text = item.text ?? '';
+  const trimmedText = text.trim();
   const media = useMemo(() => collectMedia(item), [item]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   useEffect(() => {
     setLightboxIndex(null);
   }, [item.id]);
+  const rawStatus = String(asRecord(item.raw)?.status ?? '').toLowerCase();
+  if (!trimmedText && media.length === 0 && (rawStatus === 'completed' || text.length > 0)) {
+    return null;
+  }
   return (
     <div
       className="item-row item-row--agent"
@@ -259,16 +264,16 @@ function AgentMessage({
           <span>{t('console.item.agentReply')}</span>
         </div>
         <div className="agent-message__content">
-          {text ? (
+          {trimmedText ? (
             <Markdown
               source={text}
               onOpenFile={onOpenFile}
               media={media}
               onOpenMediaIndex={setLightboxIndex}
             />
-          ) : (
+          ) : media.length === 0 ? (
             <span className="muted">{t('console.item.working')}</span>
-          )}
+          ) : null}
           <MediaGallery
             media={media}
             onOpen={onOpenMedia}

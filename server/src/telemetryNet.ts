@@ -32,11 +32,9 @@ interface LocalNetworkCacheEntry {
 }
 
 export const LOCAL_NETWORK_SNAPSHOT_TTL_MS = 10_000;
-const WIN_NET_PROBE_TIMEOUT_MS = 2_400;
-const WIN_NET_ADAPTER_COMMAND =
-  "Get-NetAdapterStatistics | Select-Object Name,ReceivedBytes,SentBytes | ConvertTo-Json -Compress";
-const WIN_NET_LINK_COMMAND =
-  "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object Name,ReceiveLinkSpeed,LinkSpeed | ConvertTo-Json -Compress";
+const WIN_NET_PROBE_TIMEOUT_MS = 5_000;
+const WIN_NET_COMBINED_COMMAND =
+  "[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } | ForEach-Object { $s = $_.GetIPStatistics(); [pscustomobject]@{ Name=$_.Name; ReceivedBytes=$s.BytesReceived; SentBytes=$s.BytesSent; ReceiveLinkSpeed=$_.Speed } } | ConvertTo-Json -Compress";
 
 let localNetCache: LocalNetworkCacheEntry | null = null;
 let localNetInFlight: Promise<HostNetworkTelemetry | null> | null = null;
@@ -254,19 +252,17 @@ export async function sampleLocalNetwork(
   }
 
   if (platform === "win32") {
-    const [linkRes, statRes] = await Promise.all([
-      runner("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_NET_LINK_COMMAND], WIN_NET_PROBE_TIMEOUT_MS),
-      runner("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_NET_ADAPTER_COMMAND], WIN_NET_PROBE_TIMEOUT_MS),
-    ]);
-    const links = linkRes.ok ? parseJsonArray<RawWinNetAdapter>(linkRes.stdout) : [];
-    const stats = statRes.ok ? parseJsonArray<RawWinNetAdapter>(statRes.stdout) : [];
-    const statMap = new Map(stats.map((row) => [String(row.Name ?? ""), row]));
+    const res = await runner(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WIN_NET_COMBINED_COMMAND],
+      WIN_NET_PROBE_TIMEOUT_MS,
+    );
+    const links = res.ok ? parseJsonArray<RawWinNetAdapter>(res.stdout) : [];
     const activeLinks = links
       .map((row) => {
         const name = String(row.Name ?? "").trim();
-        const st = statMap.get(name);
-        const rx = Number(st?.ReceivedBytes ?? 0);
-        const tx = Number(st?.SentBytes ?? 0);
+        const rx = Number(row.ReceivedBytes ?? 0);
+        const tx = Number(row.SentBytes ?? 0);
         return {
           name,
           rx: Number.isFinite(rx) ? rx : 0,

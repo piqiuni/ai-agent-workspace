@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { X } from 'lucide-react';
 import { useT } from '../i18n/store';
 
-export const TAB_MIN_WIDTH_PX = 104;
-export const TAB_MAX_WIDTH_PX = 200;
+export const TAB_MIN_WIDTH_PX = 156;
+export const TAB_MAX_WIDTH_PX = 224;
 export const TAB_GAP_PX = 3;
 export const TAB_OVERFLOW_TRIGGER_WIDTH_PX = 44;
 export const TAB_STRIP_PADDING_X_PX = 12;
@@ -83,6 +83,7 @@ export function useTabStripOverflow<T extends { id: string }>(
   compact: boolean,
 ): { visibleItems: T[]; overflowItems: T[] } {
   const [stripWidth, setStripWidth] = useState(0);
+  const overflowCountRef = useRef(0);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -91,7 +92,13 @@ export function useTabStripOverflow<T extends { id: string }>(
       return;
     }
     const measure = () => {
-      const next = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+      const raw = el.clientWidth || Math.round(el.getBoundingClientRect().width);
+      // When the +n overflow trigger is already mounted next to scrollRef, add
+      // its reserved width back so computeTabOverflowLayout does not subtract it twice.
+      const next =
+        raw > 0 && overflowCountRef.current > 0
+          ? raw + TAB_OVERFLOW_TRIGGER_WIDTH_PX + TAB_GAP_PX
+          : raw;
       setStripWidth((prev) => (prev === next ? prev : next));
     };
     measure();
@@ -101,10 +108,11 @@ export function useTabStripOverflow<T extends { id: string }>(
     }
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (el.parentElement) observer.observe(el.parentElement);
     return () => observer.disconnect();
   }, [compact, scrollRef, items.length]);
 
-  return useMemo(() => {
+  const layout = useMemo(() => {
     if (compact || stripWidth <= 0) {
       return { visibleItems: [...items], overflowItems: [] };
     }
@@ -112,6 +120,9 @@ export function useTabStripOverflow<T extends { id: string }>(
     const { visible, overflow } = partitionTabsWithOverflow(items, activeId, visibleCount);
     return { visibleItems: visible, overflowItems: overflow };
   }, [activeId, compact, items, stripWidth]);
+
+  overflowCountRef.current = layout.overflowItems.length;
+  return layout;
 }
 
 export interface TabOverflowMenuItem {

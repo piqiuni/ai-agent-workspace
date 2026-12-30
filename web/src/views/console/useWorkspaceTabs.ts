@@ -38,6 +38,8 @@ export interface UseWorkspaceTabsOptions {
   sessionsLoaded?: boolean;
   /** `${hostId}:${sessionId}` keys confirmed non-existent via on-demand fetch. */
   confirmedMissingKeys?: ReadonlySet<string>;
+  /** `${hostId}:${sessionId}` keys currently active/open that must not be auto-pruned. */
+  protectedSessionKeys?: ReadonlySet<string>;
   /** Dialogs and command palettes suppress global tab shortcuts. */
   modalOpen?: boolean;
   /** Ctrl+T / Alt+N need an upstream session-creation flow. */
@@ -184,11 +186,18 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       const result = reconcileWorkspaceTabsStore(current, options.sessions, {
         loadedHostIds,
         confirmedMissingKeys: options.confirmedMissingKeys,
+        protectedSessionKeys: options.protectedSessionKeys,
         pruneUnmatchedLoaded: loadedHostIds.size > 0,
       });
       return result.changed ? result.store : current;
     });
-  }, [options.sessionsLoaded, options.sessions, options.hosts, options.confirmedMissingKeys]);
+  }, [
+    options.sessionsLoaded,
+    options.sessions,
+    options.hosts,
+    options.confirmedMissingKeys,
+    options.protectedSessionKeys,
+  ]);
 
   const latestStoreRef = useRef(store);
   latestStoreRef.current = store;

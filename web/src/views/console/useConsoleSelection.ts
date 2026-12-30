@@ -18,6 +18,7 @@ import {
   sessionProviderFor,
 } from '../../lib/sessionStream';
 import { parseTaskWorkspaceKey } from '../../lib/workspaceContextMenu';
+import { parseWorkspaceKey } from '../../lib/workspaceTabs';
 import { sessionKey } from './sessionEvents';
 
 export function inferSessionProvider(sessionId: string): ProviderId {
@@ -118,7 +119,11 @@ export interface ConsoleSelection {
     sourceHostId: string;
     sourceNativeId: string;
   }) => void;
-  handleForkCreated: (hostId: string, created: SessionSummary) => void;
+  handleForkCreated: (
+    hostId: string,
+    created: SessionSummary,
+    explicitWorkspaceKey?: string | null,
+  ) => void;
   handleHandoffComplete: (
     hostId: string,
     result: CrossAgentHandoffResponse,
@@ -248,12 +253,17 @@ export function useConsoleSelection({
       onRetryStream();
     }
     const activeTaskKey = parseTaskWorkspaceKey(activeWorkspaceKey);
+    const activeWsKey = parseWorkspaceKey(activeWorkspaceKey);
+    const activeKeyMatchesHost =
+      activeTaskKey?.hostId === hostId || activeWsKey?.hostId === hostId;
     const workspaceKey =
       explicitWorkspaceKey ||
       (activeTaskKey?.hostId === hostId ? activeWorkspaceKey : undefined) ||
       (indexed
         ? resolveWorkspaceKey?.(hostId, indexed)
-        : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, null));
+        : activeKeyMatchesHost
+          ? activeWorkspaceKey
+          : resolveWorkspaceKey?.(hostId, null));
     openAgent(hostId, sessionId, workspaceKey);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
@@ -278,7 +288,11 @@ export function useConsoleSelection({
     selectSession(source.sourceHostId, sessionId);
   };
 
-  const handleForkCreated = (hostId: string, created: SessionSummary) => {
+  const handleForkCreated = (
+    hostId: string,
+    created: SessionSummary,
+    explicitWorkspaceKey?: string | null,
+  ) => {
     const resolvedProvider = sessionProviderFor(created.id, created);
     const indexed: SessionSummary = {
       ...created,
@@ -295,11 +309,19 @@ export function useConsoleSelection({
     setArtifactOpen(false);
     setSessionsByHost((current) => upsertSessionInHostMap(current, hostId, indexed));
     setKnownSessionsByHost?.((current) => upsertSessionInHostMap(current, hostId, indexed));
-    openAgent(
-      hostId,
-      indexed.id,
-      resolveWorkspaceKey ? resolveWorkspaceKey(hostId, indexed) : undefined,
-    );
+    const explicitTaskKey = parseTaskWorkspaceKey(explicitWorkspaceKey);
+    const explicitWsKey = parseWorkspaceKey(explicitWorkspaceKey);
+    const explicitMatchesHost =
+      explicitTaskKey?.hostId === hostId || explicitWsKey?.hostId === hostId;
+    const targetWorkspaceKey =
+      explicitTaskKey?.hostId === hostId
+        ? explicitWorkspaceKey
+        : !indexed.cwd && explicitMatchesHost
+          ? explicitWorkspaceKey
+          : resolveWorkspaceKey
+            ? resolveWorkspaceKey(hostId, indexed)
+            : undefined;
+    openAgent(hostId, indexed.id, targetWorkspaceKey);
     markIndexedSessionRead(hostId, indexed);
   };
 

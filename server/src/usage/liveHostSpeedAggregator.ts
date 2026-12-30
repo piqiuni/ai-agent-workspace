@@ -235,14 +235,26 @@ function readTailLines(filePath: string, start: number, end: number): string[] {
 const expandHome = (rawPath: string): string =>
   rawPath === "~" ? os.homedir() : rawPath.startsWith("~/") || rawPath.startsWith("~\\") ? path.join(os.homedir(), rawPath.slice(2)) : rawPath;
 
-function scanLocalAgyPresenceLocks(agyBrain: string, presenceOverride?: string): Set<string> {
+function scanLocalAgyPresenceLocks(
+  agyBrain: string,
+  presenceOverride?: string,
+  nowMs = Date.now(),
+): Set<string> {
   const locks = new Set<string>();
   const dir = presenceOverride ?? path.join(path.dirname(path.resolve(agyBrain)), "presence");
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.toLowerCase().endsWith(".lock")) continue;
       const cid = entry.name.slice(0, -5);
-      if (SAFE_LOCK_ID_RE.test(cid) && !cid.includes("..")) locks.add(cid);
+      if (!SAFE_LOCK_ID_RE.test(cid) || cid.includes("..")) continue;
+      try {
+        const st = fs.lstatSync(path.join(dir, entry.name));
+        if (st.isSymbolicLink() || !st.isFile()) continue;
+        // 0-byte orphaned presence/*.lock files linger after AGY exits; only treat them as active if recently touched.
+        if (st.size === 0 && st.mtimeMs < nowMs - OPEN_TURN_ACTIVE_MS) continue;
+        if (st.size > 4096) continue;
+        locks.add(cid);
+      } catch { continue; }
     }
   } catch { /* absent */ }
   return locks;
@@ -522,7 +534,7 @@ export function createLiveHostSpeedAggregator(deps: LiveHostSpeedAggregatorDeps 
 
   const pollLocalHost = (userId: string, host: HostRow, now: number, seenKeys: Set<string>): void => {
     const agyBrain = deps.agyBrainDir ?? resolveLocalAgyBrainDir();
-    const lockedConvs = scanLocalAgyPresenceLocks(agyBrain, deps.agyPresenceDir);
+    const lockedConvs = scanLocalAgyPresenceLocks(agyBrain, deps.agyPresenceDir, now);
     const activeAgyFromFiles = new Set<string>();
     const hostKey = `${userId}:${host.id}`;
     const lastDiscoveredAt = lastDiscoveryByHost.get(hostKey);

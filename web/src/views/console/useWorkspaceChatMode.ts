@@ -39,6 +39,7 @@ export interface UseWorkspaceChatModeOptions {
   sessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>;
   sessionsLoaded?: boolean;
   confirmedMissingKeys?: ReadonlySet<string>;
+  protectedSessionKeys?: ReadonlySet<string>;
   hostNodes: readonly PaseoHostNode[];
   taskWorkspaces?: readonly TaskWorkspace[];
   workspaceTabs: WorkspaceTabsController;
@@ -175,6 +176,7 @@ export function useWorkspaceChatMode({
   sessionsByHost,
   sessionsLoaded = false,
   confirmedMissingKeys,
+  protectedSessionKeys,
   hostNodes,
   taskWorkspaces = [],
   workspaceTabs,
@@ -227,13 +229,14 @@ export function useWorkspaceChatMode({
       const reconciled = reconcileWorkspaceModeStore(current, sessionsByHost, {
         loadedHostIds,
         confirmedMissingKeys,
+        protectedSessionKeys,
         pruneUnmatchedLoaded: loadedHostIds.size > 0,
       });
       if (!reconciled.changed) return current;
       storeRef.current = reconciled.store;
       return reconciled.store;
     });
-  }, [sessionsLoaded, sessionsByHost, hosts, confirmedMissingKeys]);
+  }, [sessionsLoaded, sessionsByHost, hosts, confirmedMissingKeys, protectedSessionKeys]);
 
   const syncBucketToWorkspaceTabs = useCallback(
     (node: PaseoWorkspaceNode, nextStore: WorkspaceModeTabsStore) => {
