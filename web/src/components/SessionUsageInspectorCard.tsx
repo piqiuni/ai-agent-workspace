@@ -108,7 +108,22 @@ export function SessionUsageInspectorCard({
   const liveInput = liveUsage?.inputTokens ?? liveUsage?.lastInputTokens ?? 0;
   const liveCached = liveUsage?.cachedInputTokens ?? liveUsage?.lastCachedInputTokens ?? 0;
   const liveOutput = liveUsage?.outputTokens ?? liveUsage?.lastOutputTokens ?? 0;
-  const liveTotal = liveInput + liveCached + liveOutput;
+  const providerId = session?.provider ?? 'codex';
+  const isAdditiveProvider = providerId === 'agy' || providerId === 'claude-code';
+  const liveTotal = isAdditiveProvider
+    ? liveInput + liveCached + liveOutput
+    : liveInput + liveOutput;
+  const liveCacheDenom = isAdditiveProvider ? liveInput + liveCached : liveInput;
+  const liveCacheHitRate =
+    liveUsage?.cacheHitRate !== undefined &&
+    liveUsage.cacheHitRate !== null &&
+    Number.isFinite(liveUsage.cacheHitRate)
+      ? liveUsage.cacheHitRate > 1
+        ? liveUsage.cacheHitRate / 100
+        : liveUsage.cacheHitRate
+      : liveCacheDenom > 0
+        ? Math.min(1, Math.max(0, liveCached / liveCacheDenom))
+        : null;
   const hasLiveUsage = Boolean(liveUsage && (liveTotal > 0 || (liveUsage.used ?? 0) > 0));
   const effectiveDetail: UsageSessionDetailResponse | null = detail ?? (
     hasLiveUsage && liveUsage
@@ -116,7 +131,7 @@ export function SessionUsageInspectorCard({
           session: {
             hostId,
             hostName: '',
-            provider: session?.provider ?? 'codex',
+            provider: providerId,
             sessionId,
             title: session?.title ?? '',
             workspaceLabel: null,
@@ -129,9 +144,7 @@ export function SessionUsageInspectorCard({
             outputTokens: liveOutput,
             reasoningTokens: 0,
             totalTokens: liveTotal,
-            cacheHitRate:
-              liveUsage.cacheHitRate ??
-              (liveInput + liveCached > 0 ? liveCached / (liveInput + liveCached) : null),
+            cacheHitRate: liveCacheHitRate,
             nativeCostUsd: liveUsage.cost?.amount ?? null,
             estimatedCostUsd: null,
             displayCostUsd: liveUsage.cost?.amount ?? null,

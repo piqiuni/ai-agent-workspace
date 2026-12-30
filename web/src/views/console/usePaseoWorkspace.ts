@@ -352,6 +352,12 @@ export function usePaseoWorkspace({
     [],
   );
 
+  const findArchivedSession = useCallback(
+    (hostId: string, sessionId: string): SessionSummary | null =>
+      archivedByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null,
+    [archivedByHost],
+  );
+
   const selectWorkspace = useCallback(
     (node: PaseoWorkspaceNode) => {
       if (node.workspaceId) {
@@ -472,6 +478,7 @@ export function usePaseoWorkspace({
     openSessionKeys,
     historyMenuProps,
     loadArchivedSessions,
+    findArchivedSession,
     syncArchivedCache,
     selectWorkspace,
     manageWorkspace,
