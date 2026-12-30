@@ -479,6 +479,43 @@ fn http_fixture_distinguishes_success_and_session_expiry() {
 }
 
 #[test]
+fn optional_cookie_client_omits_cookie_header_for_local_owner_mode() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut req_buf = [0u8; 4096];
+        let n = stream.read(&mut req_buf).unwrap();
+        let raw_req = String::from_utf8_lossy(&req_buf[..n]).to_string();
+        let body = "{\"hosts\":[]}";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = tx.send(raw_req);
+    });
+    let mut client = KeepAliveClient::new();
+    assert!(matches!(
+        client.get_json_with_optional_cookie(address, "/api/hosts", None),
+        JsonRead::Ok(value) if value["hosts"].is_array()
+    ));
+    let captured = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        !captured.to_ascii_lowercase().contains("\ncookie:"),
+        "expected no Cookie header when cookie is None, got: {captured}"
+    );
+
+    let (address, done) = serve_once("HTTP/1.1 401 Unauthorized", "{}");
+    assert!(matches!(
+        client.get_json_with_optional_cookie(address, "/api/hosts", None),
+        JsonRead::Unauthorized
+    ));
+    wait_for_server(done);
+}
+
+#[test]
 fn http_fixture_treats_other_failures_as_transient() {
     let (address, done) = serve_once("HTTP/1.1 500 Internal Server Error", "{}");
     assert!(matches!(

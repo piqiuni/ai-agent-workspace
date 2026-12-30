@@ -3,6 +3,9 @@ export const account = {
   'account.profile.heading': '账号资料',
   'account.profile.roleAdmin': '管理员',
   'account.profile.roleMember': '成员',
+  'account.profile.localModeBadge': '本地免登录',
+  'account.profile.localModeNote':
+    '当前为本机桌面存储模式，无需本地登录或密码；下方的 GitHub 与 Relay 登录仅用于跨设备同步与远程接入。',
   'account.profile.userId': '用户 ID',
   'account.profile.passwordHeading': '修改密码',
   'account.profile.passwordHint': '定期更换本地登录密码，长度至少 8 位。',

@@ -93,6 +93,15 @@ impl KeepAliveClient {
     }
 
     pub(super) fn get_json(&mut self, address: SocketAddr, path: &str, cookie: &str) -> JsonRead {
+        self.get_json_with_optional_cookie(address, path, Some(cookie))
+    }
+
+    pub(super) fn get_json_with_optional_cookie(
+        &mut self,
+        address: SocketAddr,
+        path: &str,
+        cookie: Option<&str>,
+    ) -> JsonRead {
         if self.address != Some(address) {
             self.stream = None;
             self.address = Some(address);
@@ -112,7 +121,12 @@ impl KeepAliveClient {
         }
     }
 
-    fn send_once(&mut self, address: SocketAddr, path: &str, cookie: &str) -> Result<JsonRead, ()> {
+    fn send_once(
+        &mut self,
+        address: SocketAddr,
+        path: &str,
+        cookie: Option<&str>,
+    ) -> Result<JsonRead, ()> {
         if self.stream.is_none() {
             let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| ())?;
             let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
@@ -121,12 +135,15 @@ impl KeepAliveClient {
             self.stream = Some(stream);
         }
         let stream = self.stream.as_mut().ok_or(())?;
+        let cookie_header = match cookie {
+            Some(value) if !value.is_empty() => format!("Cookie: {SESSION_COOKIE}={value}\r\n"),
+            _ => String::new(),
+        };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: application/json\r\nCookie: {cookie_name}={cookie}\r\nConnection: keep-alive\r\n\r\n",
+            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: application/json\r\n{cookie_header}Connection: keep-alive\r\n\r\n",
             host = address.ip(),
             port = address.port(),
-            cookie_name = SESSION_COOKIE,
-            cookie = cookie,
+            cookie_header = cookie_header,
         );
         if stream.write_all(request.as_bytes()).is_err() {
             self.stream = None;

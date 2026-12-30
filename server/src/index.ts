@@ -33,7 +33,7 @@ import {
   decodeAgentGzFrame,
   logTransportDiagnostic,
 } from "./transportLimits.js";
-import { currentUser, requireAdmin, requireUser } from "./auth.js";
+import { currentUser, maybeRefreshSessionCookie, requireAdmin, requireUser } from "./auth.js";
 import {
   agentSessionByToken,
   dropAgentSocket,
@@ -143,9 +143,11 @@ import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
 import { csrfProtection } from "./csrf.js";
 import { securityHeaders } from "./securityHeaders.js";
+import { isLocalOwnerMode, localBrowserBoundaryMiddleware } from "./localOwner.js";
 import { productVersion } from "./productVersion.js";
 import {
   db,
+  ensureLocalOwnerUser,
   recoverAbandonedDelegationReviewControllers,
   recoverAbandonedDelegationRuntimeRuns,
   recoverAbandonedTurnActivity,
@@ -334,6 +336,7 @@ app.use((req: Request, _res: Response, next) => {
 });
 
 app.use(apiErrorContract);
+app.use("/api", localBrowserBoundaryMiddleware());
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, product: "ai-agent-workspace", version: PRODUCT_VERSION });
@@ -341,11 +344,9 @@ app.get("/api/health", (_req: Request, res: Response) => {
 
 app.get("/api/me", (req: Request, res: Response) => {
   const user = currentUser(req);
-  if (!user) {
-    res.status(401).json({ error: "unauthenticated" });
-    return;
-  }
-  res.json({ user: { id: user.id, username: user.username, role: user.role } });
+  if (!user) { res.status(401).json({ error: "unauthenticated" }); return; }
+  maybeRefreshSessionCookie(req, res);
+  res.json({ user: { id: user.id, username: user.username, role: user.role }, authMode: isLocalOwnerMode() ? "local-owner" : "session" });
 });
 
 app.use((req, res, next) => {
@@ -602,6 +603,7 @@ app.get(/^\/(?!api\/).*/, (_req: Request, res: Response) => {
 });
 
 bootstrapAdmin();
+if (isLocalOwnerMode()) ensureLocalOwnerUser();
 
 const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);

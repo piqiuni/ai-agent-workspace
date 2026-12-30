@@ -85,7 +85,7 @@ export default function App() {
     const timeoutMs = secondaryWindow ? SECONDARY_BOOT_TIMEOUT_MS : 10_000;
     try {
       const result = await api.me({ timeoutMs });
-      adoptUser(result.user);
+      adoptUser({ ...result.user, authMode: result.authMode });
       setSetupRequired(false);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {

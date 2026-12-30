@@ -303,6 +303,32 @@ test('AccountPanel keeps GitHub OAuth config collapsed by default for admins and
   assert.doesNotMatch(memberHtml, /data-testid="github-auth-config-form"/);
 });
 
+test('AccountPanel hides local sign-out and password form in local-owner mode while keeping GitHub/Relay card', () => {
+  setLocale('en-US');
+  configureDesktopBridge(createBrowserDesktopBridge());
+  const localSnapshot = {
+    ...sampleSnapshot(),
+    user: { id: 'local-owner-1', username: 'local', role: 'admin', authMode: 'local-owner' as const },
+  } as SettingsPanelSnapshot;
+  const html = renderToStaticMarkup(
+    createElement(AccountPanel, {
+      snapshot: localSnapshot,
+      actions: { signOut: () => {}, revokeDevice: () => {} } as unknown as SettingsPanelActions,
+      initialGitHubStatus: {
+        configured: false,
+        deviceFlowEnabled: false,
+        oauthFlowEnabled: false,
+      },
+    }),
+  );
+  assert.match(html, /data-testid="account-local-mode-badge"/);
+  assert.match(html, /data-testid="account-local-mode-note"/);
+  assert.doesNotMatch(html, /account-password-form/);
+  assert.doesNotMatch(html, />Sign out<\/button>/);
+  assert.doesNotMatch(html, /lucide-log-out/);
+  assert.match(html, /GitHub Sign-in &amp; Account Link/);
+});
+
 test('account-github stylesheet contains zero literal colors', () => {
   const css = loadCss('components/42-account-github.css');
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i);
