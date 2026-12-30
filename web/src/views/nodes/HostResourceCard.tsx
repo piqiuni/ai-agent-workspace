@@ -53,14 +53,16 @@ import {
   resolveProbeLineState,
 } from './hostResourceStatus';
 import { humanizeTelemetryFailure } from './telemetryError';
+import { startVisibilityInterval } from '../../lib/visibilityInterval';
 
 function useElapsedSeconds(startedAt: number | null | undefined): number | null {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
     if (!startedAt) return undefined;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
+    return startVisibilityInterval(() => setNow(Date.now()), 1_000, {
+      pauseOnBlur: true,
+      immediate: true,
+    });
   }, [startedAt]);
   if (!startedAt) return null;
   return Math.max(0, Math.floor((now - startedAt) / 1_000));

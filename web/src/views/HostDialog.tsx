@@ -34,6 +34,7 @@ import {
 } from '../lib/sshConfigImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 import '../i18n/settingsCatalogs';
 import { KINDS, messageOf, shouldApplyTelemetryResponse } from './hostDialog/constants';
 import {
@@ -318,11 +319,11 @@ export function HostDialog({
 
   useEffect(() => {
     if (!telemetry || !savedHost || savedHost.enabled === false) return undefined;
-    const interval = window.setInterval(() => {
+    const stop = startVisibilityInterval(() => {
       void readTelemetry({ interactive: false });
-    }, 15_000);
+    }, 15_000, { pauseOnBlur: true, immediate: false });
     return () => {
-      window.clearInterval(interval);
+      stop();
       telemetryRequestRef.current += 1;
     };
   }, [savedHost?.id, savedHost?.enabled, telemetry]);

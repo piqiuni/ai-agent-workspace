@@ -43,6 +43,8 @@ import {
   type UsageSyncDeps,
 } from "../usage/sync.js";
 import { UsageApiError } from "../usage/types.js";
+import { createSwrReadCache } from "../readCache.js";
+import { trackSseStream } from "../runtimeMetrics.js";
 import { responseAbortSignal } from "../httpAbort.js";
 
 /**
@@ -151,6 +153,13 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
   const router = express.Router();
   const clock = deps.now ?? Date.now;
   const inFlightPricingByUser = new Map<string, Promise<Record<string, unknown>>>();
+  const usageReadCache = createSwrReadCache<unknown>({
+    id: "usageRead",
+    maxEntries: 128,
+    freshTtlMs: 8_000,
+    staleTtlMs: 60_000,
+    now: clock,
+  });
 
   router.get("/speed", requireUser, (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
@@ -167,6 +176,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     res.flushHeaders?.();
 
     const user = (req as AuthenticatedRequest).user!;
+    const releaseSse = trackSseStream();
     const releaseAggregator = deps.now ? () => undefined : acquireSpeedAggregatorStream(user.id);
     let closed = false;
     let pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -212,6 +222,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       clearInterval(keepalive);
       unsubscribe();
       releaseAggregator();
+      releaseSse();
       if (!res.writableEnded) res.end();
     });
   });
@@ -226,10 +237,12 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const provider = parseOptionalProvider(req.query.provider);
       const model = parseOptionalFilterText(req.query.model);
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
-      const overview = await buildUsageOverviewAsync(
-        user.id,
-        { range, hostId, provider, model, timezone },
-        clock(),
+      const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+      const key = `${user.id}:overview:${range}:${hostId ?? ""}:${provider ?? ""}:${model ?? ""}:${timezone.offsetMinutes}:${timezone.tzName ?? ""}`;
+      const overview = await usageReadCache.read(
+        key,
+        () => buildUsageOverviewAsync(user.id, { range, hostId, provider, model, timezone }, clock()),
+        { bypass },
       );
       res.json(overview);
     } catch (error) {
@@ -244,7 +257,15 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       await settlePendingUsageNotifications(user.id);
       const range = parseUsageRange(req.query.range);
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
-      res.json(buildUsageHosts(user.id, range, clock(), timezone));
+      const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+      const key = `${user.id}:hosts:${range}:${timezone.offsetMinutes}:${timezone.tzName ?? ""}`;
+      res.json(
+        await usageReadCache.read(
+          key,
+          async () => buildUsageHosts(user.id, range, clock(), timezone),
+          { bypass },
+        ),
+      );
     } catch (error) {
       sendError(res, error, "Unable to load host usage breakdown");
     }
@@ -265,10 +286,17 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const limit = parseBoundedIntQuery(req.query.limit, 50, 1, 200, "limit");
       const offset = parseBoundedIntQuery(req.query.offset, 0, 0, 100_000, "offset");
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
-      const result = buildUsageSessions(
-        user.id,
-        { range, hostId, provider, model, q, sort, sortDir, limit, offset, timezone },
-        clock(),
+      const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+      const key = `${user.id}:sessions:${range}:${hostId ?? ""}:${provider ?? ""}:${model ?? ""}:${q ?? ""}:${sort}:${sortDir}:${limit}:${offset}:${timezone.offsetMinutes}:${timezone.tzName ?? ""}`;
+      const result = await usageReadCache.read(
+        key,
+        async () =>
+          buildUsageSessions(
+            user.id,
+            { range, hostId, provider, model, q, sort, sortDir, limit, offset, timezone },
+            clock(),
+          ),
+        { bypass },
       );
       res.json(result);
     } catch (error) {
@@ -318,6 +346,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
         { ...parsed, signal },
         syncDeps,
       );
+      usageReadCache.invalidatePrefix(`${user.id}:`);
       res.json(result);
     } catch (error) {
       sendError(res, error, "Unable to synchronize usage data");
@@ -352,6 +381,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     }
     try {
       const saved = saveUsageSettingsAndRecalculate(user.id, validated.settings, clock());
+      usageReadCache.invalidatePrefix(`${user.id}:`);
       const { meta: remotePricing } = getRemotePricingCache(user.id, saved.settings.remotePricingUrl);
       res.json({
         settings: saved.settings,
@@ -415,6 +445,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
 
         const remotePricing = saveRemotePricingCache(user.id, fetched.sourceUrl, fetched.prices, now);
         const recalculatedSessions = recalculateUsageLedgerForUser(user.id, now);
+        usageReadCache.invalidatePrefix(`${user.id}:`);
         return {
           refreshed: true,
           fallbackUsed: false,

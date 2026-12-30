@@ -64,6 +64,12 @@ export function inferClaudeContextWindow(model: string | null | undefined): numb
  * `message.id` (or `requestId`). Deduplicating by `message.id` -> `requestId`
  * -> line index ensures only the final snapshot per assistant message is summed.
  */
+function positiveIntOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : null;
+}
+
 export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSummary {
   const byMessageKey = new Map<string, ClaudeMessageUsageEntry>();
   let model: string | null = null;
@@ -73,6 +79,8 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
   let startedAt: number | null = null;
   let lastActivityAt: number | null = null;
   let userTurns = 0;
+  let explicitContextWindow: number | null = null;
+  let autoCompactWindow: number | null = null;
 
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
@@ -89,6 +97,22 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
 
     const entryCwd = nonEmptyString(entry.cwd);
     if (entryCwd) cwd = entryCwd;
+
+    const entryWin = positiveIntOrNull(entry.model_context_window ?? entry.contextWindow ?? entry.context_window);
+    if (entryWin !== null) explicitContextWindow = entryWin;
+    const entryCompact = positiveIntOrNull(entry.autoCompactWindow ?? entry.auto_compact_window);
+    if (entryCompact !== null) autoCompactWindow = entryCompact;
+    const modelUsageMap = recordOf(entry.modelUsage ?? entry.model_usage);
+    if (modelUsageMap) {
+      for (const slice of Object.values(modelUsageMap)) {
+        const rec = recordOf(slice);
+        if (!rec) continue;
+        const win = positiveIntOrNull(rec.contextWindow ?? rec.context_window ?? rec.model_context_window);
+        if (win !== null) explicitContextWindow = win;
+        const compact = positiveIntOrNull(rec.autoCompactWindow ?? rec.auto_compact_window);
+        if (compact !== null) autoCompactWindow = compact;
+      }
+    }
 
     for (const candidate of [entry.customTitle, entry.slug, entry.title, entry.summary]) {
       const candidateStr = nonEmptyString(candidate);
@@ -123,6 +147,10 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
 
     const rawUsage = recordOf(message?.usage ?? entry.usage);
     if (!rawUsage) continue;
+    const usageWin = positiveIntOrNull(rawUsage.model_context_window ?? rawUsage.contextWindow ?? rawUsage.context_window);
+    if (usageWin !== null) explicitContextWindow = usageWin;
+    const usageCompact = positiveIntOrNull(rawUsage.autoCompactWindow ?? rawUsage.auto_compact_window);
+    if (usageCompact !== null) autoCompactWindow = usageCompact;
 
     const inputTokens = nonNegativeInt(rawUsage.input_tokens);
     const cacheWriteTokens = nonNegativeInt(rawUsage.cache_creation_input_tokens);
@@ -211,7 +239,8 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
     ? {
         used: latestContextUsed,
         peakUsed,
-        size: inferClaudeContextWindow(model),
+        size: explicitContextWindow ?? inferClaudeContextWindow(model),
+        ...(autoCompactWindow !== null ? { autoCompactWindow } : {}),
         totalTokens,
         steps: 0,
         sampledAt: latestSampledAt ?? lastActivityAt,

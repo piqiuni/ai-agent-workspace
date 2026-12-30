@@ -58,12 +58,14 @@ export function rememberSession(key: string, entry: SessionCacheEntry): void {
   sessionCache.delete(key);
   sessionCache.set(key, entry);
   while (sessionCache.size > MAX_SESSION_CACHE_ENTRIES) {
-    const oldest = [...sessionCache.entries()].sort(
-      (left, right) => left[1].at - right[1].at,
-    )[0];
-    if (!oldest) break;
-    sessionCache.delete(oldest[0]);
+    const oldestKey = sessionCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    sessionCache.delete(oldestKey);
   }
+}
+
+export function invalidateSessionCache(hostId: string, threadId: string): boolean {
+  return sessionCache.delete(`${hostId}:${threadId}`);
 }
 
 export function cachedSession(hostId: string, threadId: string): SessionReadResult | null {

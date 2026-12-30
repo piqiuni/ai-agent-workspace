@@ -3,7 +3,15 @@ import { initializeSchema } from "./db/schema.js";
 
 initializeSchema(db);
 
-export { db } from "./db/core.js";
+export {
+  db,
+  ensureIncrementalAutoVacuum,
+  hubDbPath,
+  pruneBoundedOperationalTables,
+  readDbStorageStats,
+  runIncrementalVacuum,
+  type DbStorageStats,
+} from "./db/core.js";
 export {
   type HostConfig,
   type HostRow,

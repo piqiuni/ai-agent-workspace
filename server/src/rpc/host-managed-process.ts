@@ -10,6 +10,7 @@ import {
   sshFailureMessage,
   type SshFailureKind,
 } from "../sshFailure.js";
+import { terminateProcessTree } from "../providers/processTree.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
 import type { Transport, WebSocketTransport } from "./transport.js";
@@ -110,6 +111,7 @@ export class HostManagedProcessManager {
     ], {
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
+      ...(process.platform !== "win32" ? { detached: true } : {}),
       env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
     });
     this.trackManagedChild(child);
@@ -249,7 +251,7 @@ export class HostManagedProcessManager {
       for (const child of [...children].reverse()) {
         if (child.exitCode !== null) continue;
         try {
-          child.kill();
+          terminateProcessTree(child);
         } catch (error) {
           /* best-effort process cleanup */
           logManagedDiagnostic(`managed_child_kill_failed code=${managedDiagnosticCode(error)}`);

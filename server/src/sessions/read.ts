@@ -274,6 +274,30 @@ export function findLocalRolloutPath(
   return rememberMiss();
 }
 
+const NON_ROLLOUT_IDLE_CACHE_TTL_MS = 30_000;
+const NON_ROLLOUT_VERSION_RE = /^(?:timeline|turns|empty):/;
+
+export function computeNonRolloutVersion(
+  source: string,
+  session: Pick<SessionSummary, "updatedAt" | "status">,
+  turns: readonly TranscriptTurn[],
+): string {
+  const lastTurn = turns.at(-1);
+  const lastItem = lastTurn?.items.at(-1);
+  const lastItemLen = typeof lastItem?.text === "string" ? lastItem.text.length : 0;
+  return [
+    source,
+    session.updatedAt ?? 0,
+    session.status,
+    turns.length,
+    lastTurn?.id ?? "",
+    lastTurn?.status ?? "",
+    lastTurn?.items.length ?? 0,
+    lastItem?.id ?? "",
+    lastItemLen,
+  ].join(":");
+}
+
 export async function readSession(
   connection: HostConnection,
   hostId: string,
@@ -284,6 +308,7 @@ export async function readSession(
     timelineLimit?: number;
     fresh?: boolean;
     quiet?: boolean;
+    nonRolloutCacheTtlMs?: number;
     session?: SessionSummary | null;
     signal?: AbortSignal;
   } = {},
@@ -292,10 +317,17 @@ export async function readSession(
   const limit = Math.min(Math.max(Number(options.turns || 80), 1), 500);
   const cacheKey = `${hostId}:${threadId}`;
   const cached = getSessionCacheEntry(cacheKey);
+  const cacheTtlMs = !options.live
+    ? 60_000
+    : cached?.value.session.status === "running"
+      ? 2_500
+      : cached?.version && NON_ROLLOUT_VERSION_RE.test(cached.version)
+        ? (options.nonRolloutCacheTtlMs ?? NON_ROLLOUT_IDLE_CACHE_TTL_MS)
+        : 2_500;
   if (
     !options.fresh &&
     cached &&
-    Date.now() - cached.at < (options.live ? 2500 : 60_000) &&
+    Date.now() - cached.at < cacheTtlMs &&
     (!cached.value.hasOlder || cached.value.turns.length >= limit)
   ) {
     options.signal?.throwIfAborted();
@@ -550,8 +582,9 @@ async function readSessionUncached(
 
   const newest = mapped.at(-1);
   if (newest && /inprogress|running|active/i.test(newest.status)) session.status = "running";
-  // Timeline has no rollout revision; SSE must fall back to signature dedupe.
-  if (source !== "rollout") version = undefined;
+  if (source !== "rollout") {
+    version = computeNonRolloutVersion(source, session, mapped);
+  }
 
   // rolloutCache logs only an actual parse; a cached or quiet unchanged poll stays silent unless slow.
   const elapsedMs = Date.now() - startedAt;

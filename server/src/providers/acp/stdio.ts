@@ -3,6 +3,7 @@ import { resolveActiveAgyRelayEnv } from "../../accounts/relayStations.js";
 import { quote, sshArgs } from "../../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
 import { prepareWindowsSpawn } from "../windowsShim.js";
+import { terminateProcessTree } from "../processTree.js";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_LINE_BYTES,
@@ -58,6 +59,7 @@ export class AcpStdioClient {
           stdio: ["pipe", "pipe", "pipe"],
           shell: spawnSpec.shell,
           windowsHide: true,
+          ...(process.platform !== "win32" ? { detached: true } : {}),
         },
       );
     }
@@ -152,7 +154,7 @@ export class AcpStdioClient {
       /* stdin may already be gone */
     }
     try {
-      this.child.kill();
+      terminateProcessTree(this.child);
     } catch {
       /* best-effort process cleanup */
     }
@@ -281,7 +283,7 @@ export class AcpStdioClient {
     this.settleResponseWrites(false);
     this.rejectPending(error);
     try {
-      this.child.kill();
+      terminateProcessTree(this.child);
     } catch {
       /* the child may already have exited */
     }

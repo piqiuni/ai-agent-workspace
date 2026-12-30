@@ -34,6 +34,19 @@ export {
   loadAcpSession,
 } from "./acp/loadSession.js";
 export {
+  acpPoolStats,
+  DEFAULT_ACP_EMPTY_IDLE_RELEASE_MS,
+  DEFAULT_ACP_MAX_SESSIONS_GLOBAL,
+  DEFAULT_ACP_MAX_SESSIONS_PER_HOST,
+  getAcpPoolLimits,
+  getDefaultAcpEmptyIdleReleaseMs,
+  reapIdleAcpSessions,
+  resetAcpPoolLimits,
+  setAcpPoolLimits,
+  setDefaultAcpEmptyIdleReleaseMs,
+  type AcpPoolStats,
+} from "./acp/pool.js";
+export {
   cancelAcpPrompt,
   closeAcpSession,
   closeAllAcpSessions,
@@ -42,6 +55,7 @@ export {
   getDefaultAcpIdleReleaseMs,
   forkAcpSession,
   releaseIdleAcpSession,
+  scheduleIdleRelease,
   setAcpConfigOption,
   setDefaultAcpIdleReleaseMs,
   startAcpPrompt,

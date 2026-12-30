@@ -7,7 +7,19 @@ import { isPathWithinRoot, readBoundedFile, resolveHomeDir } from "./mcpSkills/f
 import { listMcpServers } from "./mcpSkills/mcpConfig.js";
 import { listSkills, parseSkillFrontmatter } from "./mcpSkills/skillsManager.js";
 import { acpSessionFor } from "./providers/acp.js";
+import { createSwrReadCache } from "./readCache.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-remote-exec.js";
+
+const slashDiscoveryCache = createSwrReadCache<{
+  skills: DiscoveredSkillEntry[];
+  mcpServers: DiscoveredMcpEntry[];
+  warnings: string[];
+}>({
+  id: "slashDiscovery",
+  maxEntries: 64,
+  freshTtlMs: 20_000,
+  staleTtlMs: 120_000,
+});
 
 export type SlashCommandSource = "builtin" | "acp" | "skill" | "mcp";
 
@@ -480,12 +492,15 @@ export async function collectHostSlashCommands(
   const { userId, host, provider, sessionId, runRemoteFn } = options;
   const cwd = options.cwd?.trim() || null;
 
-  const discovery =
+  const loadDiscovery = async () =>
     host.config.kind === "local"
       ? collectLocalDiscovery(userId, cwd)
       : host.config.kind === "ssh"
         ? await collectRemoteSshDiscovery(host.config, cwd, runRemoteFn ?? runRemoteAsync)
         : { skills: [], mcpServers: [], warnings: [] };
+  const discovery = runRemoteFn
+    ? await loadDiscovery()
+    : await slashDiscoveryCache.read(`${userId}:${host.id}:${cwd ?? ""}`, loadDiscovery);
 
   const commands: SlashCommandItem[] = [];
   const seen = new Set<string>();

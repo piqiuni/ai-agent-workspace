@@ -174,3 +174,22 @@ test('ArtifactPanel keeps collapsed file diff lines unmounted until toggled open
   assert.equal(html.includes('diff-block'), false);
   assert.equal(html.includes('diff-line'), false);
 });
+
+test('web/src/styles contains zero active backdrop-filter: blur declarations', () => {
+  const stylesDir = path.join(webRoot, 'src/styles');
+  const offenders: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.css')) {
+        const css = fs.readFileSync(full, 'utf8');
+        if (/(?:-webkit-)?backdrop-filter\s*:\s*blur\(/i.test(css)) {
+          offenders.push(path.relative(webRoot, full));
+        }
+      }
+    }
+  };
+  walk(stylesDir);
+  assert.deepEqual(offenders, []);
+});

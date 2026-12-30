@@ -36,12 +36,14 @@ use webview_memory::configure_webview2_memory_env;
 
 const BLUR_TRIM_DELAY: Duration = Duration::from_secs(45);
 
-/// Tracks main-window focus state so working-set trimming fires after sustained
-/// unfocus without interrupting active interaction.
+/// Tracks main-window focus state so working-set trimming and LOW/NORMAL
+/// WebView2 memory target hints fire symmetrically after sustained unfocus
+/// without interrupting active interaction or hiding visible windows.
 #[derive(Debug)]
 pub(crate) struct MemoryTrimState {
     focused: AtomicBool,
     blur_seq: AtomicU64,
+    blur_low_memory: AtomicBool,
 }
 
 impl Default for MemoryTrimState {
@@ -49,14 +51,17 @@ impl Default for MemoryTrimState {
         Self {
             focused: AtomicBool::new(true),
             blur_seq: AtomicU64::new(0),
+            blur_low_memory: AtomicBool::new(false),
         }
     }
 }
 
 impl MemoryTrimState {
-    pub(crate) fn on_focus(&self) {
+    /// Returns `true` once when refocusing after blur-induced LOW memory mode.
+    pub(crate) fn on_focus(&self) -> bool {
         self.focused.store(true, Ordering::SeqCst);
         self.blur_seq.fetch_add(1, Ordering::SeqCst);
+        self.blur_low_memory.swap(false, Ordering::SeqCst)
     }
 
     pub(crate) fn on_blur(&self) -> u64 {
@@ -66,6 +71,18 @@ impl MemoryTrimState {
 
     pub(crate) fn should_trim_for_blur(&self, expected_seq: u64) -> bool {
         !self.focused.load(Ordering::SeqCst) && self.blur_seq.load(Ordering::SeqCst) == expected_seq
+    }
+
+    /// Marks blur-induced LOW memory mode once per sustained blur cycle.
+    pub(crate) fn mark_blur_low_memory(&self, expected_seq: u64) -> bool {
+        if !self.should_trim_for_blur(expected_seq) {
+            return false;
+        }
+        !self.blur_low_memory.swap(true, Ordering::SeqCst)
+    }
+
+    pub(crate) fn clear_blur_low_memory(&self) {
+        self.blur_low_memory.store(false, Ordering::SeqCst);
     }
 }
 
@@ -144,6 +161,9 @@ fn trim_webview_memory(app: tauri::AppHandle) -> bool {
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    if let Some(trim_state) = app.try_state::<MemoryTrimState>() {
+        trim_state.clear_blur_low_memory();
+    }
     webview_memory::set_main_webview_visible(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -290,6 +310,9 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
+                    if let Some(trim_state) = window.app_handle().try_state::<MemoryTrimState>() {
+                        trim_state.clear_blur_low_memory();
+                    }
                     webview_memory::set_main_webview_visible(window.app_handle(), false);
                     let _ = trigger_memory_trim(window.app_handle());
                 } else if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
@@ -302,6 +325,9 @@ pub fn run() {
                 if window.label() == window_chrome::MAIN_WINDOW_LABEL {
                     window_chrome::handle_main_window_geometry_event(window);
                     if window.is_minimized().unwrap_or(false) {
+                        if let Some(trim_state) = window.app_handle().try_state::<MemoryTrimState>() {
+                            trim_state.clear_blur_low_memory();
+                        }
                         webview_memory::set_main_webview_visible(window.app_handle(), false);
                         let _ = trigger_memory_trim(window.app_handle());
                     } else if window.is_visible().unwrap_or(true) {
@@ -343,21 +369,40 @@ pub fn run() {
                 );
                 let trim_state = window.app_handle().state::<MemoryTrimState>();
                 if *focused {
-                    trim_state.on_focus();
+                    let restore_normal = trim_state.on_focus();
                     if !window.is_minimized().unwrap_or(false) && window.is_visible().unwrap_or(true)
                     {
                         webview_memory::set_main_webview_visible(window.app_handle(), true);
+                        // Visible blurred windows keep WebView2 visible, so restore NORMAL even when
+                        // visibility transition early-returns.
+                        if restore_normal {
+                            if let Some(win) =
+                                window.app_handle().get_webview_window(window_chrome::MAIN_WINDOW_LABEL)
+                            {
+                                webview_memory::set_webview_memory_target(&win, false);
+                            }
+                        }
                     }
                 } else {
                     let seq = trim_state.on_blur();
                     let app_handle = window.app_handle().clone();
                     thread::spawn(move || {
                         thread::sleep(BLUR_TRIM_DELAY);
-                        if app_handle
-                            .state::<MemoryTrimState>()
-                            .should_trim_for_blur(seq)
-                        {
+                        let state = app_handle.state::<MemoryTrimState>();
+                        if state.should_trim_for_blur(seq) {
                             let _ = trigger_memory_trim(&app_handle);
+                            // Blurred visible windows may only lower memory target (LOW); never
+                            // call SetIsVisible(false) or TrySuspend while the window is visible.
+                            if let Some(win) =
+                                app_handle.get_webview_window(window_chrome::MAIN_WINDOW_LABEL)
+                            {
+                                if !win.is_minimized().unwrap_or(false)
+                                    && win.is_visible().unwrap_or(true)
+                                    && state.mark_blur_low_memory(seq)
+                                {
+                                    webview_memory::set_webview_memory_target(&win, true);
+                                }
+                            }
                         }
                     });
                 }
@@ -387,11 +432,20 @@ mod tests {
         let state = MemoryTrimState::default();
         let seq1 = state.on_blur();
         assert!(state.should_trim_for_blur(seq1));
-        state.on_focus();
+        assert!(!state.on_focus());
         assert!(!state.should_trim_for_blur(seq1));
         let seq2 = state.on_blur();
         assert!(!state.should_trim_for_blur(seq1));
         assert!(state.should_trim_for_blur(seq2));
+        assert!(state.mark_blur_low_memory(seq2));
+        assert!(!state.mark_blur_low_memory(seq2), "LOW hint must deduplicate per blur cycle");
+        assert!(!state.mark_blur_low_memory(seq1), "stale blur seq must not lower memory target");
+        assert!(state.on_focus(), "refocus after LOW mode must restore NORMAL once");
+        assert!(!state.on_focus(), "repeated focus must not issue redundant NORMAL restore");
+        let seq3 = state.on_blur();
+        assert!(state.mark_blur_low_memory(seq3));
+        state.clear_blur_low_memory();
+        assert!(!state.on_focus(), "clearing on hide/minimize avoids redundant NORMAL restore");
     }
 
     #[test]

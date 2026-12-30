@@ -414,6 +414,33 @@ export function finishScheduledTaskRun(
   return row ? mapRun(row) : null;
 }
 
+export function listRunningScheduledTaskRuns(limit = 32): ScheduledTaskRunRow[] {
+  const rows = db
+    .prepare(
+      `SELECT ${RUN_COLS} FROM scheduled_task_runs
+       WHERE status = 'running' AND session_id IS NOT NULL
+       ORDER BY started_at ASC
+       LIMIT ?`,
+    )
+    .all(Math.max(1, Math.min(200, limit))) as unknown as RawScheduledTaskRunRow[];
+  return rows.map(mapRun);
+}
+
+export function attachScheduledTaskRunSession(
+  runId: string,
+  meta: { sessionId: string; turnId?: string | null; summary?: string | null },
+): ScheduledTaskRunRow | null {
+  db.prepare(
+    `UPDATE scheduled_task_runs
+     SET session_id = ?, turn_id = ?, summary = ?
+     WHERE id = ? AND status = 'running'`,
+  ).run(meta.sessionId, meta.turnId ?? null, meta.summary ?? null, runId);
+  const row = db
+    .prepare(`SELECT ${RUN_COLS} FROM scheduled_task_runs WHERE id = ?`)
+    .get(runId) as unknown as RawScheduledTaskRunRow | undefined;
+  return row ? mapRun(row) : null;
+}
+
 export function listScheduledTaskRuns(
   userId: string,
   scheduleId: string,

@@ -13,6 +13,13 @@ import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions
 import { enrichRemoteAgySummary } from "../remoteAgySse.js";
 import { execRemoteShellWithSshFallback } from "../../rpc/sshExecFallback.js";
 import { searchHostFilesByCwd } from "../../hostFiles.js";
+import { createSwrReadCache } from "../../readCache.js";
+const sessionFilesReadCache = createSwrReadCache<unknown[]>({
+  id: "sessionFiles",
+  maxEntries: 96,
+  freshTtlMs: 5_000,
+  staleTtlMs: 15_000,
+});
 import {
   findLocalPaseoAgentForUnderlying,
   isPaseoSessionId,
@@ -306,21 +313,29 @@ sessionStateRouter.get("/:id/sessions/:sid/files", requireUser, async (req: Requ
     res.json({ files: [] });
     return;
   }
+  res.setHeader("Cache-Control", "no-store");
+  const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+  const cacheKey = `${context.userId}:${host.id}:${threadId}:${resolvedCwd}:${query}`;
   const isNonCodex = threadId.startsWith("agy:") || threadId.startsWith("claude:");
-  if (!isNonCodex) {
-    try {
-      const connection = connectionFor(context.userId, host);
-      const files = await searchFiles(connection, [resolvedCwd], query);
-      if (files.length > 0 || host.config.kind === "ws" || host.config.kind === "agent") {
-        res.json({ files });
-        return;
-      }
-    } catch {
-      /* Fall back seamlessly to zero-install filesystem search on local/SSH */
-    }
-  }
   try {
-    const files = await searchHostFilesByCwd(host.config, resolvedCwd, query);
+    const files = await sessionFilesReadCache.read(
+      cacheKey,
+      async () => {
+        if (!isNonCodex) {
+          try {
+            const connection = connectionFor(context.userId, host);
+            const found = await searchFiles(connection, [resolvedCwd], query);
+            if (found.length > 0 || host.config.kind === "ws" || host.config.kind === "agent") {
+              return found;
+            }
+          } catch {
+            /* Fall back seamlessly to zero-install filesystem search on local/SSH */
+          }
+        }
+        return await searchHostFilesByCwd(host.config, resolvedCwd, query);
+      },
+      { bypass },
+    );
     res.json({ files });
   } catch (error) {
     res.json({ files: [], warning: (error as Error).message });

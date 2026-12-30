@@ -42,7 +42,11 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function extractUsage(rawUsage: Record<string, unknown> | null, model?: string | null): SessionUsage | null {
+function extractUsage(
+  rawUsage: Record<string, unknown> | null,
+  model?: string | null,
+  meta?: Record<string, unknown> | null,
+): SessionUsage | null {
   if (!rawUsage) return null;
   const inputTokens = numOrZero(rawUsage.input_tokens);
   const cachedInputTokens = numOrZero(rawUsage.cache_read_input_tokens);
@@ -51,10 +55,24 @@ function extractUsage(rawUsage: Record<string, unknown> | null, model?: string |
   const totalTokens = inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens;
   if (totalTokens <= 0) return null;
   const contextUsed = inputTokens + cachedInputTokens + cacheWriteTokens;
+  let explicitWindow =
+    numOrZero(meta?.model_context_window ?? meta?.contextWindow ?? meta?.context_window ?? rawUsage.model_context_window ?? rawUsage.contextWindow ?? rawUsage.context_window) || null;
+  let autoCompactWindow =
+    numOrZero(meta?.autoCompactWindow ?? meta?.auto_compact_window ?? rawUsage.autoCompactWindow ?? rawUsage.auto_compact_window) || null;
+  const modelUsageMap = recordOf(meta?.modelUsage ?? meta?.model_usage);
+  if (modelUsageMap) {
+    for (const slice of Object.values(modelUsageMap)) {
+      const rec = recordOf(slice);
+      if (!rec) continue;
+      if (!explicitWindow) explicitWindow = numOrZero(rec.contextWindow ?? rec.context_window ?? rec.model_context_window) || null;
+      if (!autoCompactWindow) autoCompactWindow = numOrZero(rec.autoCompactWindow ?? rec.auto_compact_window) || null;
+    }
+  }
   return {
     used: contextUsed > 0 ? contextUsed : null,
     peakUsed: contextUsed > 0 ? contextUsed : null,
-    size: inferClaudeContextWindow(model),
+    size: explicitWindow ?? inferClaudeContextWindow(model),
+    ...(autoCompactWindow ? { autoCompactWindow } : {}),
     totalTokens,
     steps: 0,
     inputTokens,
@@ -148,7 +166,7 @@ export function parseClaudeStreamJsonLine(rawLine: string): ParsedClaudeStreamEv
       if (rec.type === "text" && typeof rec.text === "string") texts.push(rec.text);
       else if (rec.type === "thinking" && typeof rec.thinking === "string") thoughts.push(rec.thinking);
     }
-    const usage = extractUsage(recordOf(message?.usage ?? obj.usage), model);
+    const usage = extractUsage(recordOf(message?.usage ?? obj.usage), model, obj);
     const joinedText = texts.join("\n").trim() || null;
     const joinedThinking = thoughts.join("\n").trim() || null;
     const deltaEst = joinedText ? Math.max(1, Math.ceil(joinedText.length / 4)) : 0;
@@ -168,7 +186,7 @@ export function parseClaudeStreamJsonLine(rawLine: string): ParsedClaudeStreamEv
   if (type === "result") {
     const isError = obj.is_error === true || String(obj.subtype ?? "").startsWith("error");
     const resultText = strOrNull(obj.result);
-    const usage = extractUsage(recordOf(obj.usage), strOrNull(obj.model));
+    const usage = extractUsage(recordOf(obj.usage), strOrNull(obj.model), obj);
     return {
       kind: "result",
       sessionId,
@@ -192,7 +210,8 @@ export interface LocalClaudeFileInspection {
   size: number | null;
   cwd: string | null;
   externalBusy: boolean;
-  reason: "paseo_running" | "transcript_active" | null;
+  hasActiveBackgroundSubagents?: boolean;
+  reason: "paseo_running" | "transcript_active" | "background_subagent" | null;
 }
 
 function findLocalClaudeJsonl(claudeHome: string, rawId: string): { path: string; mtimeMs: number; size: number } | null {
@@ -225,9 +244,10 @@ function findLocalClaudeJsonl(claudeHome: string, rawId: string): { path: string
   return null;
 }
 
-function inspectJsonlTail(filePath: string, size: number): { cwd: string | null; hasOpenTurn: boolean } {
+function inspectJsonlTail(filePath: string, size: number): { cwd: string | null; hasOpenTurn: boolean; hasActiveBackgroundSubagents: boolean } {
   let cwd: string | null = null;
   let hasOpenTurn = false;
+  const activeBackgroundTasks = new Set<string>();
   try {
     const fd = fs.openSync(filePath, "r");
     try {
@@ -247,16 +267,53 @@ function inspectJsonlTail(filePath: string, size: number): { cwd: string | null;
           if (!obj) continue;
           if (typeof obj.cwd === "string" && obj.cwd.trim()) cwd = obj.cwd.trim();
           const type = String(obj.type ?? "").toLowerCase();
-          if (type === "user" || type === "progress") {
+          const subtype = String(obj.subtype ?? "").toLowerCase();
+          if (type === "system" && (subtype === "task_started" || subtype === "subagent_started")) {
+            const tid = strOrNull(obj.task_id ?? obj.taskId ?? obj.agent_id ?? obj.id);
+            if (tid) activeBackgroundTasks.add(tid);
+          } else if (
+            subtype === "task_notification" ||
+            subtype === "task_completed" ||
+            subtype === "task_failed" ||
+            subtype === "task_stopped" ||
+            type === "task_notification"
+          ) {
+            const tid = strOrNull(obj.task_id ?? obj.taskId ?? obj.tool_use_id ?? obj.agent_id ?? obj.id);
+            if (tid) activeBackgroundTasks.delete(tid);
+            else if (subtype === "task_completed" || subtype === "task_stopped") activeBackgroundTasks.clear();
+          } else if (type === "user" || type === "progress") {
+            const msg = recordOf(obj.message);
+            const content = Array.isArray(msg?.content) ? msg.content : [];
+            for (const part of content) {
+              const rec = recordOf(part);
+              if (rec?.type === "tool_result") {
+                const toolUseId = strOrNull(rec.tool_use_id);
+                if (toolUseId && rec.is_error === true) activeBackgroundTasks.delete(toolUseId);
+              }
+            }
             hasOpenTurn = true;
           } else if (type === "assistant") {
             const msg = recordOf(obj.message);
             const content = Array.isArray(msg?.content) ? msg.content : [];
-            const hasToolUse = content.some((part) => recordOf(part)?.type === "tool_use");
+            let hasToolUse = false;
+            for (const part of content) {
+              const rec = recordOf(part);
+              if (rec?.type === "tool_use") {
+                hasToolUse = true;
+                const input = recordOf(rec.input);
+                if (input?.run_in_background === true) {
+                  const tid = strOrNull(rec.id);
+                  if (tid) activeBackgroundTasks.add(tid);
+                }
+              }
+            }
             const stopReason = strOrNull(msg?.stop_reason);
-            hasOpenTurn = hasToolUse || (stopReason !== null && stopReason !== "end_turn" && stopReason !== "stop_sequence");
+            hasOpenTurn =
+              hasToolUse ||
+              activeBackgroundTasks.size > 0 ||
+              (stopReason !== null && stopReason !== "end_turn" && stopReason !== "stop_sequence");
           } else if (type === "result") {
-            hasOpenTurn = false;
+            hasOpenTurn = activeBackgroundTasks.size > 0;
           }
         } catch {
           /* ignore malformed line */
@@ -268,7 +325,7 @@ function inspectJsonlTail(filePath: string, size: number): { cwd: string | null;
   } catch {
     /* ignore */
   }
-  return { cwd, hasOpenTurn };
+  return { cwd, hasOpenTurn, hasActiveBackgroundSubagents: activeBackgroundTasks.size > 0 };
 }
 
 /**
@@ -288,7 +345,9 @@ export function inspectLocalClaudeSessionOccupancy(options: {
     now,
   });
   const file = findLocalClaudeJsonl(options.claudeHome, options.rawId);
-  const tail = file ? inspectJsonlTail(file.path, file.size) : { cwd: null, hasOpenTurn: false };
+  const tail = file
+    ? inspectJsonlTail(file.path, file.size)
+    : { cwd: null, hasOpenTurn: false, hasActiveBackgroundSubagents: false };
 
   if (isPaseoAgentActivelyRunning(paseo, null, now)) {
     return {
@@ -298,7 +357,21 @@ export function inspectLocalClaudeSessionOccupancy(options: {
       size: file?.size ?? null,
       cwd: tail.cwd ?? paseo?.cwd ?? null,
       externalBusy: true,
+      hasActiveBackgroundSubagents: tail.hasActiveBackgroundSubagents,
       reason: "paseo_running",
+    };
+  }
+
+  if (file && tail.hasActiveBackgroundSubagents) {
+    return {
+      exists: true,
+      filePath: file.path,
+      mtimeMs: file.mtimeMs,
+      size: file.size,
+      cwd: tail.cwd,
+      externalBusy: true,
+      hasActiveBackgroundSubagents: true,
+      reason: "background_subagent",
     };
   }
 
@@ -312,6 +385,7 @@ export function inspectLocalClaudeSessionOccupancy(options: {
         size: file.size,
         cwd: tail.cwd,
         externalBusy: true,
+        hasActiveBackgroundSubagents: false,
         reason: "transcript_active",
       };
     }
@@ -324,6 +398,7 @@ export function inspectLocalClaudeSessionOccupancy(options: {
     size: file?.size ?? null,
     cwd: tail.cwd,
     externalBusy: false,
+    hasActiveBackgroundSubagents: false,
     reason: null,
   };
 }
