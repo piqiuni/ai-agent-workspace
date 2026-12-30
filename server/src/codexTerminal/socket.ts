@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { buildBoundedWsServerOptions } from "../wsCompression.js";
-import { readSessionToken } from "../auth.js";
+import { resolveRequestUser } from "../auth.js";
 import { getHost } from "../db.js";
 import { InputWriteError, withCodexInput } from "../codexInput.js";
 import { isHostDisabled } from "../hostDisabled.js";
@@ -63,17 +63,17 @@ export function handleCodexTerminalUpgrade(
     }
   }
 
-  const payload = readSessionToken(cookieValue(request.headers.cookie, "ch_session"));
-  const user = payload ? getHost(payload.uid, decodeURIComponent(match[1]!)) : null;
+  const authUser = resolveRequestUser(request);
+  const user = authUser ? getHost(authUser.id, decodeURIComponent(match[1]!)) : null;
   const threadId = decodeURIComponent(match[2]!);
   const terminalId = url.searchParams.get("terminalId") ?? "";
   if (user && isHostDisabled(user.config)) {
     reject(socket, 409, "host is disabled");
     return true;
   }
-  const session = user ? findSession(payload!.uid, user.id, threadId, terminalId) : null;
+  const session = user ? findSession(authUser!.id, user.id, threadId, terminalId) : null;
   if (!session) {
-    reject(socket, payload ? 404 : 401, payload ? "terminal not found" : "unauthenticated");
+    reject(socket, authUser ? 404 : 401, authUser ? "terminal not found" : "unauthenticated");
     return true;
   }
 

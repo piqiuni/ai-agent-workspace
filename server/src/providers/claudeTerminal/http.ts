@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import express, { type Request, type Response } from "express";
 import { WebSocketServer } from "ws";
 import { buildBoundedWsServerOptions } from "../../wsCompression.js";
-import { readSessionToken, requireUser, type AuthenticatedRequest } from "../../auth.js";
+import { requireUser, resolveRequestUser, type AuthenticatedRequest } from "../../auth.js";
 import { getHost } from "../../db.js";
 import {
   HostDisabledError,
@@ -170,16 +170,16 @@ export function handleClaudeTerminalUpgrade(
     }
   }
 
-  const payload = readSessionToken(cookieValue(request.headers.cookie, "ch_session"));
-  const host = payload ? getHost(payload.uid, hostId) : null;
+  const authUser = resolveRequestUser(request);
+  const host = authUser ? getHost(authUser.id, hostId) : null;
   const terminalId = url.searchParams.get("terminalId") ?? "";
   if (host && isHostDisabled(host.config)) {
     reject(socket, 409, "host is disabled");
     return true;
   }
-  const session = payload && host ? findSession(payload.uid, host.id, sessionId, terminalId) : null;
+  const session = authUser && host ? findSession(authUser.id, host.id, sessionId, terminalId) : null;
   if (!session) {
-    reject(socket, payload ? 404 : 401, payload ? "terminal not found" : "unauthenticated");
+    reject(socket, authUser ? 404 : 401, authUser ? "terminal not found" : "unauthenticated");
     return true;
   }
 

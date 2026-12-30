@@ -6,12 +6,14 @@ import {
   createSessionToken,
   currentUser,
   hashPassword,
+  maybeRefreshSessionCookie,
   requireAdmin,
   requireUser,
   roleOf,
   setSessionCookie,
   type AuthenticatedRequest,
 } from "../auth.js";
+import { isLocalOwnerMode } from "../localOwner.js";
 import {
   createInitialAdmin,
   createUser,
@@ -145,7 +147,8 @@ authRouter.get("/device-pairing/request/:id", (req: Request, res: Response) => {
 });
 
 authRouter.get("/setup-status", (_req: Request, res: Response) => {
-  res.json({ required: env.allowInitialSetup && listUsers().length === 0 });
+  const localOwnerMode = isLocalOwnerMode();
+  res.json({ required: !localOwnerMode && env.allowInitialSetup && listUsers().length === 0, localOwnerMode });
 });
 
 authRouter.post("/setup", (req: Request, res: Response) => {
@@ -217,7 +220,7 @@ authRouter.post("/login", (req: Request, res: Response) => {
 
 authRouter.post("/logout", (_req: Request, res: Response) => {
   clearSessionCookie(res);
-  res.json({ ok: true });
+  res.json({ ok: true, localOwnerMode: isLocalOwnerMode() });
 });
 
 authRouter.get("/me", (req: Request, res: Response) => {
@@ -226,7 +229,11 @@ authRouter.get("/me", (req: Request, res: Response) => {
     res.status(401).json({ error: "unauthenticated" });
     return;
   }
-  res.json({ user: { id: user.id, username: user.username, role: user.role } });
+  maybeRefreshSessionCookie(req, res);
+  res.json({
+    user: { id: user.id, username: user.username, role: user.role },
+    authMode: isLocalOwnerMode() ? "local-owner" : "session",
+  });
 });
 
 authRouter.post("/password", requireUser, (req: Request, res: Response) => {

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { db, rollbackAndRethrow } from "./core.js";
 
 export type Role = "admin" | "member";
@@ -56,6 +57,41 @@ export function createUser(input: {
     "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
   ).run(input.id, input.username, input.passwordHash, input.role, now);
   return { id: input.id, username: input.username, role: input.role, createdAt: now };
+}
+
+export function findPrimaryOwnerUser(): User | null {
+  const row = db
+    .prepare("SELECT * FROM users ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC LIMIT 1")
+    .get() as Record<string, unknown> | undefined;
+  return row ? rowToUser(row) : null;
+}
+
+/**
+ * Returns the existing primary owner account (preserving existing desktop data
+ * on upgrade) or silently creates a local-only admin record whose password hash
+ * is intentionally rejected by `verifyPassword` if exposed remotely.
+ */
+export function ensureLocalOwnerUser(): User {
+  const existing = findPrimaryOwnerUser();
+  if (existing) return existing;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const raced = findPrimaryOwnerUser();
+    if (raced) {
+      db.exec("COMMIT");
+      return raced;
+    }
+    const user = createUser({
+      id: crypto.randomUUID(),
+      username: "local",
+      passwordHash: "local-unassigned",
+      role: "admin",
+    });
+    db.exec("COMMIT");
+    return user;
+  } catch (error) {
+    rollbackAndRethrow(error);
+  }
 }
 
 export function createInitialAdmin(input: {

@@ -6,7 +6,7 @@ import type { Duplex } from "node:stream";
 import pty, { type IPty } from "node-pty";
 import { WebSocket, WebSocketServer } from "ws";
 import { buildBoundedWsServerOptions } from "./wsCompression.js";
-import { readSessionToken } from "./auth.js";
+import { resolveRequestUser } from "./auth.js";
 import { getHost, type HostRow } from "./db.js";
 import { ensureHostEnabled, isHostDisabled } from "./hostDisabled.js";
 import { WorkspaceScopeError } from "./hostPathScope.js";
@@ -290,16 +290,16 @@ export function handleShellTerminalUpgrade(
     return true;
   }
 
-  const payload = readSessionToken(cookieValue(request.headers.cookie, "ch_session"));
-  const host = payload ? getHost(payload.uid, hostId) : null;
+  const authUser = resolveRequestUser(request);
+  const host = authUser ? getHost(authUser.id, hostId) : null;
   if (host && isHostDisabled(host.config)) {
     rejectUpgrade(socket, 409, "host is disabled");
     return true;
   }
   const terminalId = url.searchParams.get("terminalId") ?? "";
-  const session = payload && host ? sessionsById.get(terminalId) ?? null : null;
-  if (!session || session.userId !== payload?.uid || session.hostId !== host?.id) {
-    rejectUpgrade(socket, payload ? 404 : 401, payload ? "terminal not found" : "unauthenticated");
+  const session = authUser && host ? sessionsById.get(terminalId) ?? null : null;
+  if (!session || session.userId !== authUser?.id || session.hostId !== host?.id) {
+    rejectUpgrade(socket, authUser ? 404 : 401, authUser ? "terminal not found" : "unauthenticated");
     return true;
   }
 

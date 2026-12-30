@@ -366,18 +366,16 @@ fn poll_once(
         return;
     }
     let cookie = if let Some(existing) = cached_cookie.clone() {
-        existing
+        Some(existing)
     } else {
         match read_session_cookie(app) {
             CookieRead::Found(cookie) => {
                 *cached_cookie = Some(cookie.clone());
-                cookie
+                Some(cookie)
             }
             CookieRead::Missing => {
                 *cached_cookie = None;
-                client.reset();
-                clear_attention(app, memory, muted);
-                return;
+                None
             }
             CookieRead::Unavailable => return,
         }
@@ -389,7 +387,7 @@ fn poll_once(
 
     // Unreadable snapshot: keep the previous tray state instead of presenting
     // an unobserved zero.
-    let hosts = match client.get_json(address, "/api/hosts", &cookie) {
+    let hosts = match client.get_json_with_optional_cookie(address, "/api/hosts", cookie.as_deref()) {
         JsonRead::Ok(value) => value,
         JsonRead::Unauthorized => {
             *cached_cookie = None;
@@ -408,7 +406,7 @@ fn poll_once(
         if stop.load(Ordering::Acquire) {
             return;
         }
-        match client.get_json(address, &requests_path(&host_id), &cookie) {
+        match client.get_json_with_optional_cookie(address, &requests_path(&host_id), cookie.as_deref()) {
             JsonRead::Ok(requests) => {
                 approval_keys.extend(actionable_request_keys(&requests, &host_id));
                 let host_name = host_names.get(&host_id).cloned().unwrap_or_default();
@@ -431,7 +429,7 @@ fn poll_once(
     let new_approvals = memory.observe_approvals_detailed(approval_keys);
 
     let (new_failures, failure_intents) =
-        match client.get_json(address, "/api/sessions/failures?limit=50", &cookie) {
+        match client.get_json_with_optional_cookie(address, "/api/sessions/failures?limit=50", cookie.as_deref()) {
         JsonRead::Ok(value) => (
             memory.observe_failures_detailed(failure_keys(&value)),
             failure_intents(&value, now),
@@ -449,7 +447,7 @@ fn poll_once(
     };
 
     let (new_completions, completion_intents) =
-        match client.get_json(address, "/api/sessions/activity?limit=50", &cookie) {
+        match client.get_json_with_optional_cookie(address, "/api/sessions/activity?limit=50", cookie.as_deref()) {
         JsonRead::Ok(value) => {
             memory.observe_running(running_count(&value));
             (

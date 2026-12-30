@@ -36,6 +36,7 @@ export function AccountPanel({
 }: AccountPanelProps) {
   const { t } = useT();
   const admin = snapshot.user.role === 'admin';
+  const isLocalOwner = snapshot.user.authMode === 'local-owner';
   const [linkedGitHub, setLinkedGitHub] = useState<GitHubLinkedAccount | null>(
     initialGitHubStatus?.linkedAccount ?? null,
   );
@@ -114,6 +115,11 @@ export function AccountPanel({
                 <span className={`chip${admin ? ' chip--accent' : ''}`}>
                   {admin ? t('account.profile.roleAdmin') : t('account.profile.roleMember')}
                 </span>
+                {isLocalOwner ? (
+                  <span className="chip" data-testid="account-local-mode-badge">
+                    {t('account.profile.localModeBadge')}
+                  </span>
+                ) : null}
                 <span className="muted">
                   {t('account.profile.userId')}:{' '}
                   {snapshot.user.id.length > 6
@@ -122,71 +128,79 @@ export function AccountPanel({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              className="button button--small button--ghost"
-              disabled={snapshot.busy}
-              onClick={actions.signOut}
-            >
-              {snapshot.busy ? <Spinner size={12} /> : <LogOut size={13} aria-hidden="true" />}
-              {t('common.action.signOut')}
-            </button>
+            {!isLocalOwner ? (
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                disabled={snapshot.busy}
+                onClick={actions.signOut}
+              >
+                {snapshot.busy ? <Spinner size={12} /> : <LogOut size={13} aria-hidden="true" />}
+                {t('common.action.signOut')}
+              </button>
+            ) : null}
           </div>
 
-          <form
-            className="account-password-form"
-            onSubmit={(event) => void handleChangePassword(event)}
-          >
-            <div className="account-subhead">
-              <KeyRound size={13} aria-hidden="true" />
-              <h4>{t('account.profile.passwordHeading')}</h4>
-            </div>
-            <p className="account-card-desc">{t('account.profile.passwordHint')}</p>
-            <div className="account-password-grid">
-              <label className="account-field">
-                <span>{t('account.profile.currentPassword')}</span>
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder={t('account.profile.currentPasswordPlaceholder')}
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                />
-              </label>
-              <label className="account-field">
-                <span>{t('account.profile.newPassword')}</span>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={t('account.profile.newPasswordPlaceholder')}
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                />
-              </label>
-              <label className="account-field">
-                <span>{t('account.profile.confirmPassword')}</span>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={t('account.profile.confirmPasswordPlaceholder')}
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                />
-              </label>
-            </div>
-            <div className="account-actions-row">
-              <button
-                type="submit"
-                className="button button--small"
-                disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}
-              >
-                {passwordBusy ? <Spinner size={12} /> : null}
-                {t('account.profile.updatePassword')}
-              </button>
-            </div>
-            {passwordSuccess ? <div className="account-ok-banner">{passwordSuccess}</div> : null}
-            <FieldError>{passwordError}</FieldError>
-          </form>
+          {isLocalOwner ? (
+            <p className="account-card-desc" data-testid="account-local-mode-note">
+              {t('account.profile.localModeNote')}
+            </p>
+          ) : (
+            <form
+              className="account-password-form"
+              onSubmit={(event) => void handleChangePassword(event)}
+            >
+              <div className="account-subhead">
+                <KeyRound size={13} aria-hidden="true" />
+                <h4>{t('account.profile.passwordHeading')}</h4>
+              </div>
+              <p className="account-card-desc">{t('account.profile.passwordHint')}</p>
+              <div className="account-password-grid">
+                <label className="account-field">
+                  <span>{t('account.profile.currentPassword')}</span>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={t('account.profile.currentPasswordPlaceholder')}
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                  />
+                </label>
+                <label className="account-field">
+                  <span>{t('account.profile.newPassword')}</span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={t('account.profile.newPasswordPlaceholder')}
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                  />
+                </label>
+                <label className="account-field">
+                  <span>{t('account.profile.confirmPassword')}</span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={t('account.profile.confirmPasswordPlaceholder')}
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="account-actions-row">
+                <button
+                  type="submit"
+                  className="button button--small"
+                  disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}
+                >
+                  {passwordBusy ? <Spinner size={12} /> : null}
+                  {t('account.profile.updatePassword')}
+                </button>
+              </div>
+              {passwordSuccess ? <div className="account-ok-banner">{passwordSuccess}</div> : null}
+              <FieldError>{passwordError}</FieldError>
+            </form>
+          )}
         </div>
       </section>
 

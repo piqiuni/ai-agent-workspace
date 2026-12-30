@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import type { Request, Response, NextFunction } from "express";
-import { findUserById, findUserByName, passwordHashOf, type Role, type User } from "./db.js";
+import { ensureLocalOwnerUser, findUserById, findUserByName, passwordHashOf, type Role, type User } from "./db.js";
 import { env, loadSecret } from "./env.js";
+import { isLocalOwnerMode, validateLocalBrowserBoundary } from "./localOwner.js";
 
 const COOKIE_NAME = "ch_session";
 const SCRYPT_N = 16384;
@@ -84,10 +86,49 @@ export interface AuthenticatedRequest extends Request {
   user?: User;
 }
 
+export function extractSessionCookie(
+  req: IncomingMessage & { cookies?: Record<string, string> },
+): string | undefined {
+  const parsed = req.cookies?.[COOKIE_NAME];
+  if (parsed) return parsed;
+  const header = String(req.headers.cookie ?? "");
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0) continue;
+    if (part.slice(0, separator).trim() === COOKIE_NAME) {
+      return part.slice(separator + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+export function resolveRequestUser(
+  req: IncomingMessage & { cookies?: Record<string, string> },
+): User | null {
+  const payload = readSessionToken(extractSessionCookie(req));
+  if (payload) {
+    return findUserById(payload.uid);
+  }
+  if (isLocalOwnerMode()) {
+    if (!validateLocalBrowserBoundary(req.headers).ok) return null;
+    return ensureLocalOwnerUser();
+  }
+  return null;
+}
+
+export function maybeRefreshSessionCookie(req: Request, res: Response): void {
+  if (isLocalOwnerMode()) return;
+  const payload = readSessionToken(extractSessionCookie(req));
+  if (!payload) return;
+  const remainingMs = payload.exp - Date.now();
+  if (remainingMs > 0 && remainingMs < env.sessionTtlMs / 2) {
+    setSessionCookie(res, payload.uid);
+  }
+}
+
 export function currentUser(req: Request): User | null {
-  const payload = readSessionToken(req.cookies?.[COOKIE_NAME]);
-  if (!payload) return null;
-  return findUserById(payload.uid);
+  return resolveRequestUser(req);
 }
 
 export function requireUser(req: Request, res: Response, next: NextFunction): void {

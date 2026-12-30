@@ -5,8 +5,8 @@ import {
   buildBoundedWsServerOptions,
   DEFAULT_WS_SERVICE_MAX_PAYLOAD_BYTES,
 } from "./wsCompression.js";
-import { readSessionToken } from "./auth.js";
-import { findUserById, getHost, touchServiceRow, type HostRow } from "./db.js";
+import { readSessionToken, resolveRequestUser } from "./auth.js";
+import { getHost, touchServiceRow, type HostRow } from "./db.js";
 import { connectionFor } from "./hub.js";
 import type { HostConnection } from "./rpc/host-connection.js";
 import {
@@ -419,8 +419,7 @@ export function handleServiceUpgrade(
     .filter(Boolean);
 
   if (segments[1] === "svc" && segments[2]) {
-    const payload = readSessionToken(cookieValue(request.headers.cookie, "ch_session"));
-    const user = payload ? findUserById(payload.uid) : null;
+    const user = resolveRequestUser(request);
     if (!user) {
       rejectUpgrade(socket, 401, "unauthenticated");
       return;

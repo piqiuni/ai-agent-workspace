@@ -3,6 +3,9 @@ export const account = {
   'account.profile.heading': 'Account profile',
   'account.profile.roleAdmin': 'Administrator',
   'account.profile.roleMember': 'Member',
+  'account.profile.localModeBadge': 'Local mode',
+  'account.profile.localModeNote':
+    'Running in local desktop storage mode with no local sign-in or password required. GitHub and Relay sign-in below are only used for cross-device sync and remote access.',
   'account.profile.userId': 'User ID',
   'account.profile.passwordHeading': 'Change password',
   'account.profile.passwordHint': 'Update your local sign-in password (at least 8 characters).',

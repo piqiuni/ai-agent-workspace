@@ -33,6 +33,15 @@ into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
 repository `package.json`. `"unknown"` means no readable descriptor was found;
 callers must not treat it as a build identity.
 
+## Desktop local owner mode
+
+In Tauri-managed desktop loopback deployments (`CODEX_HUB_MANAGED=1`, `effectiveRemoteSecurityMode === "loopback-dev"`, and `SOVREL_REQUIRE_LOCAL_AUTH` not set to `1`), the Gateway operates in cookie-free **local-owner** mode (no local login wall, no setup wall, no 30-day session expiry):
+
+- `GET /api/me` and `GET /api/auth/me` return `{ user: { id, username, role }, authMode: "local-owner" | "session" }`. Existing primary admin accounts are reused in-place; empty DBs silently create an internal `local` admin account whose password hash (`local-unassigned`) cannot authenticate remotely.
+- `GET /api/auth/setup-status` returns `{ required: false, localOwnerMode: true }` in local-owner mode.
+- Loopback browser boundary middleware enforces strict `Host` allowlisting (`127.0.0.1` / `localhost` / `[::1]`, blocking DNS rebinding), `Sec-Fetch-Site` (`same-origin` / `none`), `Origin` (rejecting `null` and cross-origin/cross-port pages; allowing same-origin, local Vite `:5173`, and exact `tauri://localhost`), and `Referer`, and sets `Cross-Origin-Resource-Policy: same-origin`. Rejected requests return `403` (`local_host_rejected`, `local_fetch_site_rejected`, `local_origin_rejected`, `local_referer_rejected`).
+- Unmanaged, non-loopback, `remote-secure`, or `SOVREL_REQUIRE_LOCAL_AUTH=1` deployments continue requiring `ch_session`, with automatic sliding renewal when remaining TTL falls below half of `CODEX_HUB_SESSION_TTL_MS`.
+
 ## Errors, ownership, and operation IDs
 
 API errors use `{ error, code, operationId? }`. The human-readable `error` field
