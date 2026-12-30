@@ -3,8 +3,8 @@ import { initializeSchema } from "./db/schema.js";
 
 initializeSchema(db);
 
+export { db } from "./db/core.js";
 export {
-  db,
   ensureIncrementalAutoVacuum,
   hubDbPath,
   pruneBoundedOperationalTables,
