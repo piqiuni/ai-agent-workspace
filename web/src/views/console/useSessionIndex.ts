@@ -415,10 +415,12 @@ export function expireOwnership(index: SessionMap, now: number): SessionMap {
 export function sessionIndexFilterKey(filters: SessionIndexFilters): string {
   const effectiveArchive: ArchiveFilterMode =
     filters.archiveFilter ?? (filters.archivedView ? 'archived' : 'active');
+  const archiveKey: boolean | 'all' =
+    effectiveArchive === 'all' ? 'all' : effectiveArchive === 'archived';
   return JSON.stringify([
     filters.hostFilter,
     filters.search,
-    effectiveArchive,
+    archiveKey,
     filters.providerFilter,
     filters.statusFilter,
     filters.projectFilter,
