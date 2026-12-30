@@ -53,11 +53,11 @@ test('#644: AgentProviderBadge displays underlying provider for paseo mirrors an
     origin: 'paseo',
   });
   const agyHtml = renderToStaticMarkup(createElement(AgentProviderBadge, { session: agyMirror, compact: true }));
-  assert.match(agyHtml, /class="agent-badge agent-badge--agy agent-badge--compact"/);
+  assert.match(agyHtml, /class="agent-badge agent-badge--agy agent-badge--compact agent-badge--icon-only"/);
   assert.match(agyHtml, /data-agent-provider="agy"/);
   assert.match(agyHtml, /data-origin-source="paseo"/);
-  assert.match(agyHtml, /title="源自 Paseo"/);
-  assert.match(agyHtml, />AGY</);
+  assert.match(agyHtml, /title="AGY · 源自 Paseo"/);
+  assert.match(agyHtml, /aria-label="AGY"[^>]*role="img"><svg/);
 
   const claudeMirror = makeSession({
     id: 'paseo:claude-mirror',
@@ -84,7 +84,7 @@ test('#644: AgentProviderBadge displays underlying provider for paseo mirrors an
   });
   setLocale('en-US');
   const enHtml = renderToStaticMarkup(createElement(AgentProviderBadge, { session: agyMirror }));
-  assert.match(enHtml, /title="From Paseo"/);
+  assert.match(enHtml, /title="AGY · From Paseo"/);
 });
 
 test('#644: paseo mirror sessions route through backend /stream SSE and preserve visibility pause', () => {

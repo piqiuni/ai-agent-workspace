@@ -460,9 +460,9 @@ test('WorkspaceSessionTabBar renders workspace-scoped tabs, empty state, and sea
   assert.match(html, /工作区会话 \(3\)/);
   assert.match(html, /data-workspace-sessions-popover="true"/);
   assert.match(html, /AGY 多代理联调/);
-  assert.match(html, /agent-badge--codex[^>]*>Codex</);
-  assert.match(html, /agent-badge--claude-code[^>]*>Claude</);
-  assert.match(html, /agent-badge--agy[^>]*>AGY</);
+  assert.match(html, /agent-badge--codex[^>]*aria-label="Codex"/);
+  assert.match(html, /agent-badge--claude-code[^>]*aria-label="Claude"/);
+  assert.match(html, /agent-badge--agy[^>]*aria-label="AGY"/);
   assert.match(html, /workspace-history__open-tag[^>]*>已打开</);
   assert.match(html, /aria-label="在当前工作区新建会话"/);
   assert.doesNotMatch(html, /aria-label="分屏查看当前对话"/);

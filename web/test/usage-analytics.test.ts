@@ -865,7 +865,8 @@ test('AgentSpeedPill renders idle/active TPS, slowdown badge, sparkline, host br
   assert.match(activeHtml, /data-testid="agent-speed-pill"[^>]*data-speed-active="true"/);
   assert.match(activeHtml, /2 active · 42\.5 tok\/s/);
   assert.match(activeHtml, /data-testid="agent-speed-popover"/);
-  assert.match(activeHtml, /data-testid="agent-speed-slowdown"/);
+  assert.match(activeHtml, /data-speed-slowdown="false"/);
+  assert.doesNotMatch(activeHtml, /data-testid="agent-speed-slowdown"/);
   assert.match(activeHtml, /Local Workstation/);
   assert.match(activeHtml, /gpt-5\.2/);
 

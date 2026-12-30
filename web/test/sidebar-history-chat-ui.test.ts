@@ -151,9 +151,9 @@ test('PaseoHostTree renders expandable workspace nodes with inline sessions, con
   assert.match(html, /data-workspace-toggle="host-win::c:\/projects\/demo"/);
   assert.match(html, /data-context-type="session"[^>]*data-session-id="agy:conv-0"/);
   assert.match(html, /class="paseo-session-row is-selected"/);
-  assert.match(html, />AGY</);
-  assert.match(html, />Claude</);
-  assert.match(html, />Codex</);
+  assert.match(html, /data-agent-provider="agy"[^>]*aria-label="AGY"/);
+  assert.match(html, /data-agent-provider="claude-code"[^>]*aria-label="Claude"/);
+  assert.match(html, /data-agent-provider="codex"[^>]*aria-label="Codex"/);
   const renderedRows = html.match(/data-context-type="session"/g) ?? [];
   assert.equal(renderedRows.length, INLINE_SESSION_PAGE_SIZE);
   assert.match(html, /Show more \(3\)/);
