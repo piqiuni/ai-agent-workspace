@@ -5,8 +5,59 @@ import zlib from "node:zlib";
 const MAX_ZSTD_COMPRESSED_BYTES = 32 * 1024 * 1024;
 const MAX_ZSTD_DECOMPRESSED_BYTES = 96 * 1024 * 1024;
 
+export interface RolloutStatResult {
+  identity: { size: number; mtimeMs: number; ino: number | null };
+  resolvedPath: string;
+}
+
 export function isZstdRolloutPath(filePath: string): boolean {
   return /\.zst$/i.test(filePath.trim());
+}
+
+/** Stats `filePath` locally, falling back to `${filePath}.zst` when only the compressed rollout exists. */
+export async function localStatWithZstFallback(
+  filePath: string,
+): Promise<RolloutStatResult | "missing" | null> {
+  try {
+    const stat = await fs.promises.stat(filePath);
+    return {
+      identity: { size: stat.size, mtimeMs: stat.mtimeMs, ino: Number(stat.ino) },
+      resolvedPath: filePath,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+  }
+  if (isZstdRolloutPath(filePath)) return "missing";
+  const zstPath = `${filePath}.zst`;
+  try {
+    const stat = await fs.promises.stat(zstPath);
+    return {
+      identity: { size: stat.size, mtimeMs: stat.mtimeMs, ino: Number(stat.ino) },
+      resolvedPath: zstPath,
+    };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : null;
+  }
+}
+
+/** Builds a POSIX stat script that optionally probes `${path}.zst` and prints `size mtimeMs ino zFlag`. */
+export function buildRemoteStatWithZstFallbackScript(
+  quotedPath: string,
+  checkZstFallback: boolean,
+): string {
+  const resolveTarget = checkZstFallback
+    ? `p='${quotedPath}'; z=0; if [ ! -e "$p" ]; then if [ -e "\${p}.zst" ]; then p="\${p}.zst"; z=1; else printf 'missing\\n'; exit 0; fi; fi; `
+    : `p='${quotedPath}'; z=0; if [ ! -e "$p" ]; then printf 'missing\\n'; exit 0; fi; `;
+  return (
+    resolveTarget +
+    `s=$(stat -c %s -- "$p" 2>/dev/null || stat -f %z -- "$p" 2>/dev/null) || { printf 'unsupported\\n'; exit 0; }; ` +
+    `i=$(stat -c %i -- "$p" 2>/dev/null || stat -f %i -- "$p" 2>/dev/null) || i=0; ` +
+    `m=$(date -r "$p" +%s%3N 2>/dev/null); ` +
+    `if [ -z "$m" ]; then ` +
+    `sm=$(stat -c %Y -- "$p" 2>/dev/null || stat -f %m -- "$p" 2>/dev/null); ` +
+    `if [ -n "$sm" ]; then m=$((sm * 1000)); else m=0; fi; fi; ` +
+    `printf '%s %s %s %s\\n' "$s" "$m" "$i" "$z"`
+  );
 }
 
 function decompressWithZstdBinary(filePath: string, signal?: AbortSignal): Promise<Buffer> {

@@ -233,6 +233,8 @@ export function findLocalRolloutPath(
   };
   if (!fs.existsSync(sessionsRoot)) return rememberMiss();
   const targetSuffix = `${cleanId}.jsonl`.toLowerCase();
+  const zstSuffix = `${cleanId}.jsonl.zst`.toLowerCase();
+  let zstFallback: string | null = null;
   let scanned = 0;
   const walk = (dir: string, depth: number): string | null => {
     if (depth > MAX_LOCAL_ROLLOUT_WALK_DEPTH || scanned >= MAX_LOCAL_ROLLOUT_SCAN_ENTRIES) {
@@ -250,8 +252,12 @@ export function findLocalRolloutPath(
       scanned += 1;
       if (scanned > MAX_LOCAL_ROLLOUT_SCAN_ENTRIES) return null;
       const fullPath = path.join(dir, entry.name);
-      if (entry.isFile() && entry.name.toLowerCase().endsWith(targetSuffix)) {
+      const lower = entry.name.toLowerCase();
+      if (entry.isFile() && lower.endsWith(targetSuffix)) {
         return fullPath;
+      }
+      if (entry.isFile() && !zstFallback && lower.endsWith(zstSuffix)) {
+        zstFallback = fullPath;
       }
       if (entry.isDirectory()) {
         const hit = walk(fullPath, depth + 1);
@@ -260,7 +266,7 @@ export function findLocalRolloutPath(
     }
     return null;
   };
-  const found = walk(sessionsRoot, 0);
+  const found = walk(sessionsRoot, 0) ?? zstFallback;
   if (found) {
     localRolloutMissCache.delete(missKey);
     return found;

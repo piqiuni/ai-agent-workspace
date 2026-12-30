@@ -8,6 +8,7 @@ import {
   WORKSPACE_TABS_SAVE_DEBOUNCE_MS,
   activeWorkspaceTabId,
   bucketOfWorkspace,
+  canonicalAgentTabId,
   emptyWorkspaceTabsStore,
   loadWorkspaceTabsStore,
   migrateV1WorkspaceTabs,
@@ -142,6 +143,10 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   const [store, setStore] = useState<WorkspaceTabsStoreState>(
     () => initialLoaded.current?.store ?? emptyWorkspaceTabsStore(),
   );
+  const [explicitActive, setExplicitActive] = useState<{
+    tabId: string;
+    sessionKey: string | null;
+  } | null>(null);
   const pendingV1Ref = useRef<WorkspaceTabsState | null>(
     initialLoaded.current?.source === 'v1' ? initialLoaded.current.rawV1 : null,
   );
@@ -182,11 +187,14 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     if (!options.sessionsLoaded || !options.sessions) return;
     if (pendingV1Ref.current && !userInteractedRef.current) return;
     const loadedHostIds = trustworthyLoadedHostIds(options.hosts, options.sessions);
+    const effectiveProtectedKeys = explicitActive?.sessionKey
+      ? new Set([...(options.protectedSessionKeys ?? []), explicitActive.sessionKey])
+      : options.protectedSessionKeys;
     setStore((current) => {
       const result = reconcileWorkspaceTabsStore(current, options.sessions, {
         loadedHostIds,
         confirmedMissingKeys: options.confirmedMissingKeys,
-        protectedSessionKeys: options.protectedSessionKeys,
+        protectedSessionKeys: effectiveProtectedKeys,
         pruneUnmatchedLoaded: loadedHostIds.size > 0,
       });
       return result.changed ? result.store : current;
@@ -197,6 +205,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     options.hosts,
     options.confirmedMissingKeys,
     options.protectedSessionKeys,
+    explicitActive?.sessionKey,
   ]);
 
   const latestStoreRef = useRef(store);
@@ -246,7 +255,21 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     [state, options.hosts, options.sessions, options.services],
   );
 
-  const activeId = activeWorkspaceTabId(state, validity);
+  const allowDormantTabIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (explicitActive?.tabId) ids.add(explicitActive.tabId);
+    if (options.protectedSessionKeys) {
+      for (const key of options.protectedSessionKeys) {
+        const sep = key.indexOf(':');
+        if (sep > 0 && sep < key.length - 1) {
+          ids.add(canonicalAgentTabId(key.slice(0, sep), key.slice(sep + 1)));
+        }
+      }
+    }
+    return ids;
+  }, [explicitActive?.tabId, options.protectedSessionKeys]);
+
+  const activeId = activeWorkspaceTabId(state, validity, allowDormantTabIds);
   const tabs = workspaceTabViews(state.tabs, validity);
   const closedTabs = workspaceTabViews(state.closed, validity);
   const activeTab = tabs.find((tab) => tab.tab.id === activeId) ?? null;
@@ -275,6 +298,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     workspaceKey: string | null,
     firstSession?: { hostId: string; sessionId: string } | null,
   ) => {
+    if (workspaceKey !== activeWorkspaceKey) setExplicitActive(null);
     dispatchStore({
       type: 'selectWorkspace',
       workspaceKey,
@@ -289,6 +313,10 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   ) => {
     const workspaceKey =
       explicitWorkspaceKey || resolveSessionWorkspaceKey(hostId, sessionId);
+    setExplicitActive({
+      tabId: canonicalAgentTabId(hostId, sessionId),
+      sessionKey: `${hostId}:${sessionId}`,
+    });
     dispatchStore({ type: 'openAgent', workspaceKey, hostId, sessionId });
   };
 
@@ -302,6 +330,10 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       explicitWorkspaceKey ||
       activeWorkspaceKey ||
       resolveSessionWorkspaceKey(hostId, toSessionId);
+    setExplicitActive({
+      tabId: canonicalAgentTabId(hostId, toSessionId),
+      sessionKey: `${hostId}:${toSessionId}`,
+    });
     dispatchStore({ type: 'rebindAgent', workspaceKey, hostId, fromSessionId, toSessionId });
   };
 
@@ -330,6 +362,14 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   const select = (id: string) => {
     userInteractedRef.current = true;
     pendingV1Ref.current = null;
+    const matched = state.tabs.find((entry) => entry.id === id) ?? null;
+    setExplicitActive({
+      tabId: id,
+      sessionKey:
+        matched && matched.kind !== 'service'
+          ? `${matched.hostId}:${matched.sessionId}`
+          : null,
+    });
     setStore((current) => {
       const selected = reduceWorkspaceTabsStore(
         current,
@@ -349,6 +389,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     if (!target) return;
     const tab = state.tabs.find((entry) => entry.id === target) ?? null;
     if (!tab) return;
+    if (explicitActive?.tabId === target) setExplicitActive(null);
     const remove = () => dispatchBucket({ type: 'close', id: target });
     if (!options.stopTab) {
       remove();
@@ -361,6 +402,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
 
   const pruneTab = (id: string) => {
     if (!id) return;
+    if (explicitActive?.tabId === id) setExplicitActive(null);
     setStore((current) => {
       const key = current.activeWorkspaceKey;
       if (!key) return current;
@@ -392,7 +434,10 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   const cycle = (direction: 1 | -1) => dispatchBucket({ type: 'cycle', direction });
   const reopen = (id?: string) => dispatchBucket({ type: 'reopen', id });
   const touch = (id: string) => dispatchBucket({ type: 'touch', id });
-  const deactivate = () => dispatchBucket({ type: 'deactivate' });
+  const deactivate = () => {
+    setExplicitActive(null);
+    dispatchBucket({ type: 'deactivate' });
+  };
 
   const shortcut = (action: WorkspaceTabShortcutAction) => {
     if (action === 'cycle-next') cycle(1);

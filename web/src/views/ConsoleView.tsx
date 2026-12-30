@@ -70,10 +70,7 @@ import { useSessionActions } from './console/useSessionActions';
 import { useSessionIndexWriter } from './console/useSessionIndexWriter';
 import { useSessionArchiveToggle } from './console/useSessionArchiveToggle';
 import { useSessionMetaActions } from './console/useSessionMetaActions';
-import {
-  mergeIndexedRunningStarts,
-  useRunningStartBackfill,
-} from './console/useRunningStartBackfill';
+import { mergeIndexedRunningStarts, useRunningStartBackfill } from './console/useRunningStartBackfill';
 import { useSessionStream } from './console/useSessionStream';
 import { useWorkbenchPanels } from './console/useWorkbenchPanels';
 import { useBtwSideChat } from './console/useBtwSideChat';
@@ -99,11 +96,9 @@ export function ConsoleView({
   );
   useOptionalMeetingsActivity(user.id, activeActivity, setActiveActivity);
   const isChatSurface = isChatActivityId(activeActivity);
-  const effectiveChatMode: ChatLayoutMode =
-    chatLayoutMode ?? chatLayoutModeForActivity(activeActivity);
+  const effectiveChatMode: ChatLayoutMode = chatLayoutMode ?? chatLayoutModeForActivity(activeActivity);
   const isWorkspaceMode = effectiveChatMode === 'workspace';
-  const ensureChatActivity = () =>
-    setActiveActivity((current) => (isChatActivityId(current) ? current : 'sessions'));
+  const ensureChatActivity = () => setActiveActivity((current) => (isChatActivityId(current) ? current : 'sessions'));
   const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts, refreshHosts } = useHostsData();
   const { services } = useServicesCatalog(hosts);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -129,8 +124,7 @@ export function ConsoleView({
     artifactOpen, setArtifactOpen, panelMode, setPanelMode, setPreview, setFileOpenError, openMediaTab,
     artifactMediaProps, terminalHandoff, setTerminalHandoff, railWidth, artifactWidth, resizing, startResize, showInspector, openMedia,
   } = useWorkbenchPanels();
-  const { drawerOpen, setDrawerOpen, railCollapsed, setRailCollapsed, compactHeader } =
-    useConsoleNavigation({ onNarrowArtifact: () => setArtifactOpen(false), enableCtrlKSearch: false });
+  const { drawerOpen, setDrawerOpen, railCollapsed, setRailCollapsed, compactHeader } = useConsoleNavigation({ onNarrowArtifact: () => setArtifactOpen(false), enableCtrlKSearch: false });
   useEffect(() => subscribeWorkspaceState((detail) => setWorkspaces((current) => mergeWorkspaceState(current, detail))), []);
   const {
     sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost, projectsByHost,
@@ -144,10 +138,7 @@ export function ConsoleView({
   // Validity follows the union of the filtered index and every row this Host
   // has reported before. A search debounce or live-status refresh therefore
   // cannot turn the open tab into "missing" and swap the active session.
-  const tabSessionsByHost = useMemo(
-    () => mergeKnownSessionIndex(knownSessionsByHost, sessionsByHost, hosts.filter((h) => h.enabled !== false).map((h) => h.id)),
-    [knownSessionsByHost, sessionsByHost, hosts],
-  );
+  const tabSessionsByHost = useMemo(() => mergeKnownSessionIndex(knownSessionsByHost, sessionsByHost, hosts.filter((h) => h.enabled !== false).map((h) => h.id)), [knownSessionsByHost, sessionsByHost, hosts]);
 
   const { readMap, markReadSession, markIndexedSessionRead, patchSessionStatus, patchSessionSummary, patchSessionSwarmSummary } = useSessionIndexWriter({ setSessionsByHost, setKnownSessionsByHost });
   const allManagedWorkspaces = useMemo(
@@ -335,7 +326,12 @@ export function ConsoleView({
     openDraftSession: draft.openDraftSession,
     onBeforeLaunch: () => setHostDialog(null),
   });
-  const selectLiveSession = (hostId: string, sessionId: string, workspaceKey?: string | null) => { draft.clearDraftSession(); selectSession(hostId, sessionId, workspaceKey); };
+  const selectLiveSession = (hostId: string, sessionId: string, workspaceKey?: string | null) => {
+    draft.clearDraftSession();
+    const archived = !tabSessionsByHost.get(hostId)?.some((e) => e.id === sessionId) ? paseo.findArchivedSession(hostId, sessionId) : null;
+    if (archived) { patchSessionSummary(hostId, sessionId, archived); selection.selectVerifiedSession(hostId, archived, workspaceKey); return; }
+    selectSession(hostId, sessionId, workspaceKey);
+  };
   const openChatSource = useChatSourceNavigation({ sessions: tabSessionsByHost, hostId: selectedHostId, sessionId: selectedSessionId, provider,
     onUnavailable: useCallback(() => setError(t('pm.collect.sourceUnavailable')), [t]), onOpen: (hostId, indexed) => { draft.clearDraftSession(); ensureChatActivity(); selection.selectVerifiedSession(hostId, indexed); } });
   useQuickWindowBridge((hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); });

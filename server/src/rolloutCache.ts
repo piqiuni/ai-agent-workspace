@@ -13,9 +13,12 @@ import {
   type RolloutScanState,
 } from "./rollout.js";
 import {
+  buildRemoteStatWithZstFallbackScript,
   buildRemoteZstdWindowScript,
   isZstdRolloutPath,
+  localStatWithZstFallback,
   readLocalZstdWindow,
+  type RolloutStatResult,
 } from "./rolloutZstd.js";
 import type { SessionUsage } from "./sessions.js";
 
@@ -177,31 +180,16 @@ function statKind(connection: HostConnection, filePath: string): "local" | "remo
   return "remote";
 }
 
-async function localStat(filePath: string): Promise<RolloutIdentity | "missing" | null> {
-  try {
-    const stat = await fs.promises.stat(filePath);
-    return { size: stat.size, mtimeMs: stat.mtimeMs, ino: Number(stat.ino) };
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : null;
-  }
-}
-
 async function remoteStat(
   connection: HostConnection,
   filePath: string,
   signal?: AbortSignal,
-): Promise<RolloutIdentity | "missing" | null> {
+): Promise<RolloutStatResult | "missing" | null> {
   signal?.throwIfAborted();
-  const quoted = shellQuote(filePath);
-  const script =
-    `if [ ! -e '${quoted}' ]; then printf 'missing\n'; exit 0; fi; ` +
-    `s=$(stat -c %s -- '${quoted}' 2>/dev/null || stat -f %z -- '${quoted}' 2>/dev/null) || { printf 'unsupported\n'; exit 0; }; ` +
-    `i=$(stat -c %i -- '${quoted}' 2>/dev/null || stat -f %i -- '${quoted}' 2>/dev/null) || i=0; ` +
-    `m=$(date -r '${quoted}' +%s%3N 2>/dev/null); ` +
-    `if [ -z "$m" ]; then ` +
-    `sm=$(stat -c %Y -- '${quoted}' 2>/dev/null || stat -f %m -- '${quoted}' 2>/dev/null); ` +
-    `if [ -n "$sm" ]; then m=$((sm * 1000)); else m=0; fi; fi; ` +
-    `printf '%s %s %s\n' "$s" "$m" "$i"`;
+  const script = buildRemoteStatWithZstFallbackScript(
+    shellQuote(filePath),
+    !isZstdRolloutPath(filePath),
+  );
   try {
     counters.stats += 1;
     const result = await execRemoteShellWithSshFallback(connection, script, { timeoutMs: 8_000, signal, stdoutLimitBytes: 64 * 1024, skipPathBootstrap: true });
@@ -210,16 +198,19 @@ async function remoteStat(
     const line = String(result.stdout ?? "").trim();
     if (line === "missing") return "missing";
     if (line === "unsupported" || !line) return null;
-    const [size, mtime, ino] = line.split(/\s+/);
+    const [size, mtime, ino, zFlag] = line.split(/\s+/);
     if (!size || !mtime) return null;
     const parsedSize = Number(size);
     const parsedMtime = Number(mtime);
     if (!Number.isFinite(parsedSize) || !Number.isFinite(parsedMtime)) return null;
     const parsedIno = Number(ino);
     return {
-      size: parsedSize,
-      mtimeMs: parsedMtime,
-      ino: Number.isFinite(parsedIno) ? parsedIno : null,
+      identity: {
+        size: parsedSize,
+        mtimeMs: parsedMtime,
+        ino: Number.isFinite(parsedIno) ? parsedIno : null,
+      },
+      resolvedPath: zFlag === "1" ? `${filePath}.zst` : filePath,
     };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
@@ -231,12 +222,12 @@ async function statRollout(
   connection: HostConnection,
   filePath: string,
   signal?: AbortSignal,
-): Promise<RolloutIdentity | "missing" | null> {
+): Promise<RolloutStatResult | "missing" | null> {
   signal?.throwIfAborted();
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.stats += 1;
-    const value = await localStat(filePath);
+    const value = await localStatWithZstFallback(filePath);
     signal?.throwIfAborted();
     return value;
   }
@@ -580,14 +571,14 @@ async function appendParse(
     parsed = true;
   }
 
-  let after: RolloutIdentity | "missing" | null = null;
+  let after: RolloutStatResult | "missing" | null = null;
   try {
     after = await statRollout(connection, entry.path, signal);
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
     after = null;
   }
-  entry.identity = after && after !== "missing" ? after : identity;
+  entry.identity = after && after !== "missing" ? after.identity : identity;
   entry.version = `${entry.mode}:${entry.identity.size}:${entry.offset}:${entry.digest}`;
   touch(entry);
   if (parsed) logParse(entry, "append", chunk.length, startedAt);
@@ -633,7 +624,7 @@ async function fullParse(
   const consumedBytes = Buffer.byteLength(consumed, "utf8");
   const start = Math.max(0, identity.size - textBytes);
 
-  let after: RolloutIdentity | "missing" | null = null;
+  let after: RolloutStatResult | "missing" | null = null;
   if (statKind(connection, filePath) === "local") {
     try {
       after = await statRollout(connection, filePath, signal);
@@ -642,7 +633,7 @@ async function fullParse(
       after = null;
     }
   }
-  const current = after && after !== "missing" ? after : identity;
+  const current = after && after !== "missing" ? after.identity : identity;
   counters.parses += 1;
   counters.fullParses += 1;
   const entry: RolloutCacheEntry = {
@@ -713,7 +704,8 @@ async function loadRolloutUncached(
 ): Promise<RolloutLoadResult> {
   signal?.throwIfAborted();
   let entry: RolloutCacheEntry | null = cache.get(key) ?? null;
-  if (entry && (entry.path !== filePath || entry.cwd !== cwd)) {
+  const pathMatches = entry !== null && (entry.path === filePath || entry.path === `${filePath}.zst`);
+  if (entry && (!pathMatches || entry.cwd !== cwd)) {
     cache.delete(key);
     entry = null;
   }
@@ -731,12 +723,12 @@ async function loadRolloutUncached(
     entry = null;
   }
 
-  const identity = await statRollout(connection, filePath, signal);
-  if (identity === "missing") {
+  const statResult = await statRollout(connection, filePath, signal);
+  if (statResult === "missing") {
     cache.delete(key);
     return missingResult("missing");
   }
-  if (!identity) {
+  if (!statResult) {
     // A transient probe failure is not a reason to fall back to the expensive
     // thread/timeline read; keep serving the parsed state until the probe works.
     if (entry?.identity) {
@@ -750,6 +742,12 @@ async function loadRolloutUncached(
     return missingResult("unavailable");
   }
 
+  const { identity, resolvedPath } = statResult;
+  if (entry && entry.path !== resolvedPath) {
+    cache.delete(key);
+    entry = null;
+  }
+
   if (
     entry?.identity &&
     sameIdentity(entry.identity, identity) &&
@@ -761,7 +759,7 @@ async function loadRolloutUncached(
   }
 
   if (
-    !isZstdRolloutPath(filePath) &&
+    !isZstdRolloutPath(resolvedPath) &&
     entry?.identity &&
     (entry.coveredFromStart || turns <= entry.requestedTurns) &&
     entry.identity.ino === identity.ino &&
@@ -772,7 +770,7 @@ async function loadRolloutUncached(
     if (appended) return appended;
   }
 
-  return await fullParse(connection, key, hostId, threadId, filePath, cwd, turns, identity, entry, signal);
+  return await fullParse(connection, key, hostId, threadId, resolvedPath, cwd, turns, identity, entry, signal);
 }
 
 async function abortableRollout<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {

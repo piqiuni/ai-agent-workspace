@@ -20,10 +20,13 @@ const {
   createLiveHostSpeedAggregator,
 } = await import("../src/usage/liveHostSpeedAggregator.js");
 const {
+  buildRemoteStatWithZstFallbackScript,
   buildRemoteZstdWindowScript,
   isZstdRolloutPath,
+  localStatWithZstFallback,
   readLocalZstdWindow,
 } = await import("../src/rolloutZstd.js");
+const { clearLocalRolloutMissCache, findLocalRolloutPath } = await import("../src/sessions/read.js");
 const { sampleLocalNetwork } = await import("../src/telemetryNet.js");
 
 const user = dbMod.createUser({
@@ -157,6 +160,37 @@ test("rolloutZstd decompresses local .jsonl.zst windows and builds safe remote s
   const decodedPy = Buffer.from(b64Match[1]!, "base64").toString("utf8");
   assert.match(decodedPy, /__SOVREL_FULL__/);
   assert.match(decodedPy, /if not data: sys\.exit\(1\)/);
+
+  const statScript = buildRemoteStatWithZstFallbackScript("/homes/u/rollout.jsonl", true);
+  assert.match(statScript, /\$\{p\}\.zst/);
+  assert.match(statScript, /z=1/);
+  const noFallbackScript = buildRemoteStatWithZstFallbackScript("/homes/u/rollout.jsonl.zst", false);
+  assert.doesNotMatch(noFallbackScript, /\$\{p\}\.zst/);
+
+  // localStatWithZstFallback prefers .jsonl and falls back to .jsonl.zst when only compressed exists.
+  const zstOnlyBase = path.join(tempRoot, "fallback-only.jsonl");
+  assert.equal(await localStatWithZstFallback(zstOnlyBase), "missing");
+  fs.writeFileSync(`${zstOnlyBase}.zst`, "zstd-placeholder");
+  const fallbackHit = await localStatWithZstFallback(zstOnlyBase);
+  assert.ok(fallbackHit && fallbackHit !== "missing");
+  assert.equal(fallbackHit.resolvedPath, `${zstOnlyBase}.zst`);
+  fs.writeFileSync(zstOnlyBase, "plain-jsonl");
+  const plainHit = await localStatWithZstFallback(zstOnlyBase);
+  assert.ok(plainHit && plainHit !== "missing");
+  assert.equal(plainHit.resolvedPath, zstOnlyBase);
+
+  // findLocalRolloutPath falls back to .jsonl.zst and prefers .jsonl.
+  clearLocalRolloutMissCache();
+  const codexHome = path.join(tempRoot, "codex-home-zst");
+  const dayDir = path.join(codexHome, "sessions", "2026", "12", "30");
+  fs.mkdirSync(dayDir, { recursive: true });
+  const zstId = "01999999-aaaa-bbbb-cccc-000000000001";
+  const zstRollout = path.join(dayDir, `rollout-2026-12-30T00-00-00-${zstId}.jsonl.zst`);
+  fs.writeFileSync(zstRollout, "compressed");
+  assert.equal(findLocalRolloutPath(codexHome, zstId), zstRollout);
+  const plainRollout = path.join(dayDir, `rollout-2026-12-30T00-00-00-${zstId}.jsonl`);
+  fs.writeFileSync(plainRollout, "plain");
+  assert.equal(findLocalRolloutPath(codexHome, zstId), plainRollout);
 });
 
 test("sampleLocalNetwork win32 uses single .NET NetworkInterface command and computes rates", async () => {

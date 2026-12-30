@@ -397,10 +397,17 @@ export function recentLiveTab(
 export function activeWorkspaceTabId(
   state: WorkspaceTabsState,
   validity: WorkspaceTabValidityMap = {},
+  allowDormantTabIds?: ReadonlySet<string>,
 ): string | null {
   if (!state.activeId) return null;
   const active = state.tabs.find((tab) => tab.id === state.activeId);
-  if (active && isLive(active, validity)) return active.id;
+  if (
+    active &&
+    (isLive(active, validity) ||
+      (allowDormantTabIds?.has(active.id) === true && validity[active.id] !== 'host_disabled'))
+  ) {
+    return active.id;
+  }
   return recentLiveTab(state.tabs, validity)?.id ?? null;
 }
 

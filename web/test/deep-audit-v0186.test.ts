@@ -7,7 +7,13 @@ import { setLocale, translate } from '../src/i18n/store';
 import type { AcpUsage, Item, SessionSummary } from '../src/lib/api';
 import { TranscriptStore } from '../src/lib/transcriptStore';
 import { reconcileWorkspaceModeStore, reconcileWorkspaceTabsStore } from '../src/lib/workspaceTabsReconcile';
-import { canonicalAgentTabId, makeAgentTab } from '../src/lib/workspaceTabs';
+import {
+  activeWorkspaceTabId,
+  canonicalAgentTabId,
+  emptyWorkspaceTabsState,
+  makeAgentTab,
+  reduceWorkspaceTabs,
+} from '../src/lib/workspaceTabs';
 import { buildWorkspaceTabItems } from '../src/views/console/consoleViewModel';
 import { TAB_MIN_WIDTH_PX, computeTabOverflowLayout } from '../src/components/WorkspaceTabOverflow';
 import { TurnSection } from '../src/components/transcript/TurnSection';
@@ -170,29 +176,78 @@ test('TurnSection and AgentMessageRow suppress completed whitespace-only agentMe
   assert.match(html, /实际回复内容/);
 });
 
-test('SessionUsageInspectorCard renders rollout liveUsage fallback when ledger returns no row', () => {
+test('SessionUsageInspectorCard normalizes Codex liveUsage total and cache hit rate without double-counting', () => {
   setLocale('zh-CN');
-  const liveUsage: AcpUsage = {
-    used: 42_000,
-    size: 105_000,
+  const codexLive: AcpUsage = {
+    used: 105_000,
+    size: 272_000,
     cost: null,
     steps: 4,
     updatedAt: 1_700_000_000_000,
-    inputTokens: 3_500_000,
-    cachedInputTokens: 200_000,
-    outputTokens: 30_400,
+    inputTokens: 6_660_000,
+    cachedInputTokens: 5_070_000,
+    outputTokens: 94_900,
+    cacheHitRate: 76.1,
   };
-  const html = renderToStaticMarkup(
+  const codexHtml = renderToStaticMarkup(
     createElement(SessionUsageInspectorCard, {
       hostId: 'h1',
       sessionId: 's1',
       session: { id: 's1', hostId: 'h1', title: 'Rollout Chat', status: 'idle', provider: 'codex' } as SessionSummary,
-      liveUsage,
+      liveUsage: codexLive,
       autoLoad: false,
     }),
   );
-  assert.doesNotMatch(html, /尚未观测到该对话的用量样本/);
-  assert.match(html, /3\.7M|3,730,400|3\.73M/);
-  assert.match(html, /42K|42\.0K/);
-  assert.match(html, /105K|105\.0K/);
+  assert.doesNotMatch(codexHtml, /尚未观测到该对话的用量样本/);
+  assert.doesNotMatch(codexHtml, /11\.83M/);
+  assert.doesNotMatch(codexHtml, /100\.0%/);
+  assert.match(codexHtml, /6\.75M/);
+  assert.match(codexHtml, /76\.1%/);
+  assert.match(codexHtml, /105K|105\.0K/);
+  assert.match(codexHtml, /272K|272\.0K/);
+
+  const claudeHtml = renderToStaticMarkup(
+    createElement(SessionUsageInspectorCard, {
+      hostId: 'h1',
+      sessionId: 'claude:c1',
+      session: { id: 'claude:c1', hostId: 'h1', title: 'Claude Chat', status: 'idle', provider: 'claude-code' } as SessionSummary,
+      liveUsage: {
+        used: 12_000,
+        size: 200_000,
+        cost: null,
+        steps: 2,
+        updatedAt: 1_700_000_000_000,
+        inputTokens: 1_000_000,
+        cachedInputTokens: 4_000_000,
+        outputTokens: 50_000,
+      },
+      autoLoad: false,
+    }),
+  );
+  assert.match(claudeHtml, /5\.05M/);
+  assert.match(claudeHtml, /80\.0%/);
+});
+
+test('activeWorkspaceTabId allows explicitly opened archived tabs while blocking host_disabled and preserving default fallback', () => {
+  let state = reduceWorkspaceTabs(emptyWorkspaceTabsState(), {
+    type: 'openAgent',
+    hostId: 'h1',
+    sessionId: 'live-1',
+    at: 10,
+  });
+  state = reduceWorkspaceTabs(state, {
+    type: 'openAgent',
+    hostId: 'h1',
+    sessionId: 'arch-1',
+    at: 20,
+  });
+  const liveId = canonicalAgentTabId('h1', 'live-1');
+  const archId = canonicalAgentTabId('h1', 'arch-1');
+  const validity = { [liveId]: 'live' as const, [archId]: 'archived' as const };
+  assert.equal(activeWorkspaceTabId(state, validity), liveId);
+  assert.equal(activeWorkspaceTabId(state, validity, new Set([archId])), archId);
+  assert.equal(
+    activeWorkspaceTabId(state, { [liveId]: 'live', [archId]: 'host_disabled' }, new Set([archId])),
+    liveId,
+  );
 });
