@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Sovrel",
-  "version": "0.1.84",
+  "version": "0.1.85",
   "identifier": "com.piqiuni.aiagentworkspace",
   "build": {
     "frontendDist": "../web/dist",

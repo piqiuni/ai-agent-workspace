@@ -36,6 +36,7 @@ import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
 import {
   createExternalBusyNotice,
+  normalizeSessionOwnership,
   reconcileExternalBusyNotice,
   sessionInteractionMode,
   type ExternalBusyNoticeState,
@@ -174,6 +175,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
   const [externalBusyNotice, setExternalBusyNotice] =
     useState<ExternalBusyNoticeState | null>(null);
   const [recheckingExternalBusy, setRecheckingExternalBusy] = useState(false);
+  const [, setOwnershipClockTick] = useState(0);
   const [_liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
   const handoffChain = useTurnLinkChain(
     activeTabKind === 'agent' ? selectedHostId : null,
@@ -235,13 +237,25 @@ export function ConsoleMain(props: ConsoleMainProps) {
         }
       : session;
 
-  const running = effectiveSession?.status === 'running';
+  const externalExpiresAt = effectiveSession?.externalActivity?.expiresAt ?? null;
+  useEffect(() => {
+    if (externalExpiresAt === null) return;
+    const delay = externalExpiresAt - Date.now();
+    if (delay <= 0) return;
+    const timer = window.setTimeout(() => setOwnershipClockTick((n) => n + 1), delay + 25);
+    return () => window.clearTimeout(timer);
+  }, [externalExpiresAt]);
+
+  const normalizedSession = effectiveSession
+    ? normalizeSessionOwnership(effectiveSession)
+    : null;
+  const running = normalizedSession?.status === 'running';
   const effectiveProvider = resolveEffectiveSessionProvider({
-    sessionId: selectedSessionId, session: effectiveSession, provider, selectedClaude,
+    sessionId: selectedSessionId, session: normalizedSession, provider, selectedClaude,
   });
   const effectiveClaude = effectiveProvider === 'claude-code';
-  const agyConversationId = resolveAgyConversationId(selectedSessionId, effectiveSession, effectiveProvider);
-  const interactionMode = sessionInteractionMode(selectedSessionId, effectiveSession);
+  const agyConversationId = resolveAgyConversationId(selectedSessionId, normalizedSession, effectiveProvider);
+  const interactionMode = sessionInteractionMode(selectedSessionId, normalizedSession);
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const externalBusy = interactionMode === 'external-busy';
   const acpSelectOptions =
@@ -259,7 +273,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
       activeTabKind === 'agent' &&
       onOpenSwarm &&
       (swarmSnapshot || session?.swarmSummary) &&
-      (effectiveSession?.status === 'running' || effectiveSession?.status === 'waiting'),
+      (normalizedSession?.status === 'running' || normalizedSession?.status === 'waiting'),
   );
 
   useEffect(() => {
@@ -541,7 +555,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
       ) : (
         <>
           {interactionMode ? (
-            <ReadonlySessionBanner sessionId={selectedSessionId} session={effectiveSession} />
+            <ReadonlySessionBanner sessionId={selectedSessionId} session={normalizedSession} />
           ) : null}
           <TurnLinkChainBar
             links={handoffChain.links}
@@ -601,7 +615,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         <SwarmStatusBanner
           snapshot={swarmSnapshot}
           summary={session?.swarmSummary ?? null}
-          sessionStatus={effectiveSession?.status}
+          sessionStatus={normalizedSession?.status}
           onOpenInspector={onOpenSwarm}
         />
       ) : null}
@@ -636,7 +650,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
       {readonlyMirror && activeTabKind === 'agent' ? (
         <ReadonlySessionFooter
           sessionId={selectedSessionId}
-          session={effectiveSession}
+          session={normalizedSession}
           structure={structure}
           store={store}
           continueBusy={continueReadonlyBusy}
@@ -645,7 +659,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         />
       ) : externalBusy && activeTabKind === 'agent' ? (
         <ExternalBusyFooter
-          session={effectiveSession}
+          session={normalizedSession}
           notice={
             externalBusyNotice?.sessionId === selectedSessionId
               ? externalBusyNotice.message
@@ -690,11 +704,11 @@ export function ConsoleMain(props: ConsoleMainProps) {
           agyConversationId={agyConversationId}
           running={running}
           activeTurnId={activeTurnId}
-          sessionModel={effectiveSession?.model ?? null}
-          sessionEffort={effectiveSession?.reasoningEffort ?? null}
+          sessionModel={normalizedSession?.model ?? null}
+          sessionEffort={normalizedSession?.reasoningEffort ?? null}
           usage={acpUsage}
           hasHistory={structure.length > 0}
-          cwd={effectiveSession?.cwd ?? null}
+          cwd={normalizedSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
           onTriggerBtw={onTriggerBtw}
           onHandoffComplete={(result) => {

@@ -520,6 +520,7 @@ export async function startAcpPrompt(
   state.currentTurnId = turnId;
   state.updatedAt = now;
   updateStatus(state, "running");
+  setLocalAgyHubTurnActive(state.acpSessionId, true);
   notify(state, "snapshot", acpSessionSnapshot(state));
 
   void state.adapter
@@ -552,6 +553,7 @@ export async function startAcpPrompt(
       state.currentTurnId = null;
       updateStatus(state, turn.status === "failed" ? "error" : "idle");
       pushTurnPatch(state, turn);
+      setLocalAgyHubTurnActive(state.acpSessionId, false);
       scheduleIdleRelease(state);
     })
     .catch((error: Error) => {
@@ -564,6 +566,7 @@ export async function startAcpPrompt(
       updateStatus(state, "error");
       pushTurnPatch(state, turn);
       notify(state, "warning", { message: turn.error });
+      setLocalAgyHubTurnActive(state.acpSessionId, false);
       scheduleIdleRelease(state);
     });
   return { ok: true, mode: "start", turnId };

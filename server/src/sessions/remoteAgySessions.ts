@@ -10,6 +10,10 @@ import { isPythonMissingResult, runRemotePython } from "../rpc/windowsSsh.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import { recordSpeedEvent } from "../usage/speedTracker.js";
 import {
+  isLocalAgyHubTurnActive,
+  isWithinLocalAgyHubGraceWindow,
+} from "./localAgySessions.js";
+import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
@@ -73,6 +77,7 @@ export function evaluateRemoteAgyRuntimeActivity(options: {
   hasOpenTurn: boolean;
   serverNowMs?: number | null;
   previous?: RemoteAgyObservedState | null;
+  hubOwnedOrGrace?: boolean;
   now?: number;
 }): {
   status: "running" | "idle";
@@ -90,6 +95,19 @@ export function evaluateRemoteAgyRuntimeActivity(options: {
     ? options.fileSize
     : 0;
   const prev = options.previous ?? null;
+  if (options.hubOwnedOrGrace === true) {
+    return {
+      status: "idle",
+      liveOwner: null,
+      externalBusy: false,
+      externalActivity: null,
+      nextObserved: {
+        size: size || (prev?.size ?? 0),
+        mtimeMs: options.fileMtimeMs,
+        lastGrowthAt: null,
+      },
+    };
+  }
   const grew =
     prev !== null &&
     ((size > 0 && prev.size > 0 && size > prev.size) || options.fileMtimeMs > prev.mtimeMs);
@@ -582,6 +600,8 @@ export async function discoverRemoteAgySessions(
           hasOpenTurn: row.hasOpenTurn === true,
           serverNowMs: typeof parsed.serverNowMs === "number" ? parsed.serverNowMs : null,
           previous: observedGrowthCache.get(obsKey),
+          hubOwnedOrGrace:
+            isLocalAgyHubTurnActive(cid) || isWithinLocalAgyHubGraceWindow(cid, now),
           now,
         });
         if (updatedAt !== null) observedGrowthCache.set(obsKey, activity.nextObserved);
@@ -716,6 +736,8 @@ export async function readRemoteAgySessionTranscriptChecked(
     hasOpenTurn: state.hasOpenTurn,
     serverNowMs: typeof payload.serverNowMs === "number" ? payload.serverNowMs : null,
     previous: observedGrowthCache.get(obsKey),
+    hubOwnedOrGrace:
+      isLocalAgyHubTurnActive(cid) || isWithinLocalAgyHubGraceWindow(cid, now),
     now,
   });
   observedGrowthCache.set(obsKey, activity.nextObserved);
