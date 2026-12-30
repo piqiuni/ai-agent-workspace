@@ -5,6 +5,9 @@ import '../i18n/pmCatalogs';
 import type { ApprovalDecision, ApprovalEvent, Item, MediaRef } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { dispatchEditUserMessage } from './composer/ComposerMarkdownTools';
+import { parseHandoffUserMessage } from '../lib/handoffPromptParse';
+import { AiErrorAnalyzeButton } from './AiErrorAnalyzeButton';
+import { formatTurnTimestamp } from '../lib/sessionUsage';
 import {
   asRecord,
   clampText,
@@ -39,6 +42,9 @@ function normalizeType(type: string): string {
 export const TranscriptItem = memo(function TranscriptItem({
   id,
   store,
+  sessionId = null,
+  timestampMs = null,
+  showAgentHeader = false,
   onOpenFile,
   onOpenMedia,
   onOpenSwarm,
@@ -46,6 +52,9 @@ export const TranscriptItem = memo(function TranscriptItem({
 }: {
   id: string;
   store: TranscriptStore;
+  sessionId?: string | null;
+  timestampMs?: number | null;
+  showAgentHeader?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
@@ -64,6 +73,9 @@ export const TranscriptItem = memo(function TranscriptItem({
     <div className="transcript-item" data-transcript-item={id}>
       <ItemBody
         item={item}
+        sessionId={sessionId}
+        timestampMs={timestampMs}
+        showAgentHeader={showAgentHeader}
         onOpenFile={onOpenFile}
         onOpenMedia={onOpenMedia}
         onOpenSwarm={onOpenSwarm}
@@ -75,12 +87,18 @@ export const TranscriptItem = memo(function TranscriptItem({
 
 function ItemBody({
   item,
+  sessionId,
+  timestampMs,
+  showAgentHeader,
   onOpenFile,
   onOpenMedia,
   onOpenSwarm,
   eagerMedia,
 }: {
   item: Item;
+  sessionId?: string | null;
+  timestampMs?: number | null;
+  showAgentHeader?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
@@ -92,6 +110,7 @@ function ItemBody({
       return (
         <UserMessage
           item={item}
+          timestampMs={timestampMs}
           onOpenFile={onOpenFile}
           onOpenMedia={onOpenMedia}
           eagerMedia={eagerMedia}
@@ -101,6 +120,7 @@ function ItemBody({
       return (
         <AgentMessage
           item={item}
+          showHeader={showAgentHeader}
           onOpenFile={onOpenFile}
           onOpenMedia={onOpenMedia}
           eagerMedia={eagerMedia}
@@ -128,7 +148,7 @@ function ItemBody({
     case 'media':
       return <MediaItem item={item} onOpenMedia={onOpenMedia} eagerMedia={eagerMedia} />;
     case 'error':
-      return <ErrorItem item={item} />;
+      return <ErrorItem item={item} sessionId={sessionId} />;
     default:
       return <GenericFallbackItem item={item} />;
   }
@@ -136,20 +156,27 @@ function ItemBody({
 
 function UserMessage({
   item,
+  timestampMs = null,
   onOpenFile,
   onOpenMedia,
   eagerMedia,
 }: {
   item: Item;
+  timestampMs?: number | null;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   eagerMedia?: boolean;
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [copied, setCopied] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const messageText = item.text ?? '';
+  const parsedHandoff = useMemo(() => parseHandoffUserMessage(item.text), [item.text]);
+  const messageText = parsedHandoff.isHandoff ? parsedHandoff.userText : (item.text ?? '');
   const media = useMemo(() => collectMedia(item), [item]);
+  const formattedTime = useMemo(() => {
+    const rawTs = timestampMs ?? readNumber(asRecord(item.raw), 'timestamp') ?? null;
+    return rawTs ? formatTurnTimestamp(rawTs, locale) : null;
+  }, [item.raw, locale, timestampMs]);
   useEffect(() => {
     setLightboxIndex(null);
   }, [item.id]);
@@ -172,12 +199,11 @@ function UserMessage({
 
   return (
     <div className="item-row item-row--user" data-message-role="user">
-      <div className="user-message">
-        <div className="item-author">{t('console.item.you')}</div>
+      <div className="user-message" data-handoff-stripped={parsedHandoff.isHandoff ? 'true' : undefined}>
         <div className="user-content">
-          {item.text ? (
+          {messageText ? (
             <Markdown
-              source={item.text}
+              source={messageText}
               onOpenFile={onOpenFile}
               media={media}
               onOpenMediaIndex={setLightboxIndex}
@@ -193,35 +219,49 @@ function UserMessage({
             onViewerIndexChange={setLightboxIndex}
           />
         </div>
-        {messageText ? (
-          <div className="user-message__actions">
-            <button type="button" className="user-message__action-btn" data-testid="user-msg-collect"
-              title={t('pm.collect.title')} aria-label={t('pm.collect.title')}
-              onClick={event => collectChatMessage(event.currentTarget, messageText, item.id)}>
-              <Inbox size={12} aria-hidden="true" /><span>{t('pm.collect.title')}</span>
-            </button>
-            <button
-              type="button"
-              className={`user-message__action-btn${copied ? ' is-copied' : ''}`}
-              aria-label={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
-              title={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
-              data-testid="user-msg-copy"
-              onClick={() => void copyMessage()}
-            >
-              {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-              <span>{copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}</span>
-            </button>
-            <button
-              type="button"
-              className="user-message__action-btn"
-              aria-label={t('console.item.editMessage')}
-              title={t('console.item.editMessage')}
-              data-testid="user-msg-edit"
-              onClick={editMessage}
-            >
-              <Pencil size={12} aria-hidden="true" />
-              <span>{t('console.item.editMessage')}</span>
-            </button>
+        {messageText || formattedTime ? (
+          <div className="user-message__footer">
+            {formattedTime ? (
+              <time
+                className="user-message__time"
+                dateTime={formattedTime.iso}
+                title={formattedTime.title}
+                data-testid="user-msg-time"
+              >
+                {formattedTime.clock}
+              </time>
+            ) : null}
+            {messageText ? (
+              <div className="user-message__actions">
+                <button type="button" className="user-message__action-btn" data-testid="user-msg-collect"
+                  title={t('pm.collect.title')} aria-label={t('pm.collect.title')}
+                  onClick={event => collectChatMessage(event.currentTarget, messageText, item.id)}>
+                  <Inbox size={12} aria-hidden="true" /><span>{t('pm.collect.title')}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`user-message__action-btn${copied ? ' is-copied' : ''}`}
+                  aria-label={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
+                  title={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
+                  data-testid="user-msg-copy"
+                  onClick={() => void copyMessage()}
+                >
+                  {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  <span>{copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="user-message__action-btn"
+                  aria-label={t('console.item.editMessage')}
+                  title={t('console.item.editMessage')}
+                  data-testid="user-msg-edit"
+                  onClick={editMessage}
+                >
+                  <Pencil size={12} aria-hidden="true" />
+                  <span>{t('console.item.editMessage')}</span>
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -231,11 +271,13 @@ function UserMessage({
 
 export function AgentMessage({
   item,
+  showHeader = false,
   onOpenFile,
   onOpenMedia,
   eagerMedia,
 }: {
   item: Item;
+  showHeader?: boolean;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   eagerMedia?: boolean;
@@ -259,10 +301,12 @@ export function AgentMessage({
       data-message-role="agent"
     >
       <div className="agent-message">
-        <div className="item-author item-author--agent">
-          <span className="agent-message__mark" aria-hidden="true" />
-          <span>{t('console.item.agentReply')}</span>
-        </div>
+        {showHeader ? (
+          <div className="item-author item-author--agent">
+            <span className="agent-message__mark" aria-hidden="true" />
+            <span>{t('console.item.agentReply')}</span>
+          </div>
+        ) : null}
         <div className="agent-message__content">
           {trimmedText ? (
             <Markdown
@@ -446,13 +490,15 @@ function CommandItem({ item }: { item: Item }) {
   );
 }
 
-function ErrorItem({ item }: { item: Item }) {
+function ErrorItem({ item, sessionId = null }: { item: Item; sessionId?: string | null }) {
   const { t } = useT();
+  const errorMessage = item.text ?? t('console.item.sessionError');
   return (
     <div className="item-row item-row--error">
       <div className="error-banner">
         <AlertTriangle size={14} aria-hidden="true" />
-        <span>{item.text ?? t('console.item.sessionError')}</span>
+        <span>{errorMessage}</span>
+        <AiErrorAnalyzeButton errorMessage={errorMessage} source="transcript-error" sessionId={sessionId} />
       </div>
     </div>
   );

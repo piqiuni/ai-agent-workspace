@@ -23,7 +23,7 @@ import type { SessionIndexHostWarning } from '../../lib/sessionIndexWarnings';
 import { IconButton } from '../ui';
 import { HostStatusDot } from '../HostStatusDot';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
-import { AgentProviderBadge, resolveAgentProvider, tagToneIndex } from '../AgentProviderBadge';
+import { AgentProviderBadge, resolveAgentProvider, tagToneIndex, type AgentBadgeProviderId } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 import {
@@ -140,9 +140,30 @@ function WorkspaceSessionsList({
   ) => void;
 }) {
   const { t } = useT();
-  const sessions = sessionsOverride
+  const rawSessions = sessionsOverride
     ? visibleWorkspaceSessions(sessionsOverride, archivedView)
     : visibleWorkspaceSessions(node.sessions, archivedView);
+  const chainMap = new Map<string, { session: SessionSummary; providers: AgentBadgeProviderId[] }>();
+  const sessions: SessionSummary[] = [];
+  for (const s of rawSessions) {
+    const gid = s.turnLinkGroupId;
+    if (!gid) { sessions.push(s); continue; }
+    const provs = (s.linkedProviders ?? []).filter(Boolean) as AgentBadgeProviderId[];
+    const cur = (s.provider ?? 'codex') as AgentBadgeProviderId;
+    const prev = chainMap.get(gid);
+    if (!prev) {
+      const merged = [...new Set<AgentBadgeProviderId>([...provs, cur])];
+      chainMap.set(gid, { session: s, providers: merged });
+      sessions.push(s);
+      continue;
+    }
+    for (const p of [...provs, cur]) if (!prev.providers.includes(p)) prev.providers.push(p);
+    if (isSessionRowActive(node.hostId, s, selectedHostId, selectedSessionId)) {
+      const idx = sessions.indexOf(prev.session);
+      if (idx >= 0) sessions[idx] = s;
+      prev.session = s;
+    }
+  }
   const projectId = node.logicalProjectId ?? node.workspaceId ?? node.workspaceKey;
 
   if (sessions.length === 0) {
@@ -268,11 +289,17 @@ function WorkspaceSessionsList({
               ) : null}
             </span>
             <span className="paseo-session-row__meta">
-              <AgentProviderBadge
-                session={session}
-                compact
-                className="paseo-session-row__provider"
-              />
+              {(() => {
+                const chain = session.turnLinkGroupId ? chainMap.get(session.turnLinkGroupId) : undefined;
+                if (chain && chain.providers.length > 1) {
+                  return (
+                    <span className="rail-chain-icons" title={t('handoff.foldedCount', { count: chain.providers.length })}>
+                      {chain.providers.map((p) => <AgentProviderBadge key={p} provider={p} compact />)}
+                    </span>
+                  );
+                }
+                return <AgentProviderBadge session={session} compact className="paseo-session-row__provider" />;
+              })()}
               {externalActive ? (
                 <span
                   className="paseo-session-row__owner"

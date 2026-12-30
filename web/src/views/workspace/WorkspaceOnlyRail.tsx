@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  FolderKanban,
-  FolderPlus,
-  Plus,
-  Search,
-  X,
+  Archive, ChevronsDownUp, ChevronsUpDown, Download, FolderKanban, FolderPlus, Plus, Search, X,
 } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
 import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
@@ -35,6 +28,8 @@ import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
 import { WorkspaceRailByHostList } from './WorkspaceRailByHostList';
 import { WorkspaceRailCard } from './WorkspaceRailCard';
 import { useWorkspaceRailContextMenu } from './useWorkspaceRailContextMenu';
+import { useWorkspaceImportAndMove } from './useWorkspaceImportAndMove';
+import '../../i18n/uxOverhaulCatalogs';
 import { ProjectFirstWorkspaceCards } from '../../components/rail/ProjectFirstWorkspaceTree';
 import { HostWarningPopover } from '../../components/rail/HostWarningPopover';
 import { RailQuotaFooter } from '../../components/rail/RailQuotaFooter';
@@ -349,6 +344,7 @@ export function WorkspaceOnlyRail({
   }, [hostNodes]);
 
   const taskWorkspaceById = useMemo(() => new Map(taskWorkspaces.map((tw) => [tw.id, tw])), [taskWorkspaces]);
+  const importMove = useWorkspaceImportAndMove({ hosts, workspaces, taskWorkspaces, sessionsByHost, hostFilter });
   useWorkspaceRailContextMenu({
     asideRef, hostById, projectNodeByKey, taskWorkspaceById,
     sessionsByHost, selectedHostId, selectedSessionId, unread, sessionContextHandlers,
@@ -360,7 +356,8 @@ export function WorkspaceOnlyRail({
     onToggleArchiveTaskWorkspace, onOpenTaskWorkspaceFolder, onOpenProjectFolder, onOpenWorkspaceTerminal,
     onToggleWorkspacePin: standaloneActions?.onTogglePin,
     onRequestArchiveWorkspace: standaloneActions?.onRequestArchive,
-    onVerifyWorkspace, onOpenSettings: onOpenProjectSettings ?? onOpenSettings, t,
+    onVerifyWorkspace, onRequestMoveSession: importMove.requestMoveSession,
+    onOpenSettings: onOpenProjectSettings ?? onOpenSettings, t,
   });
 
   const totalWorkspaces = hostNodes.reduce(
@@ -493,6 +490,7 @@ export function WorkspaceOnlyRail({
             onToggleCollapse={() => toggleWorkspaceCard(projectKey)} onToggleTask={toggleTask}
             onSelectTaskWorkspace={onSelectTaskWorkspace} onSelectTaskSession={onSelectTaskSession}
             onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+            onDropSessionOnTask={importMove.handleDropSessionOnTask}
           />
         );
       });
@@ -538,6 +536,7 @@ export function WorkspaceOnlyRail({
         onCreateTaskWorkspace={onCreateTaskWorkspace}
         onSelectTaskWorkspace={onSelectTaskWorkspace}
         onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+        onDropSessionOnTask={importMove.handleDropSessionOnTask}
       />
     );
   };
@@ -606,12 +605,8 @@ export function WorkspaceOnlyRail({
             <span>{archivedTaskCount}</span>
           </button>
         ) : null}
-        <IconButton
-          icon={FolderPlus}
-          label={t('workspace.mode.addWorkspace')}
-          variant="solid"
-          onClick={onImportProjects}
-        />
+        <IconButton icon={Download} iconSize={13} label={t('workspace.import.action')} data-testid="ws-rail-import-btn" onClick={importMove.openImport} />
+        <IconButton icon={FolderPlus} label={t('workspace.mode.addWorkspace')} variant="solid" onClick={onImportProjects} />
       </div>
 
       <div className="rail-search ws-only-rail__search">
@@ -772,9 +767,8 @@ export function WorkspaceOnlyRail({
         <HostWarningPopover mode="aggregated" warnings={hostWarnings} onRetryHost={onRetryHost} onRetryAll={onRetrySessions} placement="top" />
         <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
       </footer>
-      {worktreeTarget ? (
-        <TaskWorkspaceWorktreeDialog workspace={worktreeTarget} onClose={() => setWorktreeTarget(null)} />
-      ) : null}
+      {worktreeTarget ? <TaskWorkspaceWorktreeDialog workspace={worktreeTarget} onClose={() => setWorktreeTarget(null)} /> : null}
+      {importMove.modals}
     </aside>
   );
 }

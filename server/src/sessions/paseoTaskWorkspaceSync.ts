@@ -11,8 +11,10 @@ import { db, inImmediateTransaction } from "../db/core.js";
 import {
   bindTaskWorkspaceSession,
   ensureTaskWorkspacesSchema,
+  getTaskWorkspace,
   insertTaskWorkspaceIfMissing,
   listTaskWorkspaces,
+  reconcileExternalTaskWorkspaceWorktree,
   syncExternalTaskWorkspaceArchive,
 } from "../db/taskWorkspaces.js";
 import {
@@ -132,6 +134,102 @@ function normalizeComparableProjectCwd(raw: string, homePath?: string | null): s
   return trimmed;
 }
 
+function tryLocalRealpath(rawPath: string | null | undefined): string | null {
+  if (!rawPath) return null;
+  try {
+    return fs.realpathSync(rawPath);
+  } catch {
+    return null;
+  }
+}
+
+function tryLocalIsMainRepo(dirPath: string | null | undefined): boolean | null {
+  if (!dirPath) return null;
+  const gitEntry = path.join(dirPath, ".git");
+  try {
+    const stat = fs.statSync(gitEntry);
+    if (stat.isDirectory()) return true;
+    if (stat.isFile()) {
+      const head = fs.readFileSync(gitEntry, "utf8").slice(0, 512).trim();
+      if (head.startsWith("gitdir:")) return false;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export interface ResolvedPaseoWorktreeBinding {
+  projectCwd: string;
+  worktreePath: string | null;
+  branchName: string | null;
+  worktreeIsMainAlias: boolean;
+}
+
+export function resolvePaseoWorktreeBinding(input: {
+  raw: Record<string, unknown>;
+  host: HostRow;
+  cwd: string;
+  mappedProjectRoot: string | null;
+  mappedProjectRealRoot: string | null;
+  isValidDir: (cwd: string | null) => cwd is string;
+  pathKey: (cwd: string) => string;
+}): ResolvedPaseoWorktreeBinding {
+  const { raw, host, cwd, mappedProjectRoot, mappedProjectRealRoot, isValidDir, pathKey } = input;
+  const isLocal = host.config.kind === "local";
+  const rawMainRepo =
+    nonEmptyStr(raw.mainRepoRoot ?? raw.repoRoot ?? raw.projectRoot) ?? mappedProjectRoot;
+  const mainRepoRoot = rawMainRepo
+    ? normalizeComparableProjectCwd(rawMainRepo, host.config.homePath)
+    : null;
+  const rawWorktreeRoot = nonEmptyStr(raw.worktreeRoot);
+  const worktreeRoot = rawWorktreeRoot
+    ? normalizeComparableProjectCwd(rawWorktreeRoot, host.config.homePath)
+    : null;
+  const projectCwd = mainRepoRoot && isValidDir(mainRepoRoot) ? mainRepoRoot : cwd;
+
+  const realCwd = nonEmptyStr(raw._realCwd) ?? (isLocal ? tryLocalRealpath(cwd) : null);
+  const realWt = nonEmptyStr(raw._realWorktreeRoot) ?? (isLocal ? tryLocalRealpath(worktreeRoot) : null);
+  const realMain =
+    nonEmptyStr(raw._realMainRepoRoot) ??
+    mappedProjectRealRoot ??
+    (isLocal ? tryLocalRealpath(mainRepoRoot) : null);
+  const realProject = realMain ?? (projectCwd === cwd ? realCwd : isLocal ? tryLocalRealpath(projectCwd) : null);
+
+  const canonicalKey = (p: string | null | undefined, realP: string | null | undefined): string | null => {
+    const chosen = realP || p;
+    return chosen ? pathKey(chosen) : null;
+  };
+  const projectKey = canonicalKey(projectCwd, realProject);
+  const cwdKey = canonicalKey(cwd, realCwd);
+  const wtKey = worktreeRoot ? canonicalKey(worktreeRoot, realWt) : null;
+
+  const explicitMainFlag =
+    typeof raw._worktreeIsMainRepo === "boolean" ? raw._worktreeIsMainRepo : null;
+  const detectedMainFlag =
+    explicitMainFlag ??
+    (isLocal ? tryLocalIsMainRepo(realWt || worktreeRoot || realCwd || cwd) : null);
+
+  const wtMatchesProject = Boolean(wtKey && projectKey && wtKey === projectKey);
+  const cwdMatchesProject = Boolean(cwdKey && projectKey && cwdKey === projectKey);
+  const worktreeIsMainAlias = Boolean(
+    detectedMainFlag === true ||
+      wtMatchesProject ||
+      (!worktreeRoot && mainRepoRoot && cwdMatchesProject),
+  );
+
+  let worktreePath: string | null = null;
+  if (!worktreeIsMainAlias) {
+    if (worktreeRoot && isValidDir(worktreeRoot)) {
+      worktreePath = worktreeRoot;
+    } else if (mainRepoRoot && cwdKey && projectKey && cwdKey !== projectKey) {
+      worktreePath = cwd;
+    }
+  }
+  const branchName = nonEmptyStr(raw.branch);
+  return { projectCwd, worktreePath, branchName, worktreeIsMainAlias };
+}
+
 /**
  * Resolves the managed + already-imported project CWDs allowed for automatic
  * incremental Paseo task-workspace sync on `host`. Returns `undefined` when
@@ -206,11 +304,14 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
   };
 
   const projectRootById = new Map<string, string>();
+  const projectRealRootById = new Map<string, string>();
   for (const proj of rawProjects) {
     const projectId = nonEmptyStr(proj.projectId ?? proj.id);
     const rawRoot = nonEmptyStr(proj.rootPath ?? proj.cwd ?? proj.path);
     const rootPath = rawRoot ? normalizeComparableProjectCwd(rawRoot, host.config.homePath) : null;
+    const realRoot = nonEmptyStr(proj._realRootPath);
     if (projectId && rootPath) projectRootById.set(projectId, rootPath);
+    if (projectId && realRoot) projectRealRootById.set(projectId, realRoot);
   }
 
   const isValidDir = (cwd: string | null): cwd is string => {
@@ -246,16 +347,21 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
 
       const rawProjectId = nonEmptyStr(raw.projectId);
       const mappedProjectRoot = rawProjectId ? projectRootById.get(rawProjectId) ?? null : null;
-      const rawMainRepo =
-        nonEmptyStr(raw.mainRepoRoot ?? raw.repoRoot ?? raw.projectRoot) ?? mappedProjectRoot;
-      const mainRepoRoot = rawMainRepo
-        ? normalizeComparableProjectCwd(rawMainRepo, host.config.homePath)
-        : null;
+      const mappedProjectRealRoot = rawProjectId ? projectRealRootById.get(rawProjectId) ?? null : null;
       const rawWorktreeRoot = nonEmptyStr(raw.worktreeRoot);
       const worktreeRoot = rawWorktreeRoot
         ? normalizeComparableProjectCwd(rawWorktreeRoot, host.config.homePath)
         : null;
-      const projectCwd = mainRepoRoot && isValidDir(mainRepoRoot) ? mainRepoRoot : cwd;
+      const resolved = resolvePaseoWorktreeBinding({
+        raw,
+        host,
+        cwd,
+        mappedProjectRoot,
+        mappedProjectRealRoot,
+        isValidDir,
+        pathKey,
+      });
+      const { projectCwd, worktreePath, branchName, worktreeIsMainAlias } = resolved;
       if (
         !isAllowedProjectCwd(projectCwd) &&
         !isAllowedProjectCwd(cwd) &&
@@ -264,13 +370,6 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
         knownWsIds.add(paseoWsId);
         continue;
       }
-      const worktreePath =
-        worktreeRoot && isValidDir(worktreeRoot)
-          ? worktreeRoot
-          : mainRepoRoot && pathKey(cwd) !== pathKey(projectCwd)
-            ? cwd
-            : null;
-      const branchName = nonEmptyStr(raw.branch);
       const boundAgents = agentsByPaseoWs.get(paseoWsId) ?? [];
       const fallbackAgentTitle = boundAgents.find((entry) => entry.title?.trim())?.title ?? null;
       const title =
@@ -308,8 +407,29 @@ export function syncPaseoTaskWorkspacesFromSnapshot(
         createdAt,
         updatedAt,
       });
-      if (inserted) importedTaskWorkspaces += 1;
-      else if (archived) syncExternalTaskWorkspaceArchive(userId, sovrelId, true);
+      if (inserted) {
+        importedTaskWorkspaces += 1;
+      } else {
+        if (archived) syncExternalTaskWorkspaceArchive(userId, sovrelId, true);
+        if (worktreeIsMainAlias) {
+          const existing = getTaskWorkspace(userId, sovrelId);
+          const storedKey = existing?.worktreePath ? pathKey(existing.worktreePath) : null;
+          const realProject = nonEmptyStr(raw._realMainRepoRoot) ?? mappedProjectRealRoot ?? nonEmptyStr(raw._realCwd);
+          const realWt = nonEmptyStr(raw._realWorktreeRoot);
+          const aliasMatches =
+            !storedKey ||
+            storedKey === pathKey(projectCwd) ||
+            (realProject ? storedKey === pathKey(realProject) : false) ||
+            (realWt ? storedKey === pathKey(realWt) : false) ||
+            (worktreeRoot ? storedKey === pathKey(worktreeRoot) : false);
+          if (existing?.worktreePath && aliasMatches) {
+            reconcileExternalTaskWorkspaceWorktree(userId, sovrelId, {
+              worktreePath: null,
+              branchName,
+            });
+          }
+        }
+      }
 
       const orderedAgents = boundAgents
         .filter((agent) => archived || (!agent.archived && !agent.archivedAt))

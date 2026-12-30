@@ -77,7 +77,7 @@ test('full transcript keeps message styles, tool summaries and long metrics insi
           const table = node.querySelector('.md-table-wrap')!;
           return {
             overflow: node.scrollWidth - node.clientWidth,
-            authorInline: controls.getBoundingClientRect().bottom <= text.getBoundingClientRect().top,
+            authorInline: controls.getBoundingClientRect().top >= text.getBoundingClientRect().bottom - 2,
             border: getComputedStyle(bubble).borderLeftWidth,
             left: bubble.getBoundingClientRect().left - node.getBoundingClientRect().left,
             right: node.getBoundingClientRect().right - bubble.getBoundingClientRect().right,
@@ -157,10 +157,9 @@ test('Issue #349: user and agent messages expose stable role and author markers'
   );
 
   assert.match(userHtml, /data-message-role="user"/);
-  assert.match(userHtml, /class="item-author">You</);
+  assert.match(userHtml, /class="user-message__footer"/);
+  assert.doesNotMatch(userHtml, /class="item-author">You</);
   assert.match(agentHtml, /data-message-role="agent"/);
-  assert.match(agentHtml, /class="item-author item-author--agent"/);
-  assert.match(agentHtml, /Agent reply/);
   assert.match(agentHtml, /class="agent-message__content"/);
 });
 
@@ -243,7 +242,7 @@ test('Issue #349: footer timestamp carries relative, absolute, clock and full IS
   assert.match(html, /<time[^>]*data-turn-time="15:42"/);
   assert.match(html, /dateTime="2026-06-10T[^"]+\.000Z"/);
   assert.match(html, /title="Wednesday, June 10, 2026/);
-  assert.match(html, /turn-footer-meta__absolute/);
+  assert.match(html, /turn-footer-meta__time/);
   assert.match(html, /data-turn-duration="31\.0s"/);
 });
 

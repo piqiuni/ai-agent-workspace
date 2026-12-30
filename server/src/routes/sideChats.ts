@@ -83,6 +83,7 @@ sideChatsRouter.post("/:id/side", requireUser, async (req: Request, res: Respons
             ? body.message
             : null,
       directModel: parseDirectModelBody(body.directModel),
+      permission: body.permission === "workspace-write" ? "workspace-write" : "readonly",
     });
     res.status(201).json({
       sideChat: publicSideChat(created.sideChat),

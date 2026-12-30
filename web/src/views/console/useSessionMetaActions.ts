@@ -500,10 +500,20 @@ export function useSessionMetaActions({
       if (!targetHostId || !targetSession) return;
       handlersRef.current.onForkSession?.(targetHostId, targetSession);
     };
+    const onAutoNamed = (event: Event) => {
+      const detail = (event as CustomEvent<{ hostId?: string; sessionId?: string; title?: string }>).detail;
+      if (!detail?.hostId || !detail?.sessionId || !detail?.title) return;
+      invalidateSessionIndexCache();
+      patchLocalSessionMeta(detail.hostId, detail.sessionId, (entry) =>
+        applySessionRenameResult(entry, detail.title!, t('console.title.untitledSession'), detail.title!),
+      );
+    };
     window.addEventListener(SOVREL_FORK_SESSION_EVENT, onForkEvent);
+    window.addEventListener('sovrel:session-auto-named', onAutoNamed);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener(SOVREL_FORK_SESSION_EVENT, onForkEvent);
+      window.removeEventListener('sovrel:session-auto-named', onAutoNamed);
     };
   }, [renameTarget, tagsTarget]);
 

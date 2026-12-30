@@ -221,7 +221,7 @@ test('Issue 349: blank draft options render inline and survive option edits', ()
   );
   assert.match(html, /data-testid="draft-composer-options"/);
   assert.match(html, /data-active-provider="claude-code"/);
-  assert.match(html, />Claude</);
+  assert.match(html, /data-agent-provider="claude-code"[^>]*aria-label="Claude"/);
   assert.match(html, /data-testid="composer-model-effort-trigger"/);
   assert.match(html, /claude-opus-4-6/);
   assert.match(html, /Workspace write/);

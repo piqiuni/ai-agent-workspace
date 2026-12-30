@@ -1097,7 +1097,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/search` | `q`, `host`, `project`, `provider`, `status`, `archived=0\|1\|all`, `includeContent=0\|1`, `limit`, `fresh=1` | `{ results: [{ session, score, matchedFields, snippet }], total, scannedContent, warnings }` |
 | GET | `/api/sessions/naming/settings` | - | `{ settings, presets }` |
-| PUT | `/api/sessions/naming/settings` | `{ settings }` or `{ app, projects }` | `{ settings }` |
+| PUT | `/api/sessions/naming/settings` | `{ settings }` or `{ app, projects }` (rules accept optional `modelEndpointId` & `modelId`) | `{ settings }` |
 | POST | `/api/sessions/naming/preview` | `{ prompt, projectId?, hostId?, cwd?, provider?, rule? }` | `{ title, ruleSource, preset, matchedType, referencedActiveTitles, deduplicated }` |
 | POST | `/api/sessions/naming/apply` | `{ provider, hostId, nativeId, prompt, projectId?, cwd?, force? }` | `{ applied, reason, title, ruleSource, preset, matchedType, referencedActiveTitles, deduplicated }` |
 | GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
@@ -1613,7 +1613,7 @@ relation is durable even when the Provider thread is temporary.
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/conversations/side/executors` | - | `{ endpoints }` (safe Direct Model endpoints, zero secrets) |
-| POST | `/api/conversations/:parentConversationId/side` | `{ mode?, workspaceId?, storage?, model?, reasoningEffort?, initialMessage?, directModel?, hostId? }` | 201 `{ sideChat, session }` |
+| POST | `/api/conversations/:parentConversationId/side` | `{ mode?, workspaceId?, storage?, model?, reasoningEffort?, initialMessage?, directModel?, hostId?, permission?: "readonly" \| "workspace-write" }` | 201 `{ sideChat, session }` (`permission` defaults to `"readonly"`) |
 | GET | `/api/conversations/:parentConversationId/side` | - | `{ sideChats }` |
 | POST | `/api/conversations/:parentConversationId/side/:relationId/messages` | `{ text, directModel? }` | 202 `{ ok, messageId, sideChat }` |
 | GET | `/api/conversations/:parentConversationId/side/:relationId/stream` | - | Unified SSE (`meta`, `user_message`, `assistant_delta`, `assistant_done`, `status`, `done`, `error`) |
@@ -2375,3 +2375,15 @@ Archive failures are explicit: `400 archive_empty`, `archive_too_many`, or
 `archive_invalid_ids`; `404 archive_files_missing` includes `requestedCount`,
 `missingCount`, and `missingIds` without returning a partial ZIP; and
 `413 archive_too_large` asks the client to reduce its selection.
+
+## Task workspace worktree context (#713)
+
+`GET /api/task-workspaces/:id/worktree` returns `{ gitContext }` with the existing
+`state`, `branch`, `path`, and `changed` fields plus additive read-only repository
+context:
+
+- `repoWorktrees?: GitWorktreeEntry[]`: all worktrees returned by `git worktree list --porcelain` for the subtask's `projectCwd` (including the main checkout and linked worktrees).
+- `branches?: { name: string; current: boolean; worktreePath: string | null }[]`: local `refs/heads` branches from `git for-each-ref`.
+
+Both local and authorized SSH Hosts populate `repoWorktrees` and `branches` best-effort
+without failing when a repository or host is unavailable.

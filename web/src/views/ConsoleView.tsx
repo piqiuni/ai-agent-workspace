@@ -33,6 +33,7 @@ import { ConsoleArtifacts } from './console/ConsoleArtifacts';
 import { scheduleIdleDialogPreload } from './console/ConsoleDialogs';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
 import { ConsoleHeader } from './console/ConsoleHeader';
+import { AiErrorAnalyzeButton } from '../components/AiErrorAnalyzeButton';
 import { ConsoleMain } from './console/ConsoleMain';
 import { SecondarySplitPane, useConsoleSplitStage } from './console/SecondarySplitPane';
 import { SessionActions } from './console/SessionActions';
@@ -712,6 +713,7 @@ export function ConsoleView({
         {error ? (
           <div className="console-error">
             <span>{error}</span>
+            <AiErrorAnalyzeButton errorMessage={error} source="console" hostId={selectedHostId} sessionId={selectedSessionId} cwd={session?.cwd} />
             <IconButton icon={X} label={t('console.action.dismissError')} onClick={() => setError('')} />
           </div>
         ) : null}

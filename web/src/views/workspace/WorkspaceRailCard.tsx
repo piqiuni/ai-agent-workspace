@@ -22,6 +22,7 @@ import {
 } from './taskWorkspaceMatch';
 import { TaskWorkspaceList } from './TaskWorkspaceList';
 import { WorkspaceCardSessionList } from './WorkspaceCardSessionList';
+import type { DraggedSessionPayload } from './MoveSessionWorktreeDialog';
 import { useT } from '../../i18n/store';
 
 export function formatWorkspacePathHint(cwd: string | null, maxChars = 34): string {
@@ -83,6 +84,7 @@ export interface WorkspaceRailCardProps {
   }) => void;
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onDropSessionOnTask?: (payload: DraggedSessionPayload, targetTask: TaskWorkspace) => void;
 }
 
 export function WorkspaceRailCard({
@@ -112,6 +114,7 @@ export function WorkspaceRailCard({
   onCreateTaskWorkspace,
   onSelectTaskWorkspace,
   onNewSessionForTaskWorkspace,
+  onDropSessionOnTask,
 }: WorkspaceRailCardProps) {
   const { t } = useT();
   const Icon = unmanaged ? FolderOpen : ws.kind === 'worktree' ? GitBranch : Folder;
@@ -351,6 +354,7 @@ export function WorkspaceRailCard({
           onSelectTaskWorkspace={onSelectTaskWorkspace}
           onSelectTaskSession={onSelectTaskSession}
           onNewSessionForTaskWorkspace={onNewSessionForTaskWorkspace}
+          onDropSessionOnTask={onDropSessionOnTask}
         />
       ) : null}
       {unboundActiveSessions.length > 0 && !collapsed ? (

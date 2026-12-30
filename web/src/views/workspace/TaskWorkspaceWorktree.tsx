@@ -6,6 +6,7 @@ import type { TaskWorkspaceGitContext } from '../../lib/api/taskWorkspaces';
 import type { GitWorktreeEntry } from '../../lib/api/git';
 import { IconButton } from '../../components/ui';
 import { useT } from '../../i18n/store';
+import '../../i18n/uxOverhaulCatalogs';
 import { isWorkspaceScopeError, localizedWorkspaceError } from '../../lib/workspaceVerification';
 
 const queue: Array<() => void> = [];
@@ -117,13 +118,18 @@ export function TaskWorkspaceWorktreeDialog({
     window.addEventListener('keydown', escape);
     return () => { generation.current++; window.removeEventListener('keydown', escape); previousFocus?.focus(); };
   }, [current.id]);
-  async function change(action: 'bind' | 'cleanup' | 'unbind', create = false) {
+  async function change(action: 'bind' | 'cleanup' | 'unbind', create = false, overrideTarget?: string) {
     setBusy(true); setError('');
     try {
-      let selected = target;
+      let selected = overrideTarget ?? target;
       if (create) {
         // A successfully created checkout is retained if binding fails; never create it twice.
-        const created = await api.gitCreateWorktree(current.hostId, { cwd: current.projectCwd, branchName: branch || undefined });
+        const baseBranch = context?.branch ?? current.branchName ?? undefined;
+        const created = await api.gitCreateWorktree(current.hostId, {
+          cwd: current.projectCwd,
+          branchName: branch || undefined,
+          baseBranch,
+        });
         selected = created.worktreePath;
         setTarget(selected);
         setBranch('');
@@ -171,10 +177,45 @@ export function TaskWorkspaceWorktreeDialog({
           {t('workspace.worktree.confirm')}</label>
         <div className="dialog-foot task-ws-worktree-actions">
           <button className="button button--small button--accent" type="button" disabled={blocked || !target} onClick={() => void change('bind')}>{t('workspace.worktree.bind')}</button>
-          <button className="button button--small" type="button" disabled={blocked || !branch.trim()} onClick={() => void change('bind', true)}>{t('workspace.worktree.create')}</button>
+          <button className="button button--small" type="button" disabled={blocked || !branch.trim()} onClick={() => void change('bind', true)}>{t('workspace.worktree.createDerived')}</button>
           <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('unbind')}>{t('workspace.worktree.unbind')}</button>
           <button className="button button--small" type="button" disabled={blocked || !current.worktreePath} onClick={() => void change('cleanup')}><Trash2 size={13} />{t('workspace.worktree.cleanup')}</button>
         </div>
+        {(context?.repoWorktrees?.length || context?.branches?.length) ? (
+          <section className="task-ws-repo-worktrees" data-testid="task-ws-repo-worktrees">
+            <strong>{t('workspace.worktree.repoListTitle')}</strong>
+            {context?.repoWorktrees?.map((wt) => (
+              <div key={wt.path} className="task-ws-repo-worktrees__row">
+                <GitBranch size={11} aria-hidden="true" />
+                <span>{wt.branch ?? wt.head?.slice(0, 8) ?? 'HEAD'}</span>
+                {wt.isMain ? <span className="canvas-chip">{t('workspace.worktree.mainBadge')}</span> : null}
+                <span className="ws-import-row__meta" title={wt.path}>{wt.path}</span>
+                {!wt.isMain && !wt.locked && !wt.prunable && !wt.bare && wt.path !== current.worktreePath ? (
+                  <button
+                    type="button"
+                    className="button button--small"
+                    disabled={blocked}
+                    onClick={() => void change('bind', false, wt.path)}
+                  >
+                    {t('workspace.worktree.bindThis')}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+            {context?.branches?.length ? (
+              <>
+                <span className="ws-import-row__meta">{t('workspace.worktree.branchOnlyTitle')}</span>
+                <div className="task-ws-repo-worktrees__row">
+                  {context.branches.map((br) => (
+                    <span key={br.name} className={br.current ? 'canvas-chip canvas-chip--ok' : 'canvas-chip'} title={br.worktreePath ?? undefined}>
+                      {br.name}
+                    </span>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </div>
   </div>, document.body);

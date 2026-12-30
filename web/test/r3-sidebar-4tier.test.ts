@@ -266,8 +266,8 @@ test('4-tier expansion reveals active session at sort_order=8 with aria-current 
   assert.match(wsRailHtml, /data-task-ws-sessions="wks_9b481a2da65fb844"/);
   assert.match(wsRailHtml, /Target Session At Order 8/);
   assert.match(wsRailHtml, /data-task-ws-session="agy:01a274ef-2d41-7760-b560-1a733d648121"[^>]*aria-current="true"/);
-  // Unbound session is NOT hidden when childTasks.length > 0
-  assert.match(wsRailHtml, /Unbound Live Chat/);
+  // Unbound session is grouped under the collapsed standalone toggle by default
+  assert.match(wsRailHtml, /data-ws-standalone-label=/);
 
   // 2) Rail (View 1 "原生会话") renders uniform flat chronological list with ZERO workspace/subtask folders
   const nativeRailHtml = renderToStaticMarkup(
@@ -324,7 +324,7 @@ test('4-tier expansion reveals active session at sort_order=8 with aria-current 
   assert.match(standaloneHtml, /is-ancestor-active/);
   assert.match(standaloneHtml, /data-ancestor-active="true"/);
 
-  // 4) WorkspaceRailCard keeps unbound session visible when childTasks > 0
+  // 4) WorkspaceRailCard renders collapsed standalone toggle when childTasks > 0
   const hostNode = groupHostWorkspaces([zgca], sessionsByHost, new Map(), projects, {
     workspaces: [ws],
   })[0]!;
@@ -345,7 +345,7 @@ test('4-tier expansion reveals active session at sort_order=8 with aria-current 
       onNewSessionForWorkspace: () => {},
     }),
   );
-  assert.match(cardHtml, /Unbound Live Chat/);
+  assert.match(cardHtml, /data-ws-standalone-label=/);
 });
 
 test('remotePaseoSessions passes homePath as argv[1] to discover script and 4-tier CSS obeys mathematical indent & token hygiene', async () => {

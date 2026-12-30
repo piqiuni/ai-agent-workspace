@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, GitBranch, Layers, Plus } from 'lucide-react';
 import type { SessionSummary, TaskWorkspace } from '../../lib/api';
 import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
-import { tagToneIndex } from '../../components/AgentProviderBadge';
+import { tagToneIndex, AgentProviderBadge } from '../../components/AgentProviderBadge';
+import type { DraggedSessionPayload } from './MoveSessionWorktreeDialog';
 import { IconButton } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
@@ -22,18 +23,12 @@ import {
 } from './taskWorkspaceMatch';
 import { DEFAULT_VISIBLE_SESSIONS } from './WorkspaceCardSessionList';
 
-const PROVIDER_LABELS: Record<string, string> = {
-  codex: 'Codex',
-  agy: 'AGY',
-  'claude-code': 'Claude',
-};
-
-function formatShortWorktreePath(rawPath: string | null | undefined): string {
+const formatShortWorktreePath = (rawPath: string | null | undefined): string => {
   if (!rawPath) return '';
   const parts = rawPath.replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
   if (parts.length <= 1) return parts[0] ?? rawPath;
   return `…/${parts.at(-1)}`;
-}
+};
 
 export interface TaskWorkspaceListProps {
   listKey: string;
@@ -56,6 +51,7 @@ export interface TaskWorkspaceListProps {
   onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
   onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onDropSessionOnTask?: (payload: DraggedSessionPayload, targetTask: TaskWorkspace) => void;
 }
 
 export function TaskWorkspaceList({
@@ -78,8 +74,10 @@ export function TaskWorkspaceList({
   onSelectTaskWorkspace,
   onSelectTaskSession,
   onNewSessionForTaskWorkspace,
+  onDropSessionOnTask,
 }: TaskWorkspaceListProps) {
   const { t } = useT();
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [localExpandedTasks, setLocalExpandedTasks] = useState<Set<string>>(() => {
     const initial = new Set<string>();
     for (const tw of items) {
@@ -192,7 +190,7 @@ export function TaskWorkspaceList({
             <div
               className={`task-ws-item${selected ? ' is-selected' : ''}${
                 ancestorActive ? ' is-ancestor-active' : ''
-              }${tw.archived ? ' is-archived' : ''}`}
+              }${tw.archived ? ' is-archived' : ''}${dropTargetId === tw.id ? ' is-drop-target' : ''}`}
               data-task-workspace-id={tw.id}
               data-workspace-key={key}
               data-ancestor-active={ancestorActive ? 'true' : undefined}
@@ -201,6 +199,25 @@ export function TaskWorkspaceList({
               data-context-label={tw.title}
               data-context-path={dir}
               data-host-id={tw.hostId}
+              onDragOver={onDropSessionOnTask ? (event) => {
+                if (!event.dataTransfer.types.includes('application/x-sovrel-session')) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                if (dropTargetId !== tw.id) setDropTargetId(tw.id);
+              } : undefined}
+              onDragLeave={onDropSessionOnTask ? () => {
+                if (dropTargetId === tw.id) setDropTargetId(null);
+              } : undefined}
+              onDrop={onDropSessionOnTask ? (event) => {
+                const raw = event.dataTransfer.getData('application/x-sovrel-session');
+                setDropTargetId(null);
+                if (!raw) return;
+                event.preventDefault();
+                try {
+                  const parsed = JSON.parse(raw) as DraggedSessionPayload;
+                  if (parsed?.hostId && parsed?.sessionId) onDropSessionOnTask(parsed, tw);
+                } catch { /* ignore malformed drag payload */ }
+              } : undefined}
             >
               {boundSessions.length > 0 ? (
                 <button
@@ -320,7 +337,6 @@ export function TaskWorkspaceList({
               >
                 {visibleSessions.map((session) => {
                   const provider = session.provider ?? 'codex';
-                  const providerLabel = PROVIDER_LABELS[provider] ?? provider;
                   const rowHostId = session.hostId ?? tw.hostId;
                   const sessionActive = isSessionRowActive(
                     rowHostId,
@@ -352,12 +368,20 @@ export function TaskWorkspaceList({
                     <button
                       key={session.id}
                       type="button"
+                      draggable
                       className={`task-ws-session-row${sessionActive ? ' is-selected' : ''}`}
                       data-task-ws-session={session.id}
                       data-context-type="session"
                       data-host-id={rowHostId}
                       data-session-id={session.id}
                       aria-current={sessionActive ? 'true' : undefined}
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(
+                          'application/x-sovrel-session',
+                          JSON.stringify({ hostId: rowHostId, sessionId: session.id, provider, cwd: session.cwd ?? tw.worktreePath ?? tw.projectCwd, sourceTaskId: tw.id, title }),
+                        );
+                        event.dataTransfer.effectAllowed = 'move';
+                      }}
                       title={[
                         t('workspace.hierarchy.workspaceSession', {
                           host: resolvedHost,
@@ -377,12 +401,7 @@ export function TaskWorkspaceList({
                         aria-hidden="true"
                       />
                       <span className="task-ws-session-row__title">{title}</span>
-                      <span
-                        className="task-ws-session-row__provider"
-                        data-provider={provider}
-                      >
-                        {providerLabel}
-                      </span>
+                      <AgentProviderBadge session={session} compact />
                       {when ? (
                         <span className="task-ws-session-row__time">{when}</span>
                       ) : null}

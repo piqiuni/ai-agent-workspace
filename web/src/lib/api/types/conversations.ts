@@ -120,7 +120,7 @@ export interface ConversationSideChatRecord {
   status: SideChatStatus;
   model: string | null;
   reasoningEffort: string | null;
-  permission: 'readonly';
+  permission: 'readonly' | 'workspace-write';
   parentStatus: string | null;
   childStatus: string | null;
   error: string | null;
@@ -139,6 +139,7 @@ export interface CreateSideChatInput {
   reasoningEffort?: string | null;
   initialMessage?: string | null;
   directModel?: SideChatDirectModelSelection | null;
+  permission?: 'readonly' | 'workspace-write';
 }
 
 export interface AgyConversation extends SessionSummary {

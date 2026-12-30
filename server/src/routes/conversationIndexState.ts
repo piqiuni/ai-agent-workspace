@@ -37,6 +37,8 @@ export interface IndexedSession extends Record<string, unknown> {
   archivedByUnresolved: boolean;
   delegationCount?: number;
   activeDelegationCount?: number;
+  turnLinkGroupId?: string | null;
+  linkedProviders?: ProviderId[];
   unread: boolean;
   customTitle?: string | null;
   markedUnread?: boolean;
@@ -62,7 +64,7 @@ export interface IndexedSession extends Record<string, unknown> {
     requestedStorage: "ephemeral" | "persistent";
     storageDowngraded: boolean;
     status: "creating" | "ready" | "failed" | "closed";
-    permission: "readonly";
+    permission: "readonly" | "workspace-write";
   } | null;
 }
 

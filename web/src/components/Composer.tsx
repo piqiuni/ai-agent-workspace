@@ -30,6 +30,8 @@ import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from '
 import { IconButton } from './ui';
 import { ComposerProjectContext } from './composer/ComposerProjectContext';
 import { noteGoalSent } from '../lib/goalMode';
+import { applyMarkdownListAutoIndent } from '../lib/composerMarkdownEdit';
+import { AiErrorAnalyzeButton } from './AiErrorAnalyzeButton';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
@@ -491,7 +493,12 @@ function ScopedComposer({
         </div>
       ) : null}
 
-      {error ? <div className="composer-error">{error}</div> : null}
+      {error ? (
+        <div className="composer-error">
+          <span>{error}</span>
+          <AiErrorAnalyzeButton errorMessage={error} source="composer" hostId={hostId} sessionId={sessionId} cwd={cwd} />
+        </div>
+      ) : null}
 
       {hasSession && sendBlockReason ? (
         <div className="composer-capability-warning">{sendBlockReason}</div>
@@ -555,10 +562,21 @@ function ScopedComposer({
           aria-label={t('composer.aria.message')}
           onFocus={() => { menus.closeMenu(); setTemplatesOpen(false); setReuseOpen(false); }}
           onChange={(event) => {
-            const value = event.target.value;
+            const raw = event.target.value;
+            const composing = (event.nativeEvent as InputEvent | undefined)?.isComposing === true;
+            const auto = !composing
+              ? applyMarkdownListAutoIndent(textRef.current, raw, event.target.selectionStart ?? raw.length)
+              : null;
+            const value = auto ? auto.text : raw;
             if (error === slashBlockReason) setError('');
             persistText(value);
-            pickers.syncPicker(value, event.target.selectionStart ?? value.length);
+            if (auto) {
+              const target = event.target;
+              window.requestAnimationFrame(() => {
+                try { target.setSelectionRange(auto.selectionStart, auto.selectionEnd); } catch { /* ignore */ }
+              });
+            }
+            pickers.syncPicker(value, auto ? auto.selectionStart : (event.target.selectionStart ?? value.length));
           }}
           onKeyDown={onKeyDown}
         />

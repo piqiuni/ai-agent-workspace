@@ -13,7 +13,8 @@ export type MessageKey = keyof typeof zhCN
   | keyof typeof import('./agentCatalogs').agentZh
   | keyof typeof import('./providerDiscoveryCatalogs').providerDiscoveryZh
   | keyof typeof import('./locales/zh-CN/milestones').milestones
-  | keyof typeof import('./namingCatalogs').namingZh;
+  | keyof typeof import('./namingCatalogs').namingZh
+  | keyof typeof import('./uxOverhaulCatalogs').uxOverhaulZh;
 
 /** Every locale catalog must contain exactly the zh-CN keys. */
 export type Catalog = Record<keyof typeof zhCN, string>
@@ -29,6 +30,7 @@ export type Catalog = Record<keyof typeof zhCN, string>
   & Partial<Record<keyof typeof import('./agentCatalogs').agentZh, string>>
   & Partial<Record<keyof typeof import('./providerDiscoveryCatalogs').providerDiscoveryZh, string>>
   & Partial<Record<keyof typeof import('./locales/zh-CN/milestones').milestones, string>>
-  & Partial<Record<keyof typeof import('./namingCatalogs').namingZh, string>>;
+  & Partial<Record<keyof typeof import('./namingCatalogs').namingZh, string>>
+  & Partial<Record<keyof typeof import('./uxOverhaulCatalogs').uxOverhaulZh, string>>;
 
 export type Locale = 'zh-CN' | 'en-US';

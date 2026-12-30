@@ -133,6 +133,58 @@ base_real = os.path.realpath(base)
 projects = read_json_records(base_real, os.path.join("projects", "projects.json"), ("projects",))
 workspaces = read_json_records(base_real, os.path.join("projects", "workspaces.json"), ("workspaces",))
 
+def real_dir_or_none(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    expanded = os.path.expanduser(value.strip())
+    if not os.path.isabs(expanded):
+        return None
+    try:
+        real = os.path.realpath(expanded)
+        return real if os.path.isdir(real) else None
+    except Exception:
+        return None
+
+def worktree_is_main_repo(real_dir):
+    if not real_dir:
+        return None
+    git_entry = os.path.join(real_dir, ".git")
+    try:
+        if os.path.isdir(git_entry):
+            return True
+        if os.path.isfile(git_entry):
+            with open(git_entry, "r", encoding="utf-8", errors="ignore") as f:
+                content = f.read(512).strip()
+            if content.startswith("gitdir:"):
+                return False
+    except Exception:
+        pass
+    return None
+
+for proj in projects:
+    raw_root = proj.get("rootPath") or proj.get("cwd") or proj.get("path")
+    real_root = real_dir_or_none(raw_root)
+    if real_root:
+        proj["_realRootPath"] = real_root
+
+for ws in workspaces:
+    real_cwd = real_dir_or_none(ws.get("cwd") or ws.get("rootPath") or ws.get("path"))
+    real_wt = real_dir_or_none(ws.get("worktreeRoot"))
+    real_main = real_dir_or_none(ws.get("mainRepoRoot") or ws.get("repoRoot") or ws.get("projectRoot"))
+    if real_cwd:
+        ws["_realCwd"] = real_cwd
+    if real_wt:
+        ws["_realWorktreeRoot"] = real_wt
+        flag = worktree_is_main_repo(real_wt)
+        if flag is not None:
+            ws["_worktreeIsMainRepo"] = flag
+    elif real_cwd:
+        flag = worktree_is_main_repo(real_cwd)
+        if flag is not None:
+            ws["_worktreeIsMainRepo"] = flag
+    if real_main:
+        ws["_realMainRepoRoot"] = real_main
+
 agents = []
 agents_root = os.path.join(base_real, "agents")
 if os.path.isdir(agents_root) and not os.path.islink(agents_root):

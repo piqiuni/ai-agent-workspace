@@ -268,18 +268,16 @@ test('R4 Item #4: View 2 (WorkspaceOnlyRail & WorkspaceRailCard) displays standa
 
   // Total active session count = 11 (1 bound + 10 standalone), NOT 1 subtask
   assert.match(wsRailHtml, /ws-rail-card__total-count[^>]*aria-label="11 个会话"[^>]*>11</);
-  // Both subtasks AND standalone chats render uniformly with "独立对话 · 10" label
+  // Both subtasks AND collapsed standalone toggle render uniformly with "独立对话 · 10" label
   assert.match(wsRailHtml, /子任务 A/);
-  assert.match(wsRailHtml, /独立对话 · 10/);
-  assert.match(wsRailHtml, /Standalone Alpha Chat/);
-  // Hidden count is 10 - 8 = 2 (NOT total 10)
-  assert.match(wsRailHtml, /展开更多 \(2\)/);
+  assert.match(wsRailHtml, /aria-expanded="false" data-ws-standalone-label=[^>]*>.*独立对话 · 10/);
+  assert.doesNotMatch(wsRailHtml, /Standalone Alpha Chat/);
   // Separate + (standalone session) and FolderPlus (new subtask) buttons
   assert.match(wsRailHtml, /ws-rail-card__new-task[^>]*aria-label="在 AI创作 下新建子任务"/);
   assert.match(wsRailHtml, /ws-rail-card__new"[^>]*aria-label="在 AI创作 中新建会话"/);
-  // Orphan project group also renders unbound 1st-level sessions
+  // Orphan project group also renders collapsed standalone toggle alongside Orphan Task
   assert.match(wsRailHtml, /Orphan Task/);
-  assert.match(wsRailHtml, /Orphan Standalone Thread/);
+  assert.match(wsRailHtml, /data-ws-standalone-label=[^>]*>.*独立对话 · 1/);
 
   // filterWorkspaceHostNodes matches standalone 1st-level session titles
   const nodes = groupHostWorkspaces([win], sessionsByHost, new Map(), projects, { workspaces: [ws] });
@@ -347,7 +345,7 @@ test('R4 Item #4: View 2 (WorkspaceOnlyRail & WorkspaceRailCard) displays standa
     onCloseDrawer: () => {},
   });
   const slotHtml = renderToStaticMarkup(createElement(React.Fragment, null, slots.desktopRail));
-  assert.match(slotHtml, /Standalone Alpha Chat/);
+  assert.match(slotHtml, /aria-expanded="false" data-ws-standalone-label=[^>]*>.*独立对话 · 10/);
 
   // WorkspaceRailCard renders standalone label only when childTasks > 0
   const noTaskCard = renderToStaticMarkup(

@@ -339,9 +339,9 @@ test('AgentProviderBadge renders filled pill boxes and PaseoHostTree removes red
     );
     assert.match(
       badgeHtml,
-      new RegExp(`class="agent-badge agent-badge--${expectedId} agent-badge--compact"`),
+      new RegExp(`class="agent-badge agent-badge--${expectedId} agent-badge--compact agent-badge--icon-only"`),
     );
-    assert.match(badgeHtml, new RegExp(`>${expectedLabel}<`));
+    assert.match(badgeHtml, new RegExp(`aria-label="${expectedLabel}"[^>]*role="img"><svg`));
     if (expectedOrigin) {
       assert.match(badgeHtml, /data-origin-source="paseo"/);
     }

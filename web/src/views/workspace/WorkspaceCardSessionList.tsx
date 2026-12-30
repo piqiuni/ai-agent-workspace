@@ -1,19 +1,16 @@
 import * as React from 'react';
 import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { SessionSummary } from '../../lib/api';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { formatRelative } from '../../lib/format';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
+import { AgentProviderBadge } from '../../components/AgentProviderBadge';
 import { useT } from '../../i18n/store';
+import '../../i18n/uxOverhaulCatalogs';
 
 export const DEFAULT_VISIBLE_SESSIONS = 8;
-
-const PROVIDER_BADGE_LABELS: Record<string, string> = {
-  codex: 'Codex',
-  agy: 'AGY',
-  'claude-code': 'Claude',
-};
 
 export interface WorkspaceCardSessionListProps {
   ws: PaseoWorkspaceNode;
@@ -41,6 +38,7 @@ export function WorkspaceCardSessionList({
 }: WorkspaceCardSessionListProps) {
   const { t } = useT();
   const [showAll, setShowAll] = useState(false);
+  const [standaloneExpanded, setStandaloneExpanded] = useState(false);
 
   if (sessions.length === 0) return null;
 
@@ -55,6 +53,7 @@ export function WorkspaceCardSessionList({
     activeIdx >= DEFAULT_VISIBLE_SESSIONS ? activeIdx + 1 : DEFAULT_VISIBLE_SESSIONS;
   const visible = showAll ? sorted : sorted.slice(0, effectiveLimit);
   const hiddenCount = Math.max(0, sorted.length - visible.length);
+  const listVisible = !showStandaloneLabel || standaloneExpanded || activeIdx >= 0;
 
   return (
     <div
@@ -63,16 +62,19 @@ export function WorkspaceCardSessionList({
       data-ws-card-sessions={ws.workspaceKey}
     >
       {showStandaloneLabel ? (
-        <div
-          className="ws-card-sessions__label"
+        <button
+          type="button"
+          className="ws-card-sessions__toggle"
+          aria-expanded={listVisible}
           data-ws-standalone-label={ws.workspaceKey}
+          onClick={() => setStandaloneExpanded((prev) => !prev)}
         >
-          {t('workspace.mode.standaloneSessionsLabel', { count: sorted.length })}
-        </div>
+          {listVisible ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
+          <span>{t('workspace.mode.standaloneSessionsLabel', { count: sorted.length })}</span>
+        </button>
       ) : null}
-      {visible.map((session) => {
+      {listVisible ? visible.map((session) => {
         const provider = session.provider ?? 'codex';
-        const providerLabel = PROVIDER_BADGE_LABELS[provider] ?? provider;
         const rowHostId = session.hostId ?? ws.hostId;
         const active = isSessionRowActive(rowHostId, session, activeHostId, selectedSessionId);
         const statusClass =
@@ -96,12 +98,20 @@ export function WorkspaceCardSessionList({
           <button
             key={session.id}
             type="button"
+            draggable
             className={`ws-card-session-row${active ? ' is-selected' : ''}`}
             data-ws-card-session={session.id}
             data-context-type="session"
             data-host-id={rowHostId}
             data-session-id={session.id}
             aria-current={active ? 'true' : undefined}
+            onDragStart={(event) => {
+              event.dataTransfer.setData(
+                'application/x-sovrel-session',
+                JSON.stringify({ hostId: rowHostId, sessionId: session.id, provider, cwd: session.cwd ?? ws.cwd ?? null }),
+              );
+              event.dataTransfer.effectAllowed = 'move';
+            }}
             title={[
               t('workspace.hierarchy.standaloneSession', {
                 host: hostName ?? rowHostId,
@@ -116,17 +126,12 @@ export function WorkspaceCardSessionList({
           >
             <span className={`ws-card-session-row__dot${statusClass}`} aria-hidden="true" />
             <span className="ws-card-session-row__title">{title}</span>
-            <span
-              className="ws-card-session-row__provider"
-              data-provider={provider}
-            >
-              {providerLabel}
-            </span>
+            <AgentProviderBadge session={session} compact />
             {when ? <span className="ws-card-session-row__time">{when}</span> : null}
           </button>
         );
-      })}
-      {hiddenCount > 0 ? (
+      }) : null}
+      {listVisible && hiddenCount > 0 ? (
         <button
           type="button"
           className="ws-card-sessions__more"

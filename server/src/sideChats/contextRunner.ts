@@ -23,9 +23,10 @@ import {
   SideChatError,
   type SideChatDirectModelSelection,
   type SideChatExecutionMode,
+  type SideChatPermission,
   type SideChatStreamMessage,
 } from "../sideChatContract.js";
-import { SIDE_CHAT_POLICY, type SideChatStreamListener } from "./nativeDispatch.js";
+import { SIDE_CHAT_POLICY, SIDE_CHAT_RW_FIX_POLICY, type SideChatStreamListener } from "./nativeDispatch.js";
 
 const MAX_CONTEXT_SESSIONS = 128;
 const CONTEXT_SESSION_TTL_MS = 30 * 60_000;
@@ -59,6 +60,7 @@ export interface BtwContextSession {
   contextTurnCount: number;
   cliHost: HostRow | null;
   cliModel: string | null;
+  permission: SideChatPermission;
   messages: SideChatStreamMessage[];
   status: "idle" | "running" | "error" | "closed";
   activeAbort: AbortController | null;
@@ -317,10 +319,12 @@ function defaultStreamChat(
 }
 
 function buildSystemPrompt(session: BtwContextSession): string {
+  const isRwFix = session.permission === "workspace-write";
   return [
-    SIDE_CHAT_POLICY,
-    "You are answering an in-place /btw read-only side question using a redacted snapshot of the parent conversation.",
-    "Do not modify files, execute tools, or claim to continue the parent turn. Answer concisely.",
+    isRwFix ? SIDE_CHAT_RW_FIX_POLICY : SIDE_CHAT_POLICY,
+    isRwFix
+      ? "You are diagnosing an error in a fallback context side chat without live workspace write tools. Provide exact root cause, file paths, and minimal concrete patch steps."
+      : "You are answering an in-place /btw read-only side question using a redacted snapshot of the parent conversation.\nDo not modify files, execute tools, or claim to continue the parent turn. Answer concisely.",
     "",
     "--- Redacted Parent Snapshot (Reference Only) ---",
     session.contextSnapshot,
@@ -573,6 +577,7 @@ export function createContextSession(
     contextTurnCount: number;
     cliHost: HostRow | null;
     cliModel?: string | null;
+    permission?: SideChatPermission;
     priorMessages?: SideChatStreamMessage[];
     initialMessage?: string | null;
   },
@@ -594,6 +599,7 @@ export function createContextSession(
     contextTurnCount: input.contextTurnCount,
     cliHost: input.cliHost,
     cliModel: input.cliModel ?? null,
+    permission: input.permission === "workspace-write" ? "workspace-write" : "readonly",
     messages: input.priorMessages ? [...input.priorMessages] : [],
     status: "idle",
     activeAbort: null,

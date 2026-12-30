@@ -586,6 +586,8 @@ test('Playwright E2E: 0px tab shift on SessionActions open, low-latency header t
     await page.keyboard.press('Escape');
 
     // #652: right-click standalone 3rd-level session shows full session menu (>2 items)
+    const soloToggle = page.locator('[data-ws-standalone-label]').first();
+    if (await soloToggle.count()) await soloToggle.click();
     await page.click('[data-ws-card-session="s-1"]', { button: 'right' });
     await page.waitForSelector('[data-testid="desktop-context-menu"]');
     const soloMenuCount = await page.locator('[data-testid="desktop-context-menu"] [role="menuitem"]').count();

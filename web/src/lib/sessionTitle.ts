@@ -25,6 +25,20 @@ const STRAY_CLOSING_WRAPPER_RE = new RegExp(
   `<\\/(?:${INTERNAL_WRAPPER_TAG_NAMES})\\s*>`,
   'gi',
 );
+const HANDOFF_HEADER_PREFIX = '[Cross-Agent Handoff Context]';
+const NEXT_TURN_MARKER_RE = /^###\s+Next Turn Instruction\s*$/im;
+
+function stripHandoffEnvelope(raw: string): string {
+  let text = raw;
+  for (let i = 0; i < 4; i += 1) {
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith(HANDOFF_HEADER_PREFIX)) break;
+    const match = NEXT_TURN_MARKER_RE.exec(trimmed);
+    if (!match) return '';
+    text = trimmed.slice(match.index + match[0].length).replace(/^\r?\n/, '').trim();
+  }
+  return text;
+}
 
 function stripPairedWrapperBlocks(input: string): string {
   let current = input;
@@ -54,7 +68,8 @@ function workspaceBasename(cwd: string | null | undefined): string {
  */
 export function stripInternalSessionXml(raw: string | null | undefined): string {
   if (typeof raw !== 'string' || !raw) return '';
-  let text = stripPairedWrapperBlocks(raw);
+  let text = stripHandoffEnvelope(raw);
+  text = stripPairedWrapperBlocks(text);
   const userRequestMatch = text.match(USER_REQUEST_BLOCK_RE);
   if (userRequestMatch?.[1] !== undefined) {
     text = stripPairedWrapperBlocks(userRequestMatch[1]);

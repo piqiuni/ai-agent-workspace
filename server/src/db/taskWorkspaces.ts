@@ -276,6 +276,36 @@ export function syncExternalTaskWorkspaceArchive(
   return Number(result.changes ?? 0) > 0;
 }
 
+/**
+ * Heal legacy external (`paseo:`) rows whose stored `worktree_path` erroneously
+ * pointed at the main repo checkout (or a symlink alias to it), preserving
+ * user-owned title/tags/pin and keeping `branch_name` intact.
+ */
+export function reconcileExternalTaskWorkspaceWorktree(
+  userId: string,
+  id: string,
+  patch: { worktreePath: string | null; branchName?: string | null },
+): boolean {
+  const existing = getTaskWorkspace(userId, id);
+  if (!existing) return false;
+  const nextWorktree = patch.worktreePath?.trim() || null;
+  const nextBranch =
+    patch.branchName !== undefined
+      ? patch.branchName?.trim().slice(0, 120) || existing.branchName
+      : existing.branchName;
+  if (existing.worktreePath === nextWorktree && existing.branchName === nextBranch) {
+    return false;
+  }
+  const result = db
+    .prepare(
+      `UPDATE task_workspaces
+       SET worktree_path = ?, branch_name = ?, updated_at = ?
+       WHERE user_id = ? AND id = ?`,
+    )
+    .run(nextWorktree, nextBranch, Date.now(), userId, id);
+  return Number(result.changes ?? 0) > 0;
+}
+
 export function updateTaskWorkspace(
   userId: string,
   id: string,

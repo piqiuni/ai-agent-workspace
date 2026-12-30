@@ -8,9 +8,11 @@ import {
   type LogicalProject,
   type NamingPresetId,
   type NamingPresetMeta,
+  type SafeDirectModelExecutor,
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import '../../i18n/namingCatalogs';
+import '../../i18n/uxOverhaulCatalogs';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/93-recent-search-naming.css');
@@ -47,6 +49,7 @@ export function ConversationNamingCard({ scope, projects = [] }: ConversationNam
   const isZh = locale.toLowerCase().startsWith('zh');
   const [settings, setSettings] = useState<ConversationNamingSettings | null>(null);
   const [presets, setPresets] = useState<NamingPresetMeta[]>([]);
+  const [executors, setExecutors] = useState<SafeDirectModelExecutor[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id ?? '');
   const [samplePrompt, setSamplePrompt] = useState(
     isZh ? '请帮我修复 session stream 缓存失效和卡顿问题 #674' : 'Please fix session stream cache invalidation lag #674',
@@ -75,6 +78,12 @@ export function ConversationNamingCard({ scope, projects = [] }: ConversationNam
         if (!active) return;
         setError(cause instanceof Error ? cause.message : t('settings.naming.loadFailed'));
       });
+    void api
+      .sideChatExecutors()
+      .then((res) => {
+        if (active) setExecutors(res.endpoints);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -321,6 +330,43 @@ export function ConversationNamingCard({ scope, projects = [] }: ConversationNam
               onChange={(event) => updateActiveRule({ customPrompt: event.target.value })}
               placeholder={t('settings.naming.customPromptPlaceholder')}
             />
+          </label>
+
+          <label className="naming-field">
+            <span>{t('settings.naming.modelLabel')}</span>
+            <select
+              disabled={controlsDisabled}
+              value={
+                activeRule.modelEndpointId && activeRule.modelId
+                  ? `${activeRule.modelEndpointId}::${activeRule.modelId}`
+                  : ''
+              }
+              onChange={(event) => {
+                const raw = event.target.value;
+                if (!raw) {
+                  updateActiveRule({ modelEndpointId: null, modelId: null });
+                  return;
+                }
+                const sep = raw.indexOf('::');
+                if (sep <= 0) return;
+                updateActiveRule({
+                  modelEndpointId: raw.slice(0, sep),
+                  modelId: raw.slice(sep + 2),
+                });
+              }}
+            >
+              <option value="">{t('settings.naming.modelDefault')}</option>
+              {executors
+                .filter((ep) => ep.available && ep.models.length > 0)
+                .flatMap((ep) =>
+                  ep.models.map((m) => (
+                    <option key={`${ep.id}::${m.modelId}`} value={`${ep.id}::${m.modelId}`}>
+                      {ep.displayName} · {m.modelId}
+                    </option>
+                  )),
+                )}
+            </select>
+            <small className="naming-desc">{t('settings.naming.modelHint')}</small>
           </label>
         </div>
 
