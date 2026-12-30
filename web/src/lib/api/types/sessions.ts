@@ -173,6 +173,71 @@ export interface SessionIndexResponse extends SessionsResponse {
   warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
 }
 
+export type NamingPresetId =
+  | 'concise-intent'
+  | 'category-topic'
+  | 'workspace-topic'
+  | 'date-topic'
+  | 'custom';
+
+export interface NamingPresetMeta {
+  id: NamingPresetId;
+  template: string;
+  labelZh: string;
+  labelEn: string;
+  descZh: string;
+  descEn: string;
+}
+
+export interface ConversationNamingRule {
+  enabled: boolean;
+  preset: NamingPresetId;
+  template: string;
+  customPrompt: string;
+  referenceActiveSessions: boolean;
+  preserveManualTitle: boolean;
+  maxLength: number;
+}
+
+export interface ConversationNamingSettings {
+  app: ConversationNamingRule;
+  projects: Record<string, ConversationNamingRule>;
+}
+
+export interface AutoNamePreviewResponse {
+  title: string;
+  ruleSource: 'app' | 'project';
+  preset: NamingPresetId;
+  matchedType: string;
+  referencedActiveTitles: string[];
+  deduplicated: boolean;
+}
+
+export interface AutoNameApplyResponse {
+  applied: boolean;
+  title: string | null;
+  reason: string;
+  ruleSource: 'app' | 'project';
+  preset: NamingPresetId;
+  matchedType: string | null;
+  referencedActiveTitles: string[];
+  deduplicated: boolean;
+}
+
+export interface SessionDeepSearchResult {
+  session: SessionSummary;
+  score: number;
+  matchedFields: string[];
+  snippet: string | null;
+}
+
+export interface SessionDeepSearchResponse {
+  results: SessionDeepSearchResult[];
+  total: number;
+  scannedContent: number;
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
 export interface SessionStateInput {
   provider: ProviderId;
   hostId: string;

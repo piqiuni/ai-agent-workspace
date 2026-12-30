@@ -1,0 +1,119 @@
+/* /goal mode floating control strip above Composer (Codex App style).
+   Uses semantic theme tokens exclusively (zero literal colors). */
+
+.goal-banner-track {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 6px 16px 2px;
+  flex: none;
+}
+
+.goal-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 880px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.goal-banner--paused {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.goal-banner--idle {
+  border-color: var(--line-strong);
+}
+
+.goal-banner__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.goal-banner__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.goal-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-badge);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.goal-banner--paused .goal-banner__badge,
+.goal-banner--idle .goal-banner__badge {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--muted);
+}
+
+.goal-banner__turns {
+  color: var(--muted);
+  font-size: var(--fs-badge);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.goal-banner__objective {
+  color: var(--text);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-banner__error {
+  color: var(--danger);
+  font-size: var(--fs-badge);
+}
+
+.goal-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.goal-banner__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .goal-banner-track {
+    padding: 4px 8px 2px;
+  }
+  .goal-banner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .goal-banner__actions {
+    justify-content: flex-end;
+  }
+}

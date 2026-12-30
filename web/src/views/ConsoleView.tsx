@@ -102,7 +102,9 @@ export function ConsoleView({
   const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts, refreshHosts } = useHostsData();
   const { services } = useServicesCatalog(hosts);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [archivedView, setArchivedView] = useState(false);
+  const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+  const archivedView = archiveFilter === 'archived';
+  const setArchivedView = (value: boolean) => setArchiveFilter(value ? 'archived' : 'active');
   const [hostFilter, setHostFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState<ProviderId | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<SessionStatus | 'all'>('all');
@@ -131,7 +133,7 @@ export function ConsoleView({
     logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded, sessionsLoadError,
     indexWarnings, sessionsSnapshotAt, sessionsStale, sessionsRefreshing, retrySessions,
   } = useSessionIndex({
-    userId: user.id, hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
+    userId: user.id, hosts, hostFilter, search, archivedView, archiveFilter, providerFilter, statusFilter, projectFilter,
     onWorkspacesLoaded: setWorkspaces,
     onSessionsMerged: (merged) => setRunningStarts((cur) => mergeIndexedRunningStarts(cur, merged)),
   });
@@ -397,12 +399,12 @@ export function ConsoleView({
   });
   const railProps = {
     user, hosts: visibleHosts, sessionsByHost, projectsByHost, logicalProjects,
-    workspaces, taskWorkspaces: taskWs.taskWorkspaces, archivedView, loadingSessions: sessionsLoading, hostFilter,
+    workspaces, taskWorkspaces: taskWs.taskWorkspaces, archivedView, archiveFilter, loadingSessions: sessionsLoading, hostFilter,
     providerFilter, statusFilter, projectFilter, search, searchInputRef,
     selectedSessionId, selectedHostId, selectedWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     unread, runningStarts, approvalCounts: paseo.approvalCounts, indexWarning,
     sessionsSnapshotAt, sessionsStale, sessionsRefreshing,
-    onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
+    onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView, onArchiveFilter: setArchiveFilter,
     onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
     onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,
     onSelectSession: selectLiveSession,
@@ -750,7 +752,7 @@ export function ConsoleView({
   };
   const uxOverlayProps = {
     commandPaletteOpen: ux.commandPaletteOpen, commandPaletteTab: ux.commandPaletteTab, onCloseCommandPalette: () => ux.setCommandPaletteOpen(false),
-    activities, activeActivity, hosts, sessionsByHost: tabSessionsByHost, workspaces, taskWorkspaces: taskWs.taskWorkspaces,
+    activities, activeActivity, hosts, sessionsByHost: tabSessionsByHost, logicalProjects, workspaces, taskWorkspaces: taskWs.taskWorkspaces,
     onSelectActivity: setActiveActivity, onSelectSession: selectLiveSession, onRestoreSession: (h: string, s: typeof recentResumeSessions[number]['session']) => { void toggleSessionArchive(h, s, false); },
     onRestoreWorkspace: (ws: Workspace) => { void ux.restoreWorkspace(ws); }, onRestoreTaskWorkspace: (tw: TaskWorkspace) => { void taskWs.toggleArchive(tw, false); },
     onNewSession: draft.openDraftSession, onToggleRail: toggleRail, onOpenTerminal: toggleTerminalPanel, onToggleSplit: splitPane.canSplit ? splitPane.toggleSplit : undefined, onOpenSettings: openSettings,

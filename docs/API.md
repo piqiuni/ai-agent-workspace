@@ -1095,6 +1095,11 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid/input-control/diagnose` | - | `{ threadId, readOnly, connected, hostStatus, activeTurn, queuedInput, pendingApprovals, pendingRequests, inputControl, blockers, handoffReady }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
+| GET | `/api/sessions/search` | `q`, `host`, `project`, `provider`, `status`, `archived=0\|1\|all`, `includeContent=0\|1`, `limit`, `fresh=1` | `{ results: [{ session, score, matchedFields, snippet }], total, scannedContent, warnings }` |
+| GET | `/api/sessions/naming/settings` | - | `{ settings, presets }` |
+| PUT | `/api/sessions/naming/settings` | `{ settings }` or `{ app, projects }` | `{ settings }` |
+| POST | `/api/sessions/naming/preview` | `{ prompt, projectId?, hostId?, cwd?, provider?, rule? }` | `{ title, ruleSource, preset, matchedType, referencedActiveTitles, deduplicated }` |
+| POST | `/api/sessions/naming/apply` | `{ provider, hostId, nativeId, prompt, projectId?, cwd?, force? }` | `{ applied, reason, title, ruleSource, preset, matchedType, referencedActiveTitles, deduplicated }` |
 | GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
 | POST | `/api/sessions/mentions/resolve` | `{ provider, hostId, nativeId, identityKey?, turns?, itemIds? }` | `{ citation }` |
 | PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, archivedBy, archivedByUnresolved, lastReadAt }` |

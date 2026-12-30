@@ -5,6 +5,7 @@ import {
   getHost,
   isConversationEffectivelyArchived,
   listHosts,
+  listProjects,
   listTurnActivity,
   listTurnFailures,
   listWorkspaces,
@@ -55,8 +56,45 @@ import {
   parseConversationStatePatch,
   parseEphemeralSessionFilter,
 } from "./conversationStateHelpers.js";
+import { conversationNamingRouter } from "./conversationNaming.js";
+import { searchSessionsDeep } from "../sessionSearch.js";
 
 export const conversationsRouter = express.Router();
+
+conversationsRouter.use("/naming", conversationNamingRouter);
+
+conversationsRouter.get("/search", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const providerRaw = String(req.query.provider ?? "");
+  if (providerRaw && !PROVIDER_IDS.includes(providerRaw as ProviderId)) {
+    res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
+    return;
+  }
+  const archiveRaw = String(req.query.archived ?? "0");
+  if (!["0", "1", "all"].includes(archiveRaw)) {
+    res.status(400).json({ error: "archived filter is invalid", code: "validation_failed" });
+    return;
+  }
+  const hosts = listHosts(user.id).filter((h) => h.config.enabled !== false);
+  const projectNamesById = new Map<string, string>(
+    listProjects(user.id).map((p) => [p.id, p.name]),
+  );
+  const result = await searchSessionsDeep(user.id, {
+    hosts,
+    workspaces: listWorkspaces(user.id),
+    projectNamesById,
+    query: String(req.query.q ?? ""),
+    hostFilter: String(req.query.host ?? "") || undefined,
+    projectFilter: String(req.query.project ?? "") || undefined,
+    providerFilter: (providerRaw || null) as ProviderId | null,
+    statusFilter: String(req.query.status ?? "") || undefined,
+    archiveFilter: archiveRaw as "0" | "1" | "all",
+    includeContent: String(req.query.includeContent ?? "") === "1",
+    limit: Number(req.query.limit ?? 80) || 80,
+    fresh: String(req.query.fresh ?? "") === "1",
+  });
+  res.json(result);
+});
 
 conversationsRouter.get("/", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;

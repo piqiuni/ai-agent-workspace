@@ -16,6 +16,7 @@ import {
   isSessionActivelyRunning,
   isSessionWaitingApproval,
 } from './sessionStatus';
+import { searchRankedSessions } from './sessionSearch';
 
 export interface ProjectSessionEntry {
   host: Host;
@@ -77,6 +78,11 @@ export interface GlobalSessionMatch {
   session: SessionSummary;
   workspaceKey: string;
   workspaceName: string;
+  projectName?: string | null;
+  score?: number;
+  matchedField?: 'title' | 'tags' | 'project' | 'workspace' | 'preview' | 'host' | 'model' | 'id' | null;
+  snippet?: string | null;
+  highlightTerms?: string[];
 }
 
 export interface HostWorkspacesOptions {
@@ -412,7 +418,6 @@ export function searchGlobalSessions(
   logicalProjects: readonly LogicalProject[] = [],
   ungroupedLabel = 'Chats',
 ): GlobalSessionMatch[] {
-  const needle = query.trim().toLowerCase();
   const hostNodes = groupHostWorkspaces(
     hosts,
     sessionsByHost,
@@ -420,39 +425,31 @@ export function searchGlobalSessions(
     logicalProjects,
     { workspaces: managedWorkspaces, ungroupedLabel },
   );
-  const matches: GlobalSessionMatch[] = [];
+  const entries: Array<{
+    host: Host;
+    session: SessionSummary;
+    workspaceKey: string;
+    workspaceName: string;
+    projectName: string | null;
+  }> = [];
+  const projectNames = new Map(logicalProjects.map((project) => [project.id, project.name]));
 
   for (const hostNode of hostNodes) {
     const allNodes = [...hostNode.workspaces, ...hostNode.unmanaged];
     for (const wsNode of allNodes) {
       for (const session of wsNode.sessions) {
-        if (needle) {
-          const haystack = [
-            session.title,
-            session.id,
-            session.cwd ?? '',
-            session.preview ?? '',
-            session.provider ?? '',
-            wsNode.name,
-            hostNode.host.name,
-          ]
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(needle)) continue;
-        }
-        matches.push({
+        entries.push({
           host: hostNode.host,
           session,
           workspaceKey: wsNode.workspaceKey,
           workspaceName: wsNode.name,
+          projectName: session.projectId ? projectNames.get(session.projectId) ?? null : null,
         });
       }
     }
   }
 
-  return matches.sort(
-    (left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0),
-  );
+  return searchRankedSessions(entries, query, { logicalProjects });
 }
 
 // Legacy helpers preserved for compatibility with existing callers/tests.

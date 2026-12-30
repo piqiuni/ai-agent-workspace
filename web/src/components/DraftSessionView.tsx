@@ -33,6 +33,7 @@ import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } f
 import { buildComposerMessageContext, ComposerMentionChipBar } from './composer/ComposerMentionChipBar';
 import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
+import { noteGoalSent } from '../lib/goalMode';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { tNow, useT } from '../i18n/store';
@@ -415,6 +416,19 @@ function ScopedDraftSession({
         startedAt,
       });
       onSessionCreated(selectedHost.id, createdSession);
+      if (prompt.trim()) {
+        noteGoalSent(userId ?? '', selectedHost.id, createdSession.id, prompt);
+        void api
+          .applyAutoName({
+            provider: resolved.draft.provider,
+            hostId: selectedHost.id,
+            nativeId: createdSession.nativeId ?? createdSession.id.replace(/^(?:agy|claude):/, ''),
+            prompt,
+            projectId: createdSession.logicalProjectId ?? createdSession.projectId ?? null,
+            cwd: createdSession.cwd ?? resolved.draft.cwd ?? null,
+          })
+          .catch(() => undefined);
+      }
     } catch (cause: unknown) {
       dispatchSendActivity(false, selectedHost.id);
       setError(errorOf(cause, t('console.draft.createError')));

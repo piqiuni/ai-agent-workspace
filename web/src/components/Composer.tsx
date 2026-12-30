@@ -29,6 +29,7 @@ import { ComposerImageAttachButton, ComposerImageFileInput } from './composer/Co
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton } from './ui';
 import { ComposerProjectContext } from './composer/ComposerProjectContext';
+import { noteGoalSent } from '../lib/goalMode';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
@@ -196,6 +197,7 @@ function ScopedComposer({
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
+    noteGoalSent(userId ?? '', hostId, sessionId, message.text);
     const outboundText = serializeAutomationContextForPrompt(message.text, message.automationChips);
     if (message.projectSelection && (targetProvider !== currentProvider || currentProvider !== 'codex')) {
       throw new Error(t('projectContext.unsupported'));

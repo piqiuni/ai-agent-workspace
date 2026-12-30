@@ -259,6 +259,45 @@ export function useSessionMetaActions({
     [],
   );
 
+  const onAutoNameSession = useCallback(
+    (hostId: string, target: SessionSummary) => {
+      const identity = sessionStateIdentity(hostId, target);
+      const prompt = (target.preview || target.title || 'session').trim();
+      setBusy(true);
+      void api
+        .applyAutoName({
+          provider: identity.provider,
+          hostId: identity.hostId,
+          nativeId: identity.nativeId,
+          prompt,
+          projectId: target.projectId ?? null,
+          cwd: target.cwd ?? null,
+          force: true,
+        })
+        .then((result) => {
+          if (result.applied && result.title) {
+            invalidateSessionIndexCache();
+            patchLocalSessionMeta(hostId, target.id, (entry) =>
+              applySessionRenameResult(
+                entry,
+                result.title,
+                t('console.title.untitledSession'),
+                result.title,
+              ),
+            );
+            showToast(t('common.contextMenu.autoNamedToast', { title: result.title }));
+          }
+        })
+        .catch((cause: unknown) => {
+          setError(messageOf(cause, t('common.contextMenu.autoNameFailed')));
+        })
+        .finally(() => {
+          setBusy(false);
+        });
+    },
+    [patchLocalSessionMeta, setError, showToast, t],
+  );
+
   const onSubmitRename = useCallback(
     (hostId: string, target: SessionSummary, customTitle: string | null) => {
       const identity = sessionStateIdentity(hostId, target);
@@ -413,6 +452,7 @@ export function useSessionMetaActions({
     onOpenSessionInNewWindow,
     onCopyDeepLink,
     onRenameSession,
+    onAutoNameSession,
     onToggleUnread,
     onManageTags,
     onForkSession,
