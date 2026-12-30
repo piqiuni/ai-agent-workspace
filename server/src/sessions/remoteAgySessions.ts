@@ -693,7 +693,7 @@ export async function readRemoteAgySessionTranscriptChecked(
     if (result.code === 127) return { status: "missing" };
     throw new Error(
       result.stdoutOverflow
-        ? "Remote AGY transcript exceeded the 2 MiB output limit"
+        ? "Remote AGY transcript exceeded the 6 MiB output limit"
         : result.timedOut
           ? "Remote AGY transcript read timed out"
           : result.stderr.trim() || "Remote AGY transcript read failed",
