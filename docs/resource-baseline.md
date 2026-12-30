@@ -55,3 +55,17 @@
 1. WP1.5 在 Windows Tauri 桌面壳中重跑空闲与单会话测量。
 2. WP3/WP8 加入真实 Provider CLI 进程与受控任务测量；不把无推理 fixture 当作 Agent 任务负载。
 3. WP5 加入两个本机服务预览后，重新评估三 Agent 与两预览的目标。
+
+## v0.1.88 基线工具升级（#679）
+
+`scripts/measure-resource-baseline.mjs` 与纯函数模块 `scripts/measure-resource-baseline-lib.mjs` 现支持以下参数与口径：
+
+- **模式与阶段**：`--mode=synthetic|tauri-attach`、`--phase=visible|blurred|minimized|hidden`、`--pid=<pid>`、`--data-dir=<dir>`、`--read-only-attach`（默认拒绝附着生产端口 `8060` 或生产目录）。
+- **稳态与长窗口（opt-in）**：`--steady-state`、`--samples=N`（默认上限 30，稳态 120）、`--warmup-ms=MS`（稳态可达 300s 以覆盖 `BLUR_TRIM_DELAY=45s` / `MAIN_SUSPEND_DELAY=120s`）、`--interval-ms=MS`、`--duration-ms=MS`。
+- **新增指标**：进程角色分类（`shell` / `webview-renderer` / `webview-gpu` / `webview-utility` / `hub-gateway` / `agent`）、`pagedBytes`、单核等效 `cpuPercentSingleCore`、磁盘 `readBytesDelta`/`writeBytesDelta`、只读 SQLite `hub.db` 快照（`autoVacuumMode`、`pageSize`、`pageCount`、`freelistCount`、`freelistRatio`、`dbBytes`、`walBytes`、`shmBytes`）及合成模式 Hub 事件循环延迟（`hubRuntime`）。
+- **输出与门槛**：`--json-out=<file>`（经路径脱敏，严禁泄露用户目录）、`--budget=<file>` 与 `--check-budgets`（超预算返回非零退出码）。
+
+### 自动化工程检查 vs 低频人工真机验收
+
+- **自动化工程检查**（PR/CI 与本地可稳定运行）：`scripts/measure-resource-baseline.test.mjs`、`server/test/perf-slim-footprint.test.ts`、`web/test/perf-visibility-pause.test.ts`、`web/test/perf-render-guardrails.test.ts`，以及隔离短窗口合成基线运行。
+- **低频人工真机验收**（独立 `[acceptance]` Issue 追踪）：真实 Windows Tauri/WebView2 安装包在 `visible` / `blurred (>45s)` / `minimized (>120s)` / `hidden (>120s)` 及 10h 长稳下的基线采样与阈值校准。

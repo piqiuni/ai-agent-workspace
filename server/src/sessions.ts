@@ -33,7 +33,7 @@ export {
   normalizeEpoch,
   normalizeStatus,
 } from "./sessions/transcript.js";
-export { cachedSession, cachedSummary } from "./sessions/cache.js";
+export { cachedSession, cachedSummary, invalidateSessionCache } from "./sessions/cache.js";
 export { listSessions, readSession, searchFiles } from "./sessions/read.js";
 export {
   DEFAULT_SUBAGENT_STALE_MS,

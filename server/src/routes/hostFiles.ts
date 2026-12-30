@@ -11,9 +11,16 @@ import {
 import { pathWithinVerifiedScope, WorkspaceScopeError } from "../hostPathScope.js";
 import { connectionFor } from "../hub.js";
 import { searchFiles } from "../sessions.js";
+import { createSwrReadCache } from "../readCache.js";
 import { ensureVerifiedWorkspaceScope, noteHostReachable } from "../workspaceAutoVerify.js";
 
 export const hostFilesRouter = express.Router();
+const hostFilesReadCache = createSwrReadCache<unknown>({
+  id: "hostFiles",
+  maxEntries: 96,
+  freshTtlMs: 5_000,
+  staleTtlMs: 15_000,
+});
 
 hostFilesRouter.get("/:id/files", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -32,7 +39,14 @@ hostFilesRouter.get("/:id/files", requireUser, async (req: Request, res: Respons
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 200;
 
   try {
-    const listing = await listHostDirectoryEntries(host.config, requestedPath, { query, limit });
+    res.setHeader("Cache-Control", "no-store");
+    const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+    const key = `${user.id}:dir:${host.id}:${requestedPath ?? ""}:${query ?? ""}:${limit}`;
+    const listing = await hostFilesReadCache.read(
+      key,
+      () => listHostDirectoryEntries(host.config, requestedPath, { query, limit }),
+      { bypass },
+    );
     if (host.config.kind === "ssh") {
       noteHostReachable(user.id, host.id);
     }
@@ -92,15 +106,23 @@ hostFilesRouter.get("/:id/workspace-entries", requireUser, async (req: Request, 
   }
 
   try {
-    let entries = await (host.config.kind === "ws" || host.config.kind === "agent"
-      ? searchFiles(connectionFor(user.id, host), [resolvedCwd], query, limit).then((rows) =>
-          kind === "all" ? rows : rows.filter((row) => (row.kind ?? "file") === kind),
-        )
-      : searchHostFilesByCwd(host.config, resolvedCwd, query, limit, undefined, { kind }));
+    res.setHeader("Cache-Control", "no-store");
+    const bypass = req.query.fresh === "1" || req.query.fresh === "true";
+    const key = `${user.id}:ws:${host.id}:${resolvedCwd}:${kind}:${query}:${limit}`;
+    const loadedEntries = (await hostFilesReadCache.read(
+      key,
+      async () =>
+        host.config.kind === "ws" || host.config.kind === "agent"
+          ? searchFiles(connectionFor(user.id, host), [resolvedCwd], query, limit).then((rows) =>
+              kind === "all" ? rows : rows.filter((row) => (row.kind ?? "file") === kind),
+            )
+          : searchHostFilesByCwd(host.config, resolvedCwd, query, limit, undefined, { kind }),
+      { bypass },
+    )) as unknown[];
     if (host.config.kind === "ssh") {
       noteHostReachable(user.id, host.id);
     }
-    entries = entries.slice(0, limit);
+    const entries = loadedEntries.slice(0, limit);
     res.json({ entries, files: entries, root: resolvedCwd });
   } catch (error) {
     if (error instanceof HostFilesError) {

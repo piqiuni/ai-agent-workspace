@@ -33,6 +33,8 @@ import {
 import { hostPathSemanticsFrom } from "../hostPath.js";
 import { rankHostRecommendations } from "../hostRecommendation.js";
 import { inventoryHostConfig } from "../hostConfigInventory.js";
+import { createSwrReadCache } from "../readCache.js";
+const hostInventoryCache = createSwrReadCache<unknown>({ id: "hostInventory", maxEntries: 64, freshTtlMs: 10_000, staleTtlMs: 30_000 });
 import {
   PROVIDER_AUTH_MAX_REFRESH_TARGETS,
   providerAuthMatrix,
@@ -618,9 +620,11 @@ hostsRouter.get("/:id/config/inventory", requireUser, async (req: Request, res: 
     res.status(404).json({ error: "host not found", code: "not_found" });
     return;
   }
+  res.setHeader("Cache-Control", "no-store");
   const validate = req.query.validate === "1";
+  const bypass = validate || req.query.fresh === "1" || req.query.fresh === "true";
   try {
-    res.json(await inventoryHostConfig(user.id, host, { validate }));
+    res.json(await hostInventoryCache.read(`${user.id}:${host.id}:${validate ? "v" : "p"}`, () => inventoryHostConfig(user.id, host, { validate }), { bypass }));
   } catch (error) {
     res.status(502).json({
       error: redactAbsolutePaths((error as Error).message) || "config inventory failed",

@@ -27,7 +27,10 @@ import {
   getDefaultAcpIdleReleaseMs,
   initializeParams,
   openClient,
+  releaseIdleAcpSession,
+  scheduleIdleRelease,
 } from "./session.js";
+import { ensureAcpSessionCapacity } from "./pool.js";
 
 function isAbsoluteForHost(host: HostRow, cwd: string): boolean {
   if (!cwd) return false;
@@ -84,6 +87,7 @@ export async function loadAcpSession(
   if (!isAbsoluteForHost(host, cwd)) {
     fail(409, "path_unverified", "verify a Workspace before loading an ACP session");
   }
+  ensureAcpSessionCapacity(host.id, releaseIdleAcpSession);
 
   const adapter = openClient({
     host: host.config,
@@ -170,6 +174,7 @@ export async function loadAcpSession(
       status: "idle",
       createdAt: now,
       updatedAt: now,
+      lastAccessedAt: now,
       turns: [],
       currentTurnId: null,
       usage: null,
@@ -198,6 +203,7 @@ export async function loadAcpSession(
     detachReplay = () => {};
     attachSession(state);
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    scheduleIdleRelease(state);
     notifyAcpSessionActivated(state);
     return state;
   } catch (error) {

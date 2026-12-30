@@ -693,7 +693,9 @@ export class HostConnection {
 
   canSleepForIdle(now: number, idleMs: number): boolean {
     if (idleMs <= 0) return false;
-    if (this.disposed || this.host.config.kind !== "local" || !this.connected) return false;
+    if (this.disposed || (this.host.config.kind !== "local" && this.host.config.kind !== "ssh") || !this.connected) {
+      return false;
+    }
     if (this.connecting) return false;
     if (this.pendingRequests.size > 0 || this.listeners.size > 0 || this.activeTurnKeys.size > 0) {
       return false;

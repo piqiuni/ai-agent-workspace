@@ -5,6 +5,14 @@ initializeSchema(db);
 
 export { db } from "./db/core.js";
 export {
+  ensureIncrementalAutoVacuum,
+  hubDbPath,
+  pruneBoundedOperationalTables,
+  readDbStorageStats,
+  runIncrementalVacuum,
+  type DbStorageStats,
+} from "./db/core.js";
+export {
   type HostConfig,
   type HostRow,
   type InsertWorkspaceInput,

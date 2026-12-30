@@ -1,7 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../../auth.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
-import { cachedSummary, mapItem, mapThread, readSession, type SessionSummary } from "../../sessions.js";
+import { cachedSummary, invalidateSessionCache, mapItem, mapThread, readSession, type SessionSummary } from "../../sessions.js";
 import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
 import { BoundedCache } from "../../boundedCache.js";
@@ -34,6 +34,7 @@ import {
   REMOTE_AGY_IDLE_POLL_MS,
 } from "../../sessions/remoteAgySessions.js";
 import { startRemoteAgySseStream } from "../remoteAgySse.js";
+import { trackSseStream } from "../../runtimeMetrics.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -480,6 +481,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       if (!thread || String(thread.id ?? "") !== threadId) return;
     }
     unchangedTicks = 0;
+    forceFreshNext = true;
+    invalidateSessionCache(hostId, threadId);
+    if (timer && lastStatus !== "running" && !closed) {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        if (closed) return;
+        await tick();
+        if (!closed) scheduleFn?.();
+      }, 250);
+    }
     if (candidate.id !== undefined) {
       sendRequestState("request", { id: candidate.id, method: candidate.method, params });
       return;
@@ -535,6 +547,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   // Install cleanup before the initial async reads: the browser can leave
   // while the Provider is still producing its first snapshot.
   const streamAbort = new AbortController();
+  const releaseSse = trackSseStream();
   let cleanedUp = false;
   const cleanup = (): void => {
     if (cleanedUp) return;
@@ -544,6 +557,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     streamAbort.abort();
     unsubscribeConnection();
     unsubscribeEphemeral();
+    releaseSse();
   };
   res.on("close", cleanup);
   req.on("close", cleanup);
@@ -562,6 +576,10 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   let lastSnapshotElapsedMs = 0;
   let initialSnapshotSent = false;
   let failures = 0;
+  let forceFreshNext = false;
+  let lastNonRolloutReconcileAt = 0;
+  let scheduleFn: (() => void) | null = null;
+  const isNonRolloutVersion = (v: string) => /^(?:timeline|turns|empty):/.test(v);
 
   const fullSnapshot = async (
     turns = 80,
@@ -586,6 +604,9 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     result.session = enrichedSession;
     metaSession = enrichedSession;
     lastFullAt = Date.now();
+    if (fresh && result.version && isNonRolloutVersion(result.version)) {
+      lastNonRolloutReconcileAt = lastFullAt;
+    }
     lastTurnId = result.turns.at(-1)?.id ?? "";
     const statusChanged = enrichedSession.status !== lastStatus;
     lastStatus = enrichedSession.status;
@@ -688,7 +709,14 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   const tick = async (): Promise<void> => {
     if (closed) return;
     try {
-      await fullSnapshot();
+      const useFresh =
+        forceFreshNext ||
+        lastStatus === "running" ||
+        lastExternalBusy ||
+        !isNonRolloutVersion(lastVersion) ||
+        Date.now() - lastNonRolloutReconcileAt >= 60_000;
+      forceFreshNext = false;
+      await fullSnapshot(80, undefined, true, useFresh);
       failures = 0;
     } catch (error) {
       failures += 1;
@@ -747,6 +775,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     });
   }
   const schedule = (): void => {
+    if (timer) { clearTimeout(timer); timer = null; }
     const delay = computeStreamPollDelayMs({
       status: lastStatus,
       externalBusy: lastExternalBusy,
@@ -754,10 +783,12 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       lastSnapshotElapsedMs,
     });
     timer = setTimeout(async () => {
+      timer = null;
       if (closed) return;
       await tick();
       if (!closed) schedule();
     }, delay);
   };
+  scheduleFn = schedule;
   if (!closed) schedule();
 });

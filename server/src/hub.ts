@@ -117,6 +117,7 @@ export function connectionFor(userId: string, host: HostRow): HostConnection {
 }
 
 export const DEFAULT_IDLE_LOCAL_CODEX_MS = 10 * 60 * 1000;
+export const DEFAULT_IDLE_SSH_CODEX_MS = 10 * 60 * 1000;
 
 export function resolveIdleLocalCodexMs(): number {
   const raw = process.env.SOVREL_LOCAL_CODEX_IDLE_MS;
@@ -127,16 +128,28 @@ export function resolveIdleLocalCodexMs(): number {
   return DEFAULT_IDLE_LOCAL_CODEX_MS;
 }
 
+export function resolveIdleSshCodexMs(): number {
+  const raw = process.env.SOVREL_SSH_CODEX_IDLE_MS;
+  if (raw !== undefined && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return DEFAULT_IDLE_SSH_CODEX_MS;
+}
+
 export function reapIdleLocalConnections(
   now = Date.now(),
   idleMs = resolveIdleLocalCodexMs(),
   hasActiveTerminal?: (hostId: string) => boolean,
+  sshIdleMs = resolveIdleSshCodexMs(),
 ): number {
-  if (idleMs <= 0) return 0;
   let reaped = 0;
   for (const connection of connections.values()) {
+    const targetIdleMs =
+      connection.host.config.kind === "ssh" ? sshIdleMs : idleMs;
+    if (targetIdleMs <= 0) continue;
     if (hasActiveTerminal?.(connection.host.id)) continue;
-    if (!connection.canSleepForIdle(now, idleMs)) continue;
+    if (!connection.canSleepForIdle(now, targetIdleMs)) continue;
     connection.sleepForIdle();
     reaped += 1;
   }
@@ -149,6 +162,21 @@ export function observedLocalConnectedCount(): number {
     if (connection.host.config.kind === "local" && connection.connected) count += 1;
   }
   return count;
+}
+
+export function observedManagedConnectionStats(): {
+  entries: number;
+  localConnected: number;
+  sshConnected: number;
+} {
+  let localConnected = 0;
+  let sshConnected = 0;
+  for (const connection of connections.values()) {
+    if (!connection.connected) continue;
+    if (connection.host.config.kind === "local") localConnected += 1;
+    else if (connection.host.config.kind === "ssh") sshConnected += 1;
+  }
+  return { entries: localConnected + sshConnected, localConnected, sshConnected };
 }
 
 export function dropConnection(userId: string, hostId: string): void {

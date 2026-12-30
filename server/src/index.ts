@@ -43,7 +43,8 @@ import {
   registerAgentSocket,
 } from "./agents.js";
 import { bootstrapAdmin, authRouter, usersRouter } from "./routes/auth.js";
-import { checkpointDatabase } from "./db/core.js";
+import { checkpointDatabase, readDbStorageStats } from "./db/core.js";
+import { getRuntimeMetricsSnapshot, runtimeMetricsMiddleware, startRuntimeMetrics, stopRuntimeMetrics } from "./runtimeMetrics.js";
 import { agentsRouter } from "./routes/agents.js";
 import { hostsRouter } from "./routes/hosts.js";
 import { paseoImportRouter } from "./routes/paseoImport.js";
@@ -414,6 +415,7 @@ app.post("/api/agent/events", (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+app.use("/api", runtimeMetricsMiddleware());
 app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
@@ -501,11 +503,10 @@ app.use("/api/mcp/tokens", createMcpTokensRouter());
 app.use("/api/vault", vaultRouter);
 app.use("/api/provider-accounts", providerAccountsRouter);
 app.get("/api/diagnostics/memory", requireAdmin, (_req: Request, res: Response) => {
-  res.json({
-    ok: true,
-    localIpc: getLocalIpcStatus(),
-    memory: getMemoryReclaimStats(),
-  });
+  res.json({ ok: true, localIpc: getLocalIpcStatus(), memory: getMemoryReclaimStats(), db: readDbStorageStats(), runtime: getRuntimeMetricsSnapshot() });
+});
+app.get("/api/diagnostics/runtime", requireAdmin, (_req: Request, res: Response) => {
+  res.json({ ok: true, runtime: getRuntimeMetricsSnapshot(), db: readDbStorageStats() });
 });
 app.post("/api/diagnostics/memory/reclaim", requireAdmin, (_req: Request, res: Response) => {
   const result = runMemoryReclaim();
@@ -615,6 +616,7 @@ const server = app.listen(env.port, env.host, () => {
   startScheduleEngine();
   startProjectAutomation();
   startMemoryReclaimLoop();
+  startRuntimeMetrics();
   setTimeout(() => {
     try {
       pruneAllStorageDirLedgers(3000);
@@ -736,6 +738,7 @@ const shutdown = (): void => {
   stopProjectAutomation();
   closeAllProjectDocumentIndexes();
   stopMemoryReclaimLoop();
+  stopRuntimeMetrics();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

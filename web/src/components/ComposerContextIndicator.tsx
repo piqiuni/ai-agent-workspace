@@ -6,7 +6,7 @@ import { formatCompactTokens } from '../lib/sessionUsage';
 import { useT } from '../i18n/store';
 
 export interface ComposerContextIndicatorProps {
-  usage?: Pick<AcpUsage, 'used' | 'size'> | null;
+  usage?: Pick<AcpUsage, 'used' | 'size' | 'autoCompactWindow'> | null;
   model?: string | null;
   provider?: ProviderId | null;
   telemetryUnavailable?: boolean;

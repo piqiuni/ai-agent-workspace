@@ -30,6 +30,7 @@ import {
 import { IconButton, Spinner } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
 import { useT } from '../i18n/store';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 import type { Translator } from '../i18n/store';
 import {
   cancelTaskRuntime,
@@ -365,9 +366,10 @@ export function TasksDialog({
   };
 
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    return startVisibilityInterval(() => void load(), REFRESH_INTERVAL_MS, {
+      pauseOnBlur: true,
+      immediate: true,
+    });
   }, []);
 
   const loadOperationHistory = async (taskId: string) => {

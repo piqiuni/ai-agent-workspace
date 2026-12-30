@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { startVisibilityInterval } from '../../lib/visibilityInterval';
 import { useT } from '../../i18n/store';
 import { Markdown } from '../../lib/markdown';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
@@ -24,11 +25,13 @@ export function OptimisticProgressBanner({
   );
 
   useEffect(() => {
-    setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    const timer = window.setInterval(() => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(timer);
+    return startVisibilityInterval(
+      () => {
+        setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      },
+      1000,
+      { pauseOnBlur: false, immediate: true },
+    );
   }, [startedAt]);
 
   const statusLabel =

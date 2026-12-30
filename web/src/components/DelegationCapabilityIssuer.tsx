@@ -7,6 +7,7 @@ import {
 } from '../lib/desktop';
 import { FieldError } from './ui';
 import { useT } from '../i18n/store';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 
 export function remainingCapabilitySeconds(expiresAt: number, now = Date.now()): number {
   return Math.max(0, Math.ceil((expiresAt - now) / 1_000));
@@ -65,15 +66,18 @@ export function DelegationCapabilityIssuer({
 
   useEffect(() => {
     if (!issued) return;
-    const tick = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= issued.expiresAt) {
-        setIssued(null);
-        setCopied(false);
-      }
-    }, 250);
-    return () => window.clearInterval(tick);
+    return startVisibilityInterval(
+      () => {
+        const current = Date.now();
+        setNow(current);
+        if (current >= issued.expiresAt) {
+          setIssued(null);
+          setCopied(false);
+        }
+      },
+      250,
+      { pauseOnBlur: false, immediate: true },
+    );
   }, [issued]);
 
   if (!desktopBridge.hasNativeShell || !binding) return null;

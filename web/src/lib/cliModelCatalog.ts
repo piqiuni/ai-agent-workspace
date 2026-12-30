@@ -477,7 +477,7 @@ export interface ContextCapacitySnapshot {
 }
 
 export function resolveContextCapacity(
-  usage: Pick<AcpUsage, 'used' | 'size'> | null | undefined,
+  usage: Pick<AcpUsage, 'used' | 'size' | 'autoCompactWindow'> | null | undefined,
   model?: string | null,
   provider?: ProviderId | null,
 ): ContextCapacitySnapshot {
@@ -485,7 +485,14 @@ export function resolveContextCapacity(
     typeof usage?.size === 'number' && Number.isFinite(usage.size) && usage.size > 0
       ? Math.round(usage.size)
       : null;
-  const size = explicitSize ?? resolveModelContextWindow(model, provider);
+  const rawSize = explicitSize ?? resolveModelContextWindow(model, provider);
+  const autoCompact =
+    typeof usage?.autoCompactWindow === 'number' &&
+    Number.isFinite(usage.autoCompactWindow) &&
+    usage.autoCompactWindow > 0
+      ? Math.round(usage.autoCompactWindow)
+      : null;
+  const size = autoCompact !== null ? Math.min(rawSize, autoCompact) : rawSize;
   const rawUsed =
     typeof usage?.used === 'number' && Number.isFinite(usage.used) && usage.used >= 0
       ? Math.round(usage.used)

@@ -21,6 +21,18 @@ into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
 repository `package.json`. `"unknown"` means no readable descriptor was found;
 callers must not treat it as a build identity.
 
+## Admin diagnostics
+
+- `GET /api/diagnostics/memory` (`requireAdmin`): returns `localIpc`, `memory` (including `idleLocalConnections` local+SSH counts and `acpSessions` pool counts), integer-only `db` storage metrics (`autoVacuumMode`, `pageSize`, `pageCount`, `freelistCount`, `freelistBytes`, `dbBytes`, `walBytes`), and `runtime` event-loop/slow-request snapshot.
+- `GET /api/diagnostics/runtime` (`requireAdmin`): returns `{ ok: true, runtime, db }` with event-loop delay percentiles (`p50`, `p95`, `p99`, `max`), RSS/heap counters, `inFlightHttp`, `activeSseStreams`, and rate-limited redacted `recentSlowRoutes` (route template only, zero query/body/PII). Unauthenticated callers receive `401`; non-admin users receive `403`.
+- Read-only hot endpoints (`/api/usage/overview|hosts|sessions`, `/api/hosts/:id/files`, `/api/hosts/:id/workspace-entries`, `/api/hosts/:id/sessions/:sid/files`, `/api/hosts/:id/config/inventory`) use tenant-keyed in-process SWR/single-flight caches while keeping `Cache-Control: no-store`. Mutations are never cached or replayed.
+- `429 resource_exhausted` is returned when ACP (AGY) global or per-Host session pools are full and no idle session can be evicted via LRU.
+`version` is deployment metadata, not request input. It is resolved in this
+order: `CODEX_HUB_VERSION` from the process supervisor, `version.json` stamped
+into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
+repository `package.json`. `"unknown"` means no readable descriptor was found;
+callers must not treat it as a build identity.
+
 ## Errors, ownership, and operation IDs
 
 API errors use `{ error, code, operationId? }`. The human-readable `error` field

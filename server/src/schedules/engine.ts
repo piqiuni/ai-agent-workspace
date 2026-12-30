@@ -1,15 +1,27 @@
 import {
+  attachScheduledTaskRunSession,
   finishScheduledTaskRun,
   getHost,
   getScheduledTask,
   insertScheduledTaskRun,
   listDueScheduledTasks,
+  listRunningScheduledTaskRuns,
   updateScheduledTask,
+  type HostRow,
   type ScheduledTaskRow,
   type ScheduledTaskRunRow,
   type ScheduledTaskRunTrigger,
 } from "../db.js";
+import type { ProviderId } from "../contracts.js";
 import { isHostDisabled } from "../hostDisabled.js";
+import { acpSessionFor } from "../providers/acp.js";
+import { isLocalAgyResumeActive } from "../providers/agy/localResume.js";
+import {
+  activeLocalClaudeTurns,
+  inspectLocalClaudeSessionOccupancy,
+  isWithinLocalClaudeHubGrace,
+  normalizeClaudeSessionId,
+} from "../providers/claude/localResume.js";
 import {
   createAndDispatchSession,
   type HandoffCreateAndSendParams,
@@ -21,6 +33,45 @@ export type ScheduleDispatcher = (
   params: HandoffCreateAndSendParams,
 ) => Promise<HandoffDispatchResult>;
 
+export type BackgroundWorkChecker = (params: {
+  userId: string;
+  host: HostRow;
+  provider: ProviderId;
+  sessionId: string;
+}) => boolean;
+
+export function defaultHasRunningBackgroundWork(params: {
+  userId: string;
+  host: HostRow;
+  provider: ProviderId;
+  sessionId: string;
+}): boolean {
+  try {
+    if (params.provider === "claude-code") {
+      const nativeId = normalizeClaudeSessionId(params.sessionId);
+      if (!nativeId) return false;
+      if (activeLocalClaudeTurns.has(nativeId)) return true;
+      if (params.host.config.kind !== "local") return false;
+      const occ = inspectLocalClaudeSessionOccupancy({
+        claudeHome: params.host.config.claudeHome || "~/.claude",
+        rawId: nativeId,
+        inHubGrace: isWithinLocalClaudeHubGrace(nativeId),
+      });
+      return Boolean(occ.hasActiveBackgroundSubagents);
+    }
+    if (params.provider === "agy") {
+      const cid = params.sessionId.startsWith("agy:") ? params.sessionId.slice(4) : params.sessionId;
+      const acp = acpSessionFor(params.userId, params.host.id, cid);
+      if (acp && (acp.status === "running" || acp.status === "waiting")) return true;
+      if (params.host.config.kind === "local" && isLocalAgyResumeActive(cid)) return true;
+      return false;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export interface TriggerScheduleResult {
   schedule: ScheduledTaskRow;
   run: ScheduledTaskRunRow;
@@ -31,11 +82,39 @@ const inFlightSchedules = new Set<string>();
 let pollTimer: NodeJS.Timeout | null = null;
 let tickBusy = false;
 
+export function reconcileRunningScheduledRuns(
+  nowMs = Date.now(),
+  hasRunningBackgroundWork: BackgroundWorkChecker = defaultHasRunningBackgroundWork,
+): number {
+  let finalized = 0;
+  for (const run of listRunningScheduledTaskRuns(32)) {
+    if (!run.sessionId || inFlightSchedules.has(run.scheduleId)) continue;
+    const host = getHost(run.userId, run.hostId);
+    if (host && hasRunningBackgroundWork({ userId: run.userId, host, provider: run.provider, sessionId: run.sessionId })) {
+      continue;
+    }
+    finishScheduledTaskRun(run.id, {
+      status: "succeeded",
+      sessionId: run.sessionId,
+      turnId: run.turnId ?? null,
+      summary: run.summary ?? `${run.provider} session ${run.sessionId}`,
+      finishedAt: nowMs,
+    });
+    updateScheduledTask(run.userId, run.scheduleId, {
+      lastStatus: "succeeded",
+      lastSessionId: run.sessionId,
+    });
+    finalized += 1;
+  }
+  return finalized;
+}
+
 export async function triggerScheduleNow(
   userId: string,
   scheduleId: string,
   trigger: ScheduledTaskRunTrigger,
   dispatcher: ScheduleDispatcher = createAndDispatchSession,
+  hasRunningBackgroundWork: BackgroundWorkChecker = defaultHasRunningBackgroundWork,
 ): Promise<TriggerScheduleResult> {
   const task = getScheduledTask(userId, scheduleId);
   if (!task) {
@@ -91,6 +170,21 @@ export async function triggerScheduleNow(
     });
 
     const summary = dispatched.title?.trim() || `${task.provider} session ${dispatched.sessionId}`;
+    if (hasRunningBackgroundWork({ userId, host, provider: task.provider, sessionId: dispatched.sessionId })) {
+      const stillRunning =
+        attachScheduledTaskRunSession(run.id, {
+          sessionId: dispatched.sessionId,
+          turnId: dispatched.turnId ?? null,
+          summary,
+        }) ?? run;
+      const updatedSchedule =
+        updateScheduledTask(userId, task.id, {
+          lastStatus: "running",
+          lastSessionId: dispatched.sessionId,
+        }) ?? task;
+      return { schedule: updatedSchedule, run: stillRunning };
+    }
+
     const finishedRun =
       finishScheduledTaskRun(run.id, {
         status: "succeeded",
@@ -128,11 +222,13 @@ export async function triggerScheduleNow(
 export async function tickScheduleEngine(
   nowMs = Date.now(),
   dispatcher: ScheduleDispatcher = createAndDispatchSession,
+  hasRunningBackgroundWork: BackgroundWorkChecker = defaultHasRunningBackgroundWork,
 ): Promise<TriggerScheduleResult[]> {
   if (tickBusy) return [];
   tickBusy = true;
   const results: TriggerScheduleResult[] = [];
   try {
+    reconcileRunningScheduledRuns(nowMs, hasRunningBackgroundWork);
     const due = listDueScheduledTasks(nowMs, 16);
     for (const task of due) {
       if (inFlightSchedules.has(task.id)) continue;
@@ -140,7 +236,7 @@ export async function tickScheduleEngine(
       const current = getScheduledTask(task.userId, task.id);
       if (!current?.enabled || current.nextRunAt == null || current.nextRunAt > nowMs ||
           current.nextRunAt !== task.nextRunAt || current.lastRunAt !== task.lastRunAt) continue;
-      results.push(await triggerScheduleNow(task.userId, task.id, "cron", dispatcher));
+      results.push(await triggerScheduleNow(task.userId, task.id, "cron", dispatcher, hasRunningBackgroundWork));
     }
     return results;
   } finally {

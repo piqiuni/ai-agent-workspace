@@ -23,6 +23,7 @@ import { formatRelative } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
 import { useT } from '../i18n/store';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 import { ApprovalRow, OtherRequestRow } from './approval/ApprovalInboxRows';
 import { ApprovalInboxSections } from './approval/ApprovalInboxSections';
 
@@ -223,10 +224,12 @@ export function ApprovalInboxDialog({
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refreshRef.current(), REFRESH_INTERVAL_MS);
+    const stop = startVisibilityInterval(() => void refreshRef.current(), REFRESH_INTERVAL_MS, {
+      pauseOnBlur: true,
+      immediate: true,
+    });
     return () => {
-      window.clearInterval(timer);
+      stop();
       scanVersion.current += 1;
     };
   }, [hosts]);

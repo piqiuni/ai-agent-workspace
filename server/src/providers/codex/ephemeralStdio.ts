@@ -5,6 +5,7 @@ import { resolveGatewayCodexBinary } from "../../codexTerminalPrereq.js";
 import type { HostRow } from "../../db.js";
 import { env } from "../../env.js";
 import { RpcError, type Notification, type ServerRequest } from "../../rpc/transport.js";
+import { terminateProcessTree } from "../processTree.js";
 import { prepareWindowsSpawn } from "../windowsShim.js";
 
 export const DEFAULT_INIT_TIMEOUT_MS = 25_000;
@@ -34,34 +35,7 @@ export interface EphemeralSpawnConfig {
 
 export function forceKillProcessTree(child: ChildProcessWithoutNullStreams): void {
   if (child.exitCode !== null) return;
-  const pid = child.pid;
-  if (process.platform === "win32" && typeof pid === "number" && pid > 0) {
-    try {
-      const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.on("error", () => {
-        try {
-          child.kill();
-        } catch {
-          /* ignore */
-        }
-      });
-      return;
-    } catch {
-      /* fall through to direct child.kill */
-    }
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    try {
-      child.kill();
-    } catch {
-      /* ignore */
-    }
-  }
+  terminateProcessTree(child, { sigkillDelayMs: 0 });
 }
 
 export class EphemeralStdioClient {

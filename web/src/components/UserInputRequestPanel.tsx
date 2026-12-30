@@ -9,6 +9,7 @@ import {
 } from '../lib/api';
 import { messageOf } from '../views/console/sessionEvents';
 import { useT } from '../i18n/store';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 
 const POLL_MS = 8_000;
 
@@ -335,11 +336,13 @@ export function UserInputRequestPanel({
         );
       }
     };
-    void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
+    const stop = startVisibilityInterval(() => void load(), POLL_MS, {
+      pauseOnBlur: true,
+      immediate: true,
+    });
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [hostId, sessionId, t]);
 

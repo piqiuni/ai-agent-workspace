@@ -29,9 +29,16 @@ import {
   notifyAcpSessionActivated,
   sessions,
   sessionKey,
+  touchAcpSession,
   type AcpSessionState,
   type AcpTurnState,
 } from "./sessionStore.js";
+import {
+  ensureAcpSessionCapacity,
+  hasRemainingAdapterRef,
+  isAcpSessionBusy,
+  resolveAcpIdleDelayMs,
+} from "./pool.js";
 import {
   acpSessionSnapshot,
   ensureTurn,
@@ -76,12 +83,7 @@ function clearIdleReleaseTimer(state: AcpSessionState): void {
 
 export function releaseIdleAcpSession(state: AcpSessionState): boolean {
   clearIdleReleaseTimer(state);
-  if (
-    state.status === "running" ||
-    state.status === "waiting" ||
-    state.currentTurnId !== null ||
-    state.pendingPermissions.size > 0
-  ) {
+  if (isAcpSessionBusy(state)) {
     return false;
   }
   const key = sessionKey(state.userId, state.hostId, state.canonicalId);
@@ -95,26 +97,21 @@ export function releaseIdleAcpSession(state: AcpSessionState): boolean {
     reason: "idle_release",
     target: "localAgyTail",
   });
-  if (!state.sharedAdapter) state.adapter.close();
+  if (!hasRemainingAdapterRef(state.adapter)) state.adapter.close();
   state.listeners.clear();
   return true;
 }
 
-function scheduleIdleRelease(state: AcpSessionState): void {
+export function scheduleIdleRelease(state: AcpSessionState): void {
   clearIdleReleaseTimer(state);
-  if (state.idleReleaseMs <= 0) return;
-  if (
-    state.turns.length === 0 ||
-    state.status === "running" ||
-    state.status === "waiting" ||
-    state.currentTurnId !== null ||
-    state.pendingPermissions.size > 0
-  ) {
+  if (isAcpSessionBusy(state)) {
     return;
   }
+  const delayMs = resolveAcpIdleDelayMs(state, getDefaultAcpIdleReleaseMs());
+  if (delayMs <= 0) return;
   const timer = setTimeout(() => {
     releaseIdleAcpSession(state);
-  }, state.idleReleaseMs);
+  }, delayMs);
   timer.unref?.();
   state.idleReleaseTimer = timer;
 }
@@ -169,6 +166,7 @@ export async function createAcpSession(
   if (!cwd || !path.isAbsolute(cwd)) {
     fail(409, "path_unverified", "verify a Workspace before creating an ACP session");
   }
+  ensureAcpSessionCapacity(host.id, releaseIdleAcpSession);
   const adapter = openClient({
     host: host.config,
     command: launch.command,
@@ -214,6 +212,7 @@ export async function createAcpSession(
       status: "idle",
       createdAt: now,
       updatedAt: now,
+      lastAccessedAt: now,
       turns: [],
       currentTurnId: null,
       usage: null,
@@ -245,6 +244,7 @@ export async function createAcpSession(
       }
     }
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    scheduleIdleRelease(state);
     notifyAcpSessionActivated(state);
     return state;
   } catch (error) {
@@ -291,6 +291,7 @@ export async function forkAcpSession(
     if (!cwd || !path.isAbsolute(cwd)) {
       fail(409, "path_unverified", "verify a Workspace before forking an ACP session");
     }
+    ensureAcpSessionCapacity(host.id, releaseIdleAcpSession);
     const result = (await activeParent.adapter.request(
       "session/fork",
       {
@@ -318,6 +319,7 @@ export async function forkAcpSession(
       status: "idle",
       createdAt: now,
       updatedAt: now,
+      lastAccessedAt: now,
       turns: [],
       currentTurnId: null,
       usage: null,
@@ -344,6 +346,7 @@ export async function forkAcpSession(
     applyModels(state, result?.models);
     attachSession(state);
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    scheduleIdleRelease(state);
     notifyAcpSessionActivated(state);
     return state;
   }
@@ -352,6 +355,7 @@ export async function forkAcpSession(
   if (!cwd || !path.isAbsolute(cwd)) {
     fail(409, "path_unverified", "verify a Workspace before forking an ACP session");
   }
+  ensureAcpSessionCapacity(host.id, releaseIdleAcpSession);
   const adapter = openClient({
     host: host.config,
     command: launch.command,
@@ -412,6 +416,7 @@ export async function forkAcpSession(
       status: "idle",
       createdAt: now,
       updatedAt: now,
+      lastAccessedAt: now,
       turns: [],
       currentTurnId: null,
       usage: null,
@@ -445,6 +450,7 @@ export async function forkAcpSession(
       }
     }
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    scheduleIdleRelease(state);
     notifyAcpSessionActivated(state);
     return state;
   } catch (error) {
@@ -491,6 +497,7 @@ export async function startAcpPrompt(
     fail(502, "upstream_failed", state.error ?? "ACP agent is not running");
   }
   clearIdleReleaseTimer(state);
+  touchAcpSession(state);
   state.turnCounter += 1;
   const now = Date.now();
   const turnId = `${state.canonicalId}:turn:${state.turnCounter}`;
@@ -624,6 +631,7 @@ export async function setAcpConfigOption(
     fail(400, "validation_failed", "ACP config value is not available");
   }
   clearIdleReleaseTimer(state);
+  touchAcpSession(state);
   try {
     const switchingModel = isAcpModelOption(option) && option.currentValue !== value;
     const result = (await state.adapter.request(
@@ -677,15 +685,17 @@ export function closeAcpSession(
   }
   sessions.delete(sessionKey(userId, hostId, state.canonicalId));
   state.listeners.clear();
-  if (!state.sharedAdapter) state.adapter.close();
+  if (!hasRemainingAdapterRef(state.adapter)) state.adapter.close();
   return true;
 }
 
 export function closeAllAcpSessions(): void {
+  const adapters = new Set<AcpStdioClient>();
   for (const state of sessions.values()) {
     clearIdleReleaseTimer(state);
-    if (!state.sharedAdapter) state.adapter.close();
+    adapters.add(state.adapter);
     state.listeners.clear();
   }
   sessions.clear();
+  for (const adapter of adapters) adapter.close();
 }

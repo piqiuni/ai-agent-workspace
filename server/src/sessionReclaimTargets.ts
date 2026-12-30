@@ -1,9 +1,10 @@
 import type { BoundedCache } from "./boundedCache.js";
 import { hasActiveCodexTerminalsForHost } from "./codexTerminal/launch.js";
 import {
-  observedLocalConnectedCount,
+  observedManagedConnectionStats,
   reapIdleLocalConnections,
 } from "./hub.js";
+import { acpPoolStats } from "./providers/acp.js";
 import { registerMemoryReclaimTarget } from "./memoryReclaim.js";
 import {
   pruneSessionCache,
@@ -85,8 +86,14 @@ export function registerBuiltinCacheReclaimTargets(
         undefined,
         hasActiveCodexTerminalsForHost,
       );
-      return { evicted, remaining: observedLocalConnectedCount() };
+      return { evicted, remaining: observedManagedConnectionStats().entries };
     },
-    stats: () => ({ entries: observedLocalConnectedCount() }),
+    stats: () => observedManagedConnectionStats(),
+  });
+
+  registerMemoryReclaimTarget({
+    id: "acpSessions",
+    prune: () => ({ evicted: 0, remaining: acpPoolStats().entries }),
+    stats: () => ({ ...acpPoolStats() }),
   });
 }

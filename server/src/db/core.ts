@@ -2,14 +2,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, env } from "../env.js";
+import {
+  ensureIncrementalAutoVacuum,
+  pruneBoundedOperationalTables,
+  readDbStorageStats as readDbStorageStatsInternal,
+  runIncrementalVacuum as runIncrementalVacuumInternal,
+  type DbStorageStats,
+} from "./maintenance.js";
 
 ensureDataDir();
 
+export const hubDbPath = path.join(env.dataDir, "hub.db");
+
 /** The single SQLite connection shared by every db module. */
-export const db = new DatabaseSync(path.join(env.dataDir, "hub.db"));
+export const db = new DatabaseSync(hubDbPath);
 db.exec(
   "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;",
 );
+ensureIncrementalAutoVacuum(db, hubDbPath, { logDiagnostic: logDbDiagnostic });
 
 /** Bound WAL file / page cache growth. Safe to run on any connection. */
 export function applyMemoryPragmas(database: DatabaseSync): void {
@@ -42,8 +52,25 @@ export function checkpointDatabaseWal(
   }
 }
 
+export { ensureIncrementalAutoVacuum, pruneBoundedOperationalTables, type DbStorageStats } from "./maintenance.js";
+
+export function readDbStorageStats(database: DatabaseSync = db, dbPath: string | null = hubDbPath): DbStorageStats {
+  return readDbStorageStatsInternal(database, dbPath);
+}
+
+export function runIncrementalVacuum(database: DatabaseSync = db) {
+  return runIncrementalVacuumInternal(database, { logDiagnostic: logDbDiagnostic });
+}
+
 checkpointDatabaseWal();
-const walMaintenanceTimer = setInterval(() => checkpointDatabaseWal(), 15 * 60 * 1000);
+runIncrementalVacuum(db);
+let walMaintenanceTick = 0;
+const walMaintenanceTimer = setInterval(() => {
+  walMaintenanceTick += 1;
+  checkpointDatabaseWal();
+  runIncrementalVacuum(db);
+  if (walMaintenanceTick % 4 === 0) pruneBoundedOperationalTables(db);
+}, 15 * 60 * 1000);
 walMaintenanceTimer.unref();
 
 /** Best-effort WAL checkpoint for clean shutdown; never throws if locked or closed. */

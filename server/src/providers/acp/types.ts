@@ -38,6 +38,7 @@ export interface AcpUsage {
   lastInputTokens?: number | null;
   lastCachedInputTokens?: number | null;
   cacheHitRate?: number | null;
+  autoCompactWindow?: number | null;
   outputTokens?: number | null;
   lastOutputTokens?: number | null;
   lastDurationMs?: number | null;

@@ -169,6 +169,8 @@ export interface SessionUsage {
   lastCachedInputTokens?: number | null;
   /** Cache hit rate percentage (0-100) for the latest turn or session. */
   cacheHitRate?: number | null;
+  /** Effective auto-compact context threshold reported by the CLI, when lower than raw model size. */
+  autoCompactWindow?: number | null;
   /** Output tokens produced by the most recent turn/response. */
   lastOutputTokens?: number | null;
   /** Duration in milliseconds of the most recent turn. */

@@ -35,6 +35,7 @@ export interface AcpSessionState {
   status: SessionStatus;
   createdAt: number;
   updatedAt: number;
+  lastAccessedAt: number;
   turns: AcpTurnState[];
   currentTurnId: string | null;
   usage: AcpUsage | null;
@@ -89,6 +90,10 @@ export function basenameOf(cwd: string): string {
   return path.posix.basename(normalized) || "AGY";
 }
 
+export function touchAcpSession(state: AcpSessionState, now = Date.now()): void {
+  state.lastAccessedAt = now;
+}
+
 export function acpSessionFor(
   userId: string,
   hostId: string,
@@ -100,6 +105,7 @@ export function acpSessionFor(
   const state =
     sessions.get(sessionKey(userId, hostId, canonicalSessionId(native))) ??
     sessions.get(sessionKey(userId, hostId, sessionId));
+  if (state) touchAcpSession(state);
   return state ?? null;
 }
 

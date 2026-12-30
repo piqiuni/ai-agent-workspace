@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { startVisibilityInterval } from '../lib/visibilityInterval';
 import {
   Bot,
   Copy,
@@ -135,9 +136,10 @@ export function CodexWorkerPanel({
   };
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 4_000);
-    return () => window.clearInterval(timer);
+    return startVisibilityInterval(() => void refresh(), 4_000, {
+      pauseOnBlur: true,
+      immediate: true,
+    });
   }, []);
 
   useEffect(() => {
