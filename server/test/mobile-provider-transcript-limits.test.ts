@@ -111,7 +111,7 @@ test("remote Claude transcript requests a 2 MiB budget, accepts 600 KiB, and rej
   );
 });
 
-test("remote AGY transcript requests a 2 MiB budget and rejects stdout overflow", async () => {
+test("remote AGY transcript requests a 6 MiB budget and rejects stdout overflow", async () => {
   const config: HostConfig = {
     name: "AGY limit fixture",
     kind: "ssh",
@@ -140,8 +140,8 @@ test("remote AGY transcript requests a 2 MiB budget and rejects stdout overflow"
         };
       }) as never,
     }),
-    /2 MiB|output limit/i,
+    /6 MiB|output limit/i,
   );
-  assert.equal(capturedLimits?.stdoutLimitBytes, TWO_MIB);
+  assert.equal(capturedLimits?.stdoutLimitBytes, 6 * 1024 * 1024);
   assert.equal(capturedLimits?.failOnStdoutOverflow, true);
 });

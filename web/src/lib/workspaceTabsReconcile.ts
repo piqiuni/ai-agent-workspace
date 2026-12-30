@@ -71,6 +71,8 @@ export interface ReconcileTabsOptions {
   loadedHostIds?: ReadonlySet<string>;
   /** `${hostId}:${sessionId}` keys confirmed absent by an on-demand fetch. */
   confirmedMissingKeys?: ReadonlySet<string>;
+  /** `${hostId}:${sessionId}` keys currently open/active that must not be pruned by loadedHostIds. */
+  protectedSessionKeys?: ReadonlySet<string>;
   /** When true, unmatched tabs belonging to loadedHostIds are pruned as ghosts. */
   pruneUnmatchedLoaded?: boolean;
 }
@@ -213,7 +215,9 @@ function reconcileTabList(
 
     if (resolved.status === 'missing') {
       const confirmed = options.confirmedMissingKeys?.has(key) === true;
+      const isProtected = options.protectedSessionKeys?.has(key) === true;
       const shouldPruneLoaded =
+        !isProtected &&
         options.pruneUnmatchedLoaded === true &&
         options.loadedHostIds?.has(tab.hostId) === true;
       if (confirmed || shouldPruneLoaded) {
@@ -341,7 +345,9 @@ export function reconcileWorkspaceModeStore(
 
       if (resolved.status === 'missing') {
         const confirmed = options.confirmedMissingKeys?.has(oldKey) === true;
+        const isProtected = options.protectedSessionKeys?.has(oldKey) === true;
         const shouldPruneLoaded =
+          !isProtected &&
           options.pruneUnmatchedLoaded === true &&
           options.loadedHostIds?.has(entry.hostId) === true;
         if (confirmed || shouldPruneLoaded) {

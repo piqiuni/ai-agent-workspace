@@ -303,7 +303,7 @@ export const Transcript = memo(function Transcript({
     };
   }, []);
 
-  const scrollToTurnElement = useCallback((turnId: string): boolean => {
+  const scrollToTurnElement = useCallback((turnId: string, instant = false): boolean => {
     const node = scrollRef.current;
     if (!node) return false;
     const target = Array.from(
@@ -311,7 +311,15 @@ export const Transcript = memo(function Transcript({
     ).find((section) => section.dataset.turnId === turnId);
     if (!target) return false;
     programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
-    target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const top = Math.max(
+      0,
+      node.scrollTop + target.getBoundingClientRect().top - node.getBoundingClientRect().top - 16,
+    );
+    if (typeof node.scrollTo === 'function') {
+      node.scrollTo({ top, behavior: instant ? 'auto' : 'smooth' });
+    } else {
+      node.scrollTop = top;
+    }
     setActiveTurnId(turnId);
     return true;
   }, []);
@@ -380,7 +388,7 @@ export const Transcript = memo(function Transcript({
   useLayoutEffect(() => {
     autoLoadLock.current = false;
     const pendingTurn = pendingScrollTurnId.current;
-    if (pendingTurn && scrollToTurnElement(pendingTurn)) {
+    if (pendingTurn && scrollToTurnElement(pendingTurn, true)) {
       pendingScrollTurnId.current = null;
       pendingAnchor.current = null;
       return;

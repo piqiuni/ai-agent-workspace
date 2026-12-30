@@ -3,6 +3,7 @@ import { ArrowUpRight, BarChart3 } from 'lucide-react';
 import {
   api,
   ApiError,
+  type AcpUsage,
   type SessionSummary,
   type UsageSessionDetailResponse,
 } from '../lib/api';
@@ -22,6 +23,7 @@ export interface SessionUsageInspectorCardProps {
   hostId: string | null;
   sessionId: string | null;
   session?: SessionSummary | null;
+  liveUsage?: AcpUsage | null;
   onOpenUsage?: () => void;
   /** Optional preloaded response for deterministic SSR/unit tests. */
   initialDetail?: UsageSessionDetailResponse | null;
@@ -32,6 +34,7 @@ export function SessionUsageInspectorCard({
   hostId,
   sessionId,
   session = null,
+  liveUsage = null,
   onOpenUsage,
   initialDetail = null,
   autoLoad = true,
@@ -100,15 +103,67 @@ export function SessionUsageInspectorCard({
   }, [autoLoad, hostId, initialDetail, sessionId, sessionRefreshKey, t]);
 
   if (!hostId || !sessionId) return null;
+  void notFound;
 
-  const row = detail?.session ?? null;
-  const pricing = detail?.pricingApplied ?? null;
-  const context = detail?.contextWindow ?? null;
+  const liveInput = liveUsage?.inputTokens ?? liveUsage?.lastInputTokens ?? 0;
+  const liveCached = liveUsage?.cachedInputTokens ?? liveUsage?.lastCachedInputTokens ?? 0;
+  const liveOutput = liveUsage?.outputTokens ?? liveUsage?.lastOutputTokens ?? 0;
+  const liveTotal = liveInput + liveCached + liveOutput;
+  const hasLiveUsage = Boolean(liveUsage && (liveTotal > 0 || (liveUsage.used ?? 0) > 0));
+  const effectiveDetail: UsageSessionDetailResponse | null = detail ?? (
+    hasLiveUsage && liveUsage
+      ? {
+          session: {
+            hostId,
+            hostName: '',
+            provider: session?.provider ?? 'codex',
+            sessionId,
+            title: session?.title ?? '',
+            workspaceLabel: null,
+            model: session?.model ?? null,
+            models: session?.model ? [session.model] : [],
+            turnCount: session?.turnCount ?? liveUsage.steps ?? 0,
+            inputTokens: liveInput,
+            cachedInputTokens: liveCached,
+            cacheWriteTokens: 0,
+            outputTokens: liveOutput,
+            reasoningTokens: 0,
+            totalTokens: liveTotal,
+            cacheHitRate:
+              liveUsage.cacheHitRate ??
+              (liveInput + liveCached > 0 ? liveCached / (liveInput + liveCached) : null),
+            nativeCostUsd: liveUsage.cost?.amount ?? null,
+            estimatedCostUsd: null,
+            displayCostUsd: liveUsage.cost?.amount ?? null,
+            costSource: liveUsage.cost ? 'native' : 'unpriced',
+            billingMode: 'api',
+            startedAt: session?.createdAt ?? null,
+            lastActivityAt: liveUsage.updatedAt || session?.updatedAt || 0,
+            durationMs: liveUsage.lastDurationMs ?? null,
+            syncedAt: liveUsage.updatedAt || session?.updatedAt || 0,
+          },
+          contextWindow:
+            liveUsage.used !== null || liveUsage.size !== null
+              ? { used: liveUsage.used, peakUsed: null, size: liveUsage.size }
+              : null,
+          pricingApplied: {
+            matchedRule: null,
+            source: liveUsage.cost ? 'native' : 'none',
+            price: null,
+          },
+          sampledAt: liveUsage.updatedAt || 0,
+        }
+      : null
+  );
+
+  const row = effectiveDetail?.session ?? null;
+  const pricing = effectiveDetail?.pricingApplied ?? null;
+  const context = effectiveDetail?.contextWindow ?? null;
   const contextPct =
     context && context.used !== null && context.size && context.size > 0
       ? clampPercent((context.used / context.size) * 100)
       : null;
-  const usageState = classifySessionUsageState(detail, session);
+  const usageState = classifySessionUsageState(effectiveDetail, session);
 
   const costBadge = (() => {
     if (!row) return null;
@@ -177,7 +232,7 @@ export function SessionUsageInspectorCard({
         <p className="usage-inspector-card__note usage-inspector-card__note--error">
           {error}
         </p>
-      ) : notFound || !row ? (
+      ) : !row ? (
         <div className="usage-inspector-card__empty" data-usage-state={usageState}>
           <p className="usage-inspector-card__note">
             {usageState === 'pending'

@@ -291,6 +291,7 @@
 /* 4. Message & Tool Card Alignment and Visual Rhythm */
 .turn {
   margin: 0 0 26px;
+  scroll-margin-top: 16px;
   container: turn / inline-size;
 }
 

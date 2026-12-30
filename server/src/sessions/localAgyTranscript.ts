@@ -638,7 +638,7 @@ export function buildLocalAgyReadResult(
     tokenUsage: { ...state.tokenUsage },
   };
 
-  const turnLimit = Math.min(Math.max(Number(options.turns ?? 60) || 60, 1), 200);
+  const turnLimit = Math.min(Math.max(Number(options.turns ?? 60) || 60, 1), 600);
   const slicedTurns = state.turns.slice(-turnLimit).map((turn, idx, arr) =>
     idx === arr.length - 1 && activity.status === "running" && turn.status !== "error"
       ? { ...turn, status: "running" }

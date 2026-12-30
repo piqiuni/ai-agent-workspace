@@ -156,9 +156,10 @@ export function ConsoleView({
   );
   useStartupAutoVerify({ hosts, workspaces, sessionsLoading, refreshHosts });
   const [confirmedMissingRef, setConfirmedMissingRef] = useState<ReadonlySet<string>>(() => new Set());
+  const [protectedSessionKeys, setProtectedSessionKeys] = useState<ReadonlySet<string>>(() => new Set());
   const workspaceTabs = useWorkspaceTabs({
     userId: user.id, hosts, sessions: tabSessionsByHost, workspaces: allManagedWorkspaces,
-    services, sessionsLoaded, confirmedMissingKeys: confirmedMissingRef, modalOpen, shortcuts: true,
+    services, sessionsLoaded, confirmedMissingKeys: confirmedMissingRef, protectedSessionKeys, modalOpen, shortcuts: true,
     onNewTab: () => openDraftRef.current(),
     stopTab: async (tab) => {
       if (tab.kind !== 'terminal') return;
@@ -249,7 +250,7 @@ export function ConsoleView({
     [sessionsByHost, readMap],
   );
   const tabItems = buildWorkspaceTabItems({
-    views: workspaceTabs.tabs, tabSessionsByHost, services, selectedSessionId, approvals, unread, t,
+    views: workspaceTabs.tabs, tabSessionsByHost, services, selectedSessionId, selectedHostId, activeSession: session, approvals, unread, t,
   });
   const {
     splitPane, secondaryTab, secondaryTitle, secondarySplit,
@@ -285,7 +286,7 @@ export function ConsoleView({
     (total, host) => total + (sessionsByHost.get(host.id)?.length ?? 0),
     0,
   );
-  useEffect(() => { setTerminalHandoff(null); }, [selectedHostId, selectedSessionId]);
+  useEffect(() => { setTerminalHandoff(null); setProtectedSessionKeys(selectedHostId && selectedSessionId ? new Set([`${selectedHostId}:${selectedSessionId}`]) : new Set()); }, [selectedHostId, selectedSessionId]);
   useEffect(() => scheduleIdleDialogPreload(), []);
 
   const refreshAfterProjectImport = () => {
@@ -298,14 +299,6 @@ export function ConsoleView({
       .finally(() => retrySessions());
   };
   const openDraftProxyRef = useRef<(projectId?: string | null, seed?: { hostId?: string | null; projectId?: string | null; cwd?: string | null }) => void>(() => {});
-  const paseo = usePaseoWorkspace({
-    hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
-    logicalProjects, workspaces, unread, selectedHostId, selectedSessionId,
-    approvals, workspaceTabs, setSelectedHostId, setSelectedSessionId, setSession,
-    setDrawerOpen, setArtifactOpen, setError,
-    openNewSession: (projectId, seed) => openDraftProxyRef.current(projectId, seed),
-    refreshAfterProjectImport,
-  });
   const activeTaskWorkspaceRef = useRef<string | null>(null);
   const selectTaskWorkspaceRef = useRef<(tw: TaskWorkspace) => void>(() => {});
   const taskWs = useTaskWorkspaces({
@@ -314,6 +307,13 @@ export function ConsoleView({
     onRefreshProjects: refreshAfterProjectImport,
   });
   activeTaskWorkspaceRef.current = taskWs.activeTaskWorkspace?.id ?? null;
+  const paseo = usePaseoWorkspace({
+    hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
+    logicalProjects, workspaces, taskWorkspaces: taskWs.taskWorkspaces, unread, selectedHostId, selectedSessionId,
+    approvals, workspaceTabs, setSelectedHostId, setSelectedSessionId, setSession,
+    setDrawerOpen, setArtifactOpen, setError,
+    openNewSession: (projectId, seed) => openDraftProxyRef.current(projectId, seed), refreshAfterProjectImport,
+  });
 
   const draft = useDraftSession({
     hosts: visibleHosts, logicalProjects, workspaces: allManagedWorkspaces,
@@ -324,7 +324,7 @@ export function ConsoleView({
     onActivateSessionsSurface: () => ensureChatActivity(),
     onCloseOverlays: () => { setSettingsOpen(false); setDrawerOpen(false); setArtifactOpen(false); },
     onSessionCreated: (hostId, created) => {
-      selection.handleForkCreated(hostId, created);
+      selection.handleForkCreated(hostId, created, workspaceTabs.activeWorkspaceKey);
       if (activeTaskWorkspaceRef.current) void taskWs.bindSessionToTaskWorkspace(activeTaskWorkspaceRef.current, hostId, created);
     },
   });
@@ -378,7 +378,7 @@ export function ConsoleView({
   const handleSelectTab = (id: string) => { if (!draft.isDraftTabId(id)) { draft.clearDraftSession(); missingProbe.probeOrSelectTab(id); } };
   const workspaceMode = useWorkspaceChatMode({
     userId: user.id, mode: effectiveChatMode, hosts: visibleHosts, sessionsByHost: tabSessionsByHost,
-    sessionsLoaded, confirmedMissingKeys: missingProbe.confirmedMissingKeys, hostNodes: paseo.hostNodes, taskWorkspaces: taskWs.taskWorkspaces,
+    sessionsLoaded, confirmedMissingKeys: missingProbe.confirmedMissingKeys, protectedSessionKeys, hostNodes: paseo.hostNodes, taskWorkspaces: taskWs.taskWorkspaces,
     workspaceTabs, selectedHostId, selectedSessionId, setSelectedHostId, setSelectedSessionId, setSession,
     setDrawerOpen, setArtifactOpen, selectSession: selectLiveSession, closeWorkspaceTab: handleCloseTab,
   });
@@ -610,6 +610,7 @@ export function ConsoleView({
     swarmSnapshot: inspectorFollowsSecondary ? secondarySplit.swarmSnapshot : swarmSnapshot,
     swarmEvent: inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent,
     hostSessions: inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : [],
+    liveUsage: inspectorFollowsSecondary ? secondarySplit.acpUsage : acpUsage,
     terminalHandoff, onHandoffPasted: () => setTerminalHandoff(null),
   };
 

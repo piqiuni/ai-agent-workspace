@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { AcpUsage, MediaRef } from '../../lib/api';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
-import { TranscriptItem } from '../TranscriptItem';
+import { TranscriptItem, collectMedia } from '../TranscriptItem';
 import { TurnFooterBar, isLiveTurnStatus } from './TurnFooterBar';
 import { useT } from '../../i18n/store';
 
@@ -20,6 +20,10 @@ function isAgentMessageItem(type: string): boolean {
 
 function isErrorItem(type: string): boolean {
   return normalizeItemType(type) === 'error';
+}
+
+function hasVisibleAgentMessage(item: { text?: string | null; media?: readonly unknown[]; raw?: unknown }): boolean {
+  return Boolean((item.text ?? '').trim()) || collectMedia(item as Parameters<typeof collectMedia>[0]).length > 0;
 }
 
 function isActivityItem(type: string): boolean {
@@ -96,7 +100,7 @@ export const TurnSection = memo(function TurnSection({
     const item = store.getItem(itemId);
     if (!item) continue;
     if (isAgentMessageItem(item.type)) {
-      hasFinalReply = true;
+      if (hasVisibleAgentMessage(item)) hasFinalReply = true;
     } else if (isToolUsageItem(item.type)) {
       toolCount += 1;
     } else if (isActivityItem(item.type)) {
@@ -114,6 +118,9 @@ export const TurnSection = memo(function TurnSection({
     ? turnView.itemIds.filter((itemId) => {
         const item = store.getItem(itemId);
         if (!item) return false;
+        if (isAgentMessageItem(item.type) && !hasVisibleAgentMessage(item)) {
+          return false;
+        }
         if (
           isUserMessageItem(item.type) ||
           isAgentMessageItem(item.type) ||
@@ -133,6 +140,9 @@ export const TurnSection = memo(function TurnSection({
     : itemIds.filter((itemId) => {
     const item = store.getItem(itemId);
     if (!item) return true;
+    if (!isLive && isAgentMessageItem(item.type) && !hasVisibleAgentMessage(item)) {
+      return false;
+    }
     if (isLive) {
       // Stream intermediate thinking & tool steps live while the turn runs.
       if (isToolUsageItem(item.type) || isActivityItem(item.type)) {

@@ -32,7 +32,7 @@ const MAX_CONVERSATIONS = 200;
 const DISCOVERY_CACHE_TTL_MS = 10_000;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 18_000;
 const DEFAULT_TRANSCRIPT_TIMEOUT_MS = 25_000;
-const REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024;
+const REMOTE_TRANSCRIPT_OUTPUT_LIMIT_BYTES = 6 * 1024 * 1024;
 
 export type RemoteRunnerFn = (
   config: HostConfig,
@@ -454,7 +454,7 @@ if prev_mtime_ms > 0 and prev_size >= 0 and mtime_ms == prev_mtime_ms and size =
     print(json.dumps({"found": True, "unchanged": True, "serverNowMs": int(time.time() * 1000), "mtimeMs": mtime_ms, "size": size}))
     sys.exit(0)
 
-budget = 1400000 if full_history else 360000
+budget = 3500000 if full_history else 360000
 def pack_file(p, sz):
     truncated = sz > max_bytes
     with open(p, "rb") as f:
@@ -693,7 +693,7 @@ export async function readRemoteAgySessionTranscriptChecked(
     if (result.code === 127) return { status: "missing" };
     throw new Error(
       result.stdoutOverflow
-        ? "Remote AGY transcript exceeded the 2 MiB output limit"
+        ? "Remote AGY transcript exceeded the 6 MiB output limit"
         : result.timedOut
           ? "Remote AGY transcript read timed out"
           : result.stderr.trim() || "Remote AGY transcript read failed",

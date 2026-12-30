@@ -12,6 +12,11 @@ import {
   type LiveTurn,
   type RolloutScanState,
 } from "./rollout.js";
+import {
+  buildRemoteZstdWindowScript,
+  isZstdRolloutPath,
+  readLocalZstdWindow,
+} from "./rolloutZstd.js";
 import type { SessionUsage } from "./sessions.js";
 
 /**
@@ -353,9 +358,12 @@ async function readWindowText(
   signal?.throwIfAborted();
   const normalized = Math.max(1, turns);
   const kind = statKind(connection, filePath);
+  const zstd = isZstdRolloutPath(filePath);
   if (kind === "local") {
     counters.reads += 1;
-    return await readLocalWindow(filePath, normalized, signal);
+    return zstd
+      ? await readLocalZstdWindow(filePath, normalized, WINDOW_BYTES, FALLBACK_BYTES, TASK_STARTED_MARKER, signal)
+      : await readLocalWindow(filePath, normalized, signal);
   }
   if (kind === "text") {
     if (connection.host.config.kind !== "agent") return null;
@@ -366,14 +374,15 @@ async function readWindowText(
   }
   const quoted = shellQuote(filePath);
   const fullMarker = "__SOVREL_FULL__\n";
-  const script =
-    `sz=$(stat -c %s -- '${quoted}' 2>/dev/null || stat -f %z -- '${quoted}' 2>/dev/null || printf '0'); ` +
-    `if [ "$sz" -gt 0 ] && [ "$sz" -le ${WINDOW_BYTES} ]; then ` +
-    `c=$(grep -c -F '${TASK_STARTED_MARKER}' -- '${quoted}' 2>/dev/null || printf '0'); ` +
-    `if [ "$c" -le ${normalized} ]; then printf '__SOVREL_FULL__\\n'; cat -- '${quoted}'; exit 0; fi; fi; ` +
-    `o=$(tail -c ${WINDOW_BYTES} -- '${quoted}' | grep -b -F '${TASK_STARTED_MARKER}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
-    `if [ -n "$o" ]; then tail -c ${WINDOW_BYTES} -- '${quoted}' | tail -c +$((o+1)); ` +
-    `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi`;
+  const script = zstd
+    ? buildRemoteZstdWindowScript(quoted, normalized, WINDOW_BYTES, FALLBACK_BYTES, TASK_STARTED_MARKER)
+    : `sz=$(stat -c %s -- '${quoted}' 2>/dev/null || stat -f %z -- '${quoted}' 2>/dev/null || printf '0'); ` +
+      `if [ "$sz" -gt 0 ] && [ "$sz" -le ${WINDOW_BYTES} ]; then ` +
+      `c=$(grep -c -F '${TASK_STARTED_MARKER}' -- '${quoted}' 2>/dev/null || printf '0'); ` +
+      `if [ "$c" -le ${normalized} ]; then printf '__SOVREL_FULL__\\n'; cat -- '${quoted}'; exit 0; fi; fi; ` +
+      `o=$(tail -c ${WINDOW_BYTES} -- '${quoted}' | grep -b -F '${TASK_STARTED_MARKER}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
+      `if [ -n "$o" ]; then tail -c ${WINDOW_BYTES} -- '${quoted}' | tail -c +$((o+1)); ` +
+      `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi`;
   counters.reads += 1;
   try {
     const result = await execRemoteShellWithSshFallback(connection, script, { timeoutMs: 40_000, signal, stdoutLimitBytes: WINDOW_BYTES + 1024 * 1024, skipPathBootstrap: true });
@@ -752,6 +761,7 @@ async function loadRolloutUncached(
   }
 
   if (
+    !isZstdRolloutPath(filePath) &&
     entry?.identity &&
     (entry.coveredFromStart || turns <= entry.requestedTurns) &&
     entry.identity.ino === identity.ino &&

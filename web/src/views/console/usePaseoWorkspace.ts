@@ -6,8 +6,11 @@ import {
   type LogicalProject,
   type ProjectInfo,
   type SessionSummary,
+  type TaskWorkspace,
   type Workspace,
 } from '../../lib/api';
+import { parseTaskWorkspaceKey } from '../../lib/workspaceContextMenu';
+import { buildSessionAliasIndex } from '../../lib/workspaceTabsReconcile';
 import {
   findWorkspaceNode,
   groupHostWorkspaces,
@@ -15,6 +18,7 @@ import {
   type PaseoWorkspaceNode,
 } from '../../lib/projectGroups';
 import {
+  normalizeWorkspacePath,
   parseWorkspaceKey,
   resolveWorkspaceKeyForSession,
 } from '../../lib/workspaceTabs';
@@ -39,6 +43,7 @@ export interface UsePaseoWorkspaceOptions {
   projectsByHost: Map<string, ProjectInfo[]>;
   logicalProjects: LogicalProject[];
   workspaces: Workspace[];
+  taskWorkspaces?: readonly TaskWorkspace[];
   unread: Set<string>;
   selectedHostId: string | null;
   selectedSessionId: string | null;
@@ -61,6 +66,7 @@ export function usePaseoWorkspace({
   projectsByHost,
   logicalProjects,
   workspaces,
+  taskWorkspaces = [],
   unread,
   selectedHostId,
   selectedSessionId,
@@ -127,6 +133,54 @@ export function usePaseoWorkspace({
   const activeHistoryItems = useMemo<HistorySessionItem[]>(() => {
     const activeKey = workspaceTabs.activeWorkspaceKey;
     if (activeKey) {
+      const taskKey = parseTaskWorkspaceKey(activeKey);
+      if (taskKey) {
+        const tw = taskWorkspaces.find(
+          (entry) => entry.hostId === taskKey.hostId && entry.id === taskKey.taskWorkspaceId,
+        );
+        if (tw) {
+          const aliasIndex = buildSessionAliasIndex(sessionsByHost);
+          const tabAliasIndex = buildSessionAliasIndex(tabSessionsByHost);
+          const seen = new Set<string>();
+          const items: HistorySessionItem[] = [];
+          const pushSession = (hostId: string, session: SessionSummary | undefined) => {
+            if (!session || session.archived === true) return;
+            const key = `${hostId}:${session.id}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            items.push({ hostId, hostName: hostNameById.get(hostId), session });
+          };
+          for (const bound of tw.sessions) {
+            const directKey = `${bound.hostId}:${bound.sessionId}`;
+            const mappedId =
+              aliasIndex.direct.has(directKey)
+                ? bound.sessionId
+                : aliasIndex.aliases.get(directKey) ??
+                  tabAliasIndex.aliases.get(directKey) ??
+                  bound.sessionId;
+            const session =
+              aliasIndex.direct.get(`${bound.hostId}:${mappedId}`) ??
+              tabAliasIndex.direct.get(`${bound.hostId}:${mappedId}`);
+            pushSession(bound.hostId, session);
+          }
+          const normProject = normalizeWorkspacePath(tw.projectCwd);
+          const normWorktree = normalizeWorkspacePath(tw.worktreePath);
+          const hostRows = (sessionsByHost.get(tw.hostId) ?? [])
+            .filter((entry) => {
+              if (entry.archived === true) return false;
+              const sc = normalizeWorkspacePath(entry.cwd);
+              if (!sc) return false;
+              return Boolean(
+                (normProject && (sc === normProject || sc.startsWith(`${normProject}/`))) ||
+                  (normWorktree && (sc === normWorktree || sc.startsWith(`${normWorktree}/`))),
+              );
+            })
+            .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+          for (const entry of hostRows) pushSession(entry.hostId ?? tw.hostId, entry);
+          return items;
+        }
+        return [];
+      }
       const parsed = parseWorkspaceKey(activeKey);
       const list = sessionsForWorkspace(
         activeKey,
@@ -150,7 +204,9 @@ export function usePaseoWorkspace({
     );
   }, [
     workspaceTabs.activeWorkspaceKey,
+    taskWorkspaces,
     sessionsByHost,
+    tabSessionsByHost,
     allManagedWorkspaces,
     hosts,
     hostNameById,
@@ -172,6 +228,36 @@ export function usePaseoWorkspace({
     }
 
     if (activeKey) {
+      const taskKey = parseTaskWorkspaceKey(activeKey);
+      if (taskKey) {
+        const tw = taskWorkspaces.find(
+          (entry) => entry.hostId === taskKey.hostId && entry.id === taskKey.taskWorkspaceId,
+        );
+        if (!tw) return [];
+        const normProject = normalizeWorkspacePath(tw.projectCwd);
+        const normWorktree = normalizeWorkspacePath(tw.worktreePath);
+        const boundIds = new Set(
+          tw.sessions.filter((s) => s.hostId === tw.hostId).map((s) => s.sessionId),
+        );
+        return (merged.get(tw.hostId) ?? [])
+          .filter((entry) => {
+            if (boundIds.has(entry.id) || (entry.nativeId && boundIds.has(entry.nativeId))) {
+              return true;
+            }
+            const sc = normalizeWorkspacePath(entry.cwd);
+            if (!sc) return false;
+            return Boolean(
+              (normProject && (sc === normProject || sc.startsWith(`${normProject}/`))) ||
+                (normWorktree && (sc === normWorktree || sc.startsWith(`${normWorktree}/`))),
+            );
+          })
+          .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+          .map((session) => ({
+            hostId: session.hostId ?? tw.hostId,
+            hostName: hostNameById.get(session.hostId ?? tw.hostId),
+            session,
+          }));
+      }
       const parsed = parseWorkspaceKey(activeKey);
       return sessionsForWorkspace(activeKey, merged, allManagedWorkspaces).map((session) => {
         const hostId = session.hostId ?? parsed?.hostId ?? '';
@@ -189,6 +275,7 @@ export function usePaseoWorkspace({
     );
   }, [
     workspaceTabs.activeWorkspaceKey,
+    taskWorkspaces,
     hosts,
     archivedByHost,
     tabSessionsByHost,
@@ -208,24 +295,25 @@ export function usePaseoWorkspace({
 
   const loadArchivedSessions = useCallback(() => {
     const activeKey = workspaceTabs.activeWorkspaceKey;
-    const parsed = parseWorkspaceKey(activeKey);
+    const hostFilterId =
+      parseTaskWorkspaceKey(activeKey)?.hostId ?? parseWorkspaceKey(activeKey)?.hostId;
     setLoadingArchived(true);
     void api
       .indexedSessions({
-        host: parsed?.hostId,
+        host: hostFilterId,
         archived: '1',
         limit: 200,
       })
       .then((result) => {
         setArchivedByHost((current) => {
           const next = new Map(current);
-          if (parsed?.hostId) {
-            next.set(parsed.hostId, []);
+          if (hostFilterId) {
+            next.set(hostFilterId, []);
           } else {
             for (const host of hosts) next.set(host.id, []);
           }
           for (const entry of result.sessions) {
-            const hostId = entry.hostId ?? parsed?.hostId ?? '';
+            const hostId = entry.hostId ?? hostFilterId ?? '';
             if (!hostId) continue;
             const list = next.get(hostId) ?? [];
             list.push({ ...entry, archived: true });
