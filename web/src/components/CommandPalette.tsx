@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import {
   Archive,
   ArchiveRestore,
+  Clock,
   Columns2,
   Command,
   Folder,
@@ -14,7 +15,18 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import type { Host, SessionSummary, TaskWorkspace, Workspace } from '../lib/api';
+import {
+  type Host,
+  type LogicalProject,
+  type ProviderId,
+  type SessionSummary,
+  type TaskWorkspace,
+  type Workspace,
+} from '../lib/api';
+import {
+  splitHighlightSegments,
+  type ArchiveFilterMode,
+} from '../lib/sessionSearch';
 import { loadThemeMode, setThemeMode, type ThemeMode } from '../lib/prefs';
 import { useDialogFocus } from '../lib/dialogFocus';
 import {
@@ -24,15 +36,21 @@ import {
   setSendKeyMode,
 } from '../lib/shortcuts';
 import {
-  isChatActivityId,
   type ActivityId,
   type ActivityRegistration,
 } from '../views/shell/activityRegistry';
+import { CommandPaletteFilters } from './CommandPaletteFilters';
+import { useCommandPaletteSessions } from './useCommandPaletteSessions';
 import { useT } from '../i18n/store';
 import '../i18n/settingsCatalogs';
+import '../i18n/namingCatalogs';
+
+if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
+  void import('../styles/components/93-recent-search-naming.css');
+}
 
 export type CommandPaletteCategory = 'action' | 'domain' | 'session';
-export type CommandPaletteTab = 'all' | 'archived';
+export type CommandPaletteTab = 'all' | 'recent' | 'archived';
 
 export interface CommandPaletteArchivedItem {
   id: string;
@@ -52,6 +70,7 @@ export interface CommandPaletteProps {
   hosts: readonly Host[];
   sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
   archivedSessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>;
+  logicalProjects?: readonly LogicalProject[];
   workspaces?: readonly Workspace[];
   taskWorkspaces?: readonly TaskWorkspace[];
   onSelectActivity: (id: ActivityId) => void;
@@ -71,6 +90,10 @@ export interface CommandPaletteItem {
   category: CommandPaletteCategory;
   title: string;
   subtitle?: string;
+  snippet?: string | null;
+  deepMatch?: boolean;
+  archived?: boolean;
+  highlightTerms?: string[];
   shortcut?: string;
   keywords: string;
   run: () => void;
@@ -104,6 +127,7 @@ export function CommandPalette({
   hosts,
   sessionsByHost,
   archivedSessionsByHost,
+  logicalProjects = [],
   workspaces = [],
   taskWorkspaces = [],
   onSelectActivity,
@@ -121,6 +145,10 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<CommandPaletteTab>(initialTab);
+  const [paletteHost, setPaletteHost] = useState('all');
+  const [paletteProject, setPaletteProject] = useState('all');
+  const [paletteProvider, setPaletteProvider] = useState<ProviderId | 'all'>('all');
+  const [paletteArchive, setPaletteArchive] = useState<ArchiveFilterMode>('active');
   const listId = useId();
   const activeRef = useRef<HTMLDivElement>(null);
   const { dialogRef, close, onKeyDown: navigateDialog } = useDialogFocus<HTMLDivElement>(
@@ -133,6 +161,25 @@ export function CommandPalette({
     for (const host of hosts) map.set(host.id, host.name);
     return map;
   }, [hosts]);
+
+  const rankedSessionItems = useCommandPaletteSessions({
+    open,
+    activeTab,
+    activeActivity,
+    query,
+    hosts,
+    hostNames,
+    sessionsByHost,
+    archivedSessionsByHost,
+    logicalProjects,
+    workspaces,
+    paletteHost,
+    paletteProject,
+    paletteProvider,
+    paletteArchive,
+    onSelectActivity,
+    onSelectSession,
+  });
 
   const items = useMemo<CommandPaletteItem[]>(() => {
     const list: CommandPaletteItem[] = [
@@ -216,50 +263,17 @@ export function CommandPalette({
       });
     });
 
-    const sessionEntries: SessionSummary[] = [];
-    for (const [hostId, hostSessions] of sessionsByHost.entries()) {
-      for (const session of hostSessions) {
-        if (session.archived) continue;
-        sessionEntries.push({ ...session, hostId: session.hostId || hostId });
-      }
-    }
-    sessionEntries.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-
-    for (const session of sessionEntries.slice(0, 40)) {
-      const hostId = session.hostId ?? '';
-      if (!hostId) continue;
-      const hostLabel = hostNames.get(hostId) ?? session.hostName ?? hostId;
-      list.push({
-        id: `session:${hostId}:${session.id}`,
-        category: 'session',
-        title: session.title || session.id,
-        subtitle: [hostLabel, session.provider?.toUpperCase(), session.cwd]
-          .filter(Boolean)
-          .join(' · '),
-        keywords: `session ${session.title ?? ''} ${session.cwd ?? ''} ${hostLabel} ${session.provider ?? ''}`,
-        run: () => {
-          if (!isChatActivityId(activeActivity)) {
-            onSelectActivity('sessions');
-          }
-          onSelectSession(hostId, session.id);
-        },
-      });
-    }
-
     return list;
   }, [
     activities,
     activeActivity,
-    hostNames,
     mod,
     onNewSession,
     onOpenSettings,
     onOpenTerminal,
     onSelectActivity,
-    onSelectSession,
     onToggleRail,
     onToggleSplit,
-    sessionsByHost,
     t,
   ]);
 
@@ -339,10 +353,15 @@ export function CommandPalette({
     });
   }, [archivedItems, query]);
 
-  const filtered = useMemo(
-    () => filterCommandPaletteItems(items, query).slice(0, 24),
-    [items, query],
-  );
+  const filtered = useMemo(() => {
+    if (activeTab === 'recent') return rankedSessionItems.slice(0, 40);
+    const trimmed = query.trim();
+    const actionMatches = filterCommandPaletteItems(items, trimmed);
+    if (trimmed) {
+      return [...rankedSessionItems.slice(0, 20), ...actionMatches.slice(0, 12)].slice(0, 28);
+    }
+    return [...actionMatches.slice(0, 12), ...rankedSessionItems.slice(0, 12)].slice(0, 24);
+  }, [activeTab, items, query, rankedSessionItems]);
 
   const visibleCount = activeTab === 'archived' ? filteredArchived.length : filtered.length;
 
@@ -425,6 +444,19 @@ export function CommandPalette({
     return <Command size={14} aria-hidden="true" />;
   };
 
+  const renderHighlightedText = (text: string, terms: readonly string[] | undefined) => {
+    if (!terms || terms.length === 0) return text;
+    return splitHighlightSegments(text, terms).map((seg, idx) =>
+      seg.highlighted ? (
+        <mark key={idx} className="search-hl">
+          {seg.text}
+        </mark>
+      ) : (
+        <span key={idx}>{seg.text}</span>
+      ),
+    );
+  };
+
   const renderOption = (item: CommandPaletteItem, index: number) => {
     const selected = index === activeIndex;
     return (
@@ -442,8 +474,21 @@ export function CommandPalette({
       >
         <span className="cmd-palette__icon">{renderIcon(item)}</span>
         <span className="cmd-palette__copy">
-          <span className="cmd-palette__title">{item.title}</span>
+          <span className="cmd-palette__title">
+            {renderHighlightedText(item.title, item.highlightTerms)}
+            {item.archived ? (
+              <span className="recent-archived-pill">{t('rail.filter.archivedBadge')}</span>
+            ) : null}
+            {item.deepMatch ? (
+              <span className="recent-archived-pill">{t('palette.search.deepBadge')}</span>
+            ) : null}
+          </span>
           {item.subtitle ? <span className="cmd-palette__subtitle">{item.subtitle}</span> : null}
+          {item.snippet && item.highlightTerms && item.highlightTerms.length > 0 ? (
+            <span className="paseo-search-row__snippet">
+              {renderHighlightedText(item.snippet, item.highlightTerms)}
+            </span>
+          ) : null}
         </span>
         {item.shortcut ? <kbd className="settings-shortcut-kbd">{item.shortcut}</kbd> : null}
       </div>
@@ -513,6 +558,20 @@ export function CommandPalette({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'recent'}
+            data-testid="cmd-palette-tab-recent"
+            className={`cmd-palette__tab${activeTab === 'recent' ? ' is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('recent');
+              setActiveIndex(0);
+            }}
+          >
+            <Clock size={12} aria-hidden="true" />
+            <span>{t('palette.tab.recent')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'archived'}
             data-testid="cmd-palette-tab-archived"
             className={`cmd-palette__tab${activeTab === 'archived' ? ' is-active' : ''}`}
@@ -529,6 +588,21 @@ export function CommandPalette({
             <kbd className="settings-shortcut-kbd">{`${mod}+Y`}</kbd>
           </button>
         </div>
+
+        {activeTab !== 'archived' ? (
+          <CommandPaletteFilters
+            hosts={hosts}
+            logicalProjects={logicalProjects}
+            paletteHost={paletteHost}
+            paletteProject={paletteProject}
+            paletteArchive={paletteArchive}
+            paletteProvider={paletteProvider}
+            onHostChange={setPaletteHost}
+            onProjectChange={setPaletteProject}
+            onArchiveChange={setPaletteArchive}
+            onProviderChange={setPaletteProvider}
+          />
+        ) : null}
 
         <div className="cmd-palette__list" id={listId} role="listbox" aria-label={t('settings.palette.title')}>
           {activeTab === 'archived' ? (

@@ -31,6 +31,7 @@ import { DraftSessionView } from '../../components/DraftSessionView';
 import { TurnLinkChainBar, useTurnLinkChain } from '../../components/HandoffProviderBar';
 import { LazyPanel } from '../../components/LazyPanel';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
+import { GoalStatusBanner } from '../../components/GoalStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
@@ -610,6 +611,23 @@ export function ConsoleMain(props: ConsoleMainProps) {
           />
         </>
       )}
+
+      {activeTabKind === 'agent' && selectedHostId && selectedSessionId ? (
+        <GoalStatusBanner
+          userId={userId}
+          hostId={selectedHostId}
+          sessionId={selectedSessionId}
+          provider={effectiveProvider}
+          agyConversationId={agyConversationId}
+          cwd={normalizedSession?.cwd ?? null}
+          sessionTitle={normalizedSession?.title ?? null}
+          sessionStatus={normalizedSession?.status ?? null}
+          running={running}
+          activeTurnId={activeTurnId}
+          structure={structure}
+          store={store}
+        />
+      ) : null}
 
       {showSwarmBanner && onOpenSwarm ? (
         <SwarmStatusBanner

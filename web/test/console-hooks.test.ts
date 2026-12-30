@@ -121,6 +121,14 @@ test('filter key and query preserve the existing filter mapping', () => {
       limit: 500,
     },
   );
+  assert.equal(
+    sessionIndexFilterKey({ ...allFilters, archiveFilter: 'all' }),
+    JSON.stringify(['all', '', 'all', 'all', 'all', 'all']),
+  );
+  assert.equal(
+    sessionIndexQuery({ ...allFilters, archiveFilter: 'all' }).archived,
+    'all',
+  );
 });
 
 test('search keeps the 220ms debounce while filter changes repaint immediately', () => {

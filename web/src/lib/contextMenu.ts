@@ -33,6 +33,7 @@ export type ContextMenuIconId =
   | 'shield-check'
   | 'terminal'
   | 'settings'
+  | 'sparkles'
   | 'none';
 
 export interface ContextMenuSeparator {

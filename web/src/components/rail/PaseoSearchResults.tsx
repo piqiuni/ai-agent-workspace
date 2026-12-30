@@ -1,6 +1,6 @@
-import { GitFork } from 'lucide-react';
-import type { SessionSummary } from '../../lib/api';
+import { Archive, GitFork } from 'lucide-react';
 import type { GlobalSessionMatch } from '../../lib/projectGroups';
+import { splitHighlightSegments } from '../../lib/sessionSearch';
 import { formatRelative } from '../../lib/format';
 import { forkOriginLabel } from '../../lib/sessionArchive';
 import { resolveSessionMark } from '../../lib/sessionStatus';
@@ -25,12 +25,26 @@ export function PaseoSearchResults({
 }: PaseoSearchResultsProps) {
   const { t } = useT();
 
+  const renderHighlighted = (text: string, terms: readonly string[] | undefined) => {
+    if (!terms || terms.length === 0) return text;
+    return splitHighlightSegments(text, terms).map((seg, idx) =>
+      seg.highlighted ? (
+        <mark key={idx} className="search-hl">
+          {seg.text}
+        </mark>
+      ) : (
+        <span key={idx}>{seg.text}</span>
+      ),
+    );
+  };
+
   return (
     <div className="paseo-search-results" role="list" aria-label={t('common.label.searchAllSessions')}>
       <div className="paseo-search-results__head">
         {t('rail.search.results', { count: matches.length })}
       </div>
-      {matches.map(({ host, session, workspaceName }) => {
+      <div className="paseo-search-hint">{t('rail.search.syntaxHint')}</div>
+      {matches.map(({ host, session, workspaceName, snippet, highlightTerms }) => {
         const key = `${host.id}:${session.id}`;
         const selected = host.id === selectedHostId && session.id === selectedSessionId;
         const lineageLabel = forkOriginLabel(session);
@@ -61,7 +75,20 @@ export function PaseoSearchResults({
             title={title}
             onClick={() => onSelectSession(host.id, session.id)}
           >
-            <span className="paseo-search-row__title">{title}</span>
+            <span className="paseo-search-row__title">
+              {renderHighlighted(title, highlightTerms)}
+              {session.archived ? (
+                <span className="recent-archived-pill" title={t('rail.filter.archivedBadge')}>
+                  <Archive size={10} aria-hidden="true" />
+                  <span>{t('rail.filter.archivedBadge')}</span>
+                </span>
+              ) : null}
+            </span>
+            {snippet && highlightTerms && highlightTerms.length > 0 ? (
+              <span className="paseo-search-row__snippet">
+                {renderHighlighted(snippet, highlightTerms)}
+              </span>
+            ) : null}
             <span className="paseo-search-row__meta">
               <span className="paseo-search-row__scope" title={`${host.name} · ${workspaceName}`}>
                 {host.name} · {workspaceName}

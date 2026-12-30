@@ -32,6 +32,7 @@ export interface SessionContextMenuHandlers {
   onOpenSessionInNewWindow?: (hostId: string, session: SessionSummary) => void;
   onCopyDeepLink?: (hostId: string, session: SessionSummary) => void;
   onRenameSession?: (hostId: string, session: SessionSummary) => void;
+  onAutoNameSession?: (hostId: string, session: SessionSummary) => void;
   onToggleUnread?: (
     hostId: string,
     session: SessionSummary,
@@ -137,6 +138,15 @@ export function buildSessionContextMenuItems({
       shortcut: getEffectiveShortcutCombo('rename', custom),
       icon: 'pencil',
       onSelect: () => handlers.onRenameSession?.(hostId, session),
+    });
+  }
+
+  if (handlers.onAutoNameSession) {
+    items.push({
+      id: 'session-auto-name',
+      label: t('common.contextMenu.autoNameSession'),
+      icon: 'sparkles',
+      onSelect: () => handlers.onAutoNameSession?.(hostId, session),
     });
   }
 

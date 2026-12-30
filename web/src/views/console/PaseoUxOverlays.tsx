@@ -1,6 +1,7 @@
 import type {
   ArchivePreflightResult,
   Host,
+  LogicalProject,
   SessionSummary,
   TaskWorkspace,
   Workspace,
@@ -21,6 +22,7 @@ export interface PaseoUxOverlaysProps {
   hosts: readonly Host[];
   sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
   archivedSessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>;
+  logicalProjects?: readonly LogicalProject[];
   workspaces: readonly Workspace[];
   taskWorkspaces: readonly TaskWorkspace[];
   onSelectActivity: (id: ActivityId) => void;
@@ -60,6 +62,7 @@ export function PaseoUxOverlays(props: PaseoUxOverlaysProps) {
         hosts={props.hosts}
         sessionsByHost={props.sessionsByHost}
         archivedSessionsByHost={props.archivedSessionsByHost}
+        logicalProjects={props.logicalProjects}
         workspaces={props.workspaces}
         taskWorkspaces={props.taskWorkspaces}
         onSelectActivity={props.onSelectActivity}

@@ -245,6 +245,7 @@ const EXPECTED_METHODS = [
   'sideChatExecutors', 'sendSideChatMessage', 'interruptSideChat', 'sendMessage',
   'turnLinks', 'handoffTurn',
   'interrupt', 'decideApproval', 'requests', 'userInputRequests', 'respondUserInput',
+  'getNamingSettings', 'saveNamingSettings', 'previewAutoName', 'applyAutoName', 'searchSessions',
   'projects', 'logicalProjects', 'workspaces', 'discoveredWorkspaces', 'createProject', 'updateProject',
   'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
   'previewWorkspace', 'deleteWorkspace', 'workspaceDeleteImpact', 'resolveWorkspaceDeletion',

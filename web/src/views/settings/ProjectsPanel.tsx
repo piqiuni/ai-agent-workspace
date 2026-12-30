@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { LazyPanel } from '../../components/LazyPanel';
 import { ProjectWorkspaceSettings } from '../ProjectWorkspaceSettings';
+import { ConversationNamingCard } from './ConversationNamingCard';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -20,6 +21,7 @@ export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
         onProjectsImported={actions.onProjectsImported}
         revision={revision}
       />
+      <ConversationNamingCard scope="project" projects={snapshot.logicalProjects} />
       {importOpen ? (
         <LazyPanel
           cacheKey="dialog:project-import"

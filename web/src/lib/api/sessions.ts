@@ -5,8 +5,12 @@ import type {
   AgySwarmResponse,
   AcpConfigOption,
   ApprovalDecision,
+  AutoNameApplyResponse,
+  AutoNamePreviewResponse,
   ConversationArchiveAncestor,
   ConversationForkRecord,
+  ConversationNamingRule,
+  ConversationNamingSettings,
   ConversationSideChatRecord,
   CreateSideChatInput,
   ForkPreview,
@@ -17,6 +21,7 @@ import type {
   MentionResolveInput,
   MediaRef,
   ModelInfo,
+  NamingPresetMeta,
   NewSessionInput,
   NewSessionResult,
   ProviderId,
@@ -25,6 +30,7 @@ import type {
   SendMessageInput,
   SendMessageResult,
   SessionActivityResponse,
+  SessionDeepSearchResponse,
   SessionFailuresResponse,
   SessionIndexResponse,
   SessionResponse,
@@ -453,5 +459,66 @@ export const sessionsApi = {
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/user-input/${encodeURIComponent(response.requestId)}`,
       jsonBody(response),
     );
+  },
+
+  async getNamingSettings(): Promise<{
+    settings: ConversationNamingSettings;
+    presets: NamingPresetMeta[];
+  }> {
+    return request('/sessions/naming/settings');
+  },
+
+  async saveNamingSettings(
+    settings: ConversationNamingSettings,
+  ): Promise<{ settings: ConversationNamingSettings }> {
+    return request('/sessions/naming/settings', {
+      method: 'PUT',
+      ...jsonBody({ settings }),
+    });
+  },
+
+  async previewAutoName(input: {
+    prompt: string;
+    projectId?: string | null;
+    hostId?: string | null;
+    cwd?: string | null;
+    provider?: ProviderId | null;
+    rule?: ConversationNamingRule;
+  }): Promise<AutoNamePreviewResponse> {
+    return request('/sessions/naming/preview', jsonBody(input));
+  },
+
+  async applyAutoName(input: {
+    provider: ProviderId;
+    hostId: string;
+    nativeId: string;
+    prompt: string;
+    projectId?: string | null;
+    cwd?: string | null;
+    force?: boolean;
+  }): Promise<AutoNameApplyResponse> {
+    return request('/sessions/naming/apply', jsonBody(input));
+  },
+
+  async searchSessions(options: {
+    q: string;
+    host?: string;
+    project?: string;
+    provider?: ProviderId;
+    status?: string;
+    archived?: '0' | '1' | 'all';
+    includeContent?: boolean;
+    limit?: number;
+  }): Promise<SessionDeepSearchResponse> {
+    const query = new URLSearchParams();
+    query.set('q', options.q);
+    if (options.host) query.set('host', options.host);
+    if (options.project) query.set('project', options.project);
+    if (options.provider) query.set('provider', options.provider);
+    if (options.status) query.set('status', options.status);
+    if (options.archived) query.set('archived', options.archived);
+    if (options.includeContent) query.set('includeContent', '1');
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    return request<SessionDeepSearchResponse>(`/sessions/search?${query.toString()}`);
   },
 };

@@ -24,10 +24,14 @@ import {
 import { recordSessionNavigation } from '../../lib/sessionNavigationPerf';
 import { refreshWorkspaceState } from '../../lib/workspaceState';
 
+import type { ArchiveFilterMode } from '../../lib/sessionSearch';
+export type { ArchiveFilterMode };
+
 export interface SessionIndexFilters {
   hostFilter: string;
   search: string;
   archivedView: boolean;
+  archiveFilter?: ArchiveFilterMode;
   providerFilter: ProviderId | 'all';
   statusFilter: SessionStatus | 'all';
   projectFilter: string;
@@ -37,6 +41,7 @@ interface SessionIndexRequest {
   hostFilter: string;
   search: string;
   archivedView: boolean;
+  archiveFilter?: ArchiveFilterMode;
   providerFilter: ProviderId | 'all';
   statusFilter: SessionStatus | 'all';
   projectFilter: string;
@@ -53,6 +58,7 @@ export function useSessionIndex({
   hostFilter,
   search,
   archivedView,
+  archiveFilter,
   providerFilter,
   statusFilter,
   projectFilter,
@@ -185,6 +191,7 @@ export function useSessionIndex({
       hostFilter,
       search,
       archivedView,
+      archiveFilter,
       providerFilter,
       statusFilter,
       projectFilter,
@@ -287,6 +294,7 @@ export function useSessionIndex({
     hostFilter,
     search,
     archivedView,
+    archiveFilter,
     providerFilter,
     statusFilter,
     projectFilter,
@@ -405,10 +413,14 @@ export function expireOwnership(index: SessionMap, now: number): SessionMap {
 }
 
 export function sessionIndexFilterKey(filters: SessionIndexFilters): string {
+  const effectiveArchive: ArchiveFilterMode =
+    filters.archiveFilter ?? (filters.archivedView ? 'archived' : 'active');
+  const archiveKey: boolean | 'all' =
+    effectiveArchive === 'all' ? 'all' : effectiveArchive === 'archived';
   return JSON.stringify([
     filters.hostFilter,
     filters.search,
-    filters.archivedView,
+    archiveKey,
     filters.providerFilter,
     filters.statusFilter,
     filters.projectFilter,
@@ -515,16 +527,18 @@ export function sessionIndexQuery(filters: SessionIndexFilters): {
   provider?: ProviderId;
   status?: SessionStatus;
   project?: string;
-  archived: '0' | '1';
+  archived: '0' | '1' | 'all';
   limit: number;
 } {
+  const effectiveArchive: ArchiveFilterMode =
+    filters.archiveFilter ?? (filters.archivedView ? 'archived' : 'active');
   return {
     host: filters.hostFilter === 'all' ? undefined : filters.hostFilter,
     search: filters.search,
     provider: filters.providerFilter === 'all' ? undefined : filters.providerFilter,
     status: filters.statusFilter === 'all' ? undefined : filters.statusFilter,
     project: filters.projectFilter === 'all' ? undefined : filters.projectFilter,
-    archived: filters.archivedView ? '1' : '0',
+    archived: effectiveArchive === 'archived' ? '1' : effectiveArchive === 'all' ? 'all' : '0',
     limit: 500,
   };
 }

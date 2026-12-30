@@ -14,6 +14,9 @@ import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { RailQuotaFooter } from './rail/RailQuotaFooter';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
+import { RailFiltersBar } from './rail/RailFiltersBar';
+import { RecentConversationsList } from './rail/RecentConversationsList';
+import type { ArchiveFilterMode } from '../lib/sessionSearch';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_UNMANAGED_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
 import { useRailReveal } from './rail/useRailReveal';
@@ -35,6 +38,7 @@ export interface RailProps {
   workspaces?: Workspace[];
   taskWorkspaces?: TaskWorkspace[];
   archivedView?: boolean;
+  archiveFilter?: ArchiveFilterMode;
   sidebarGrouping?: SidebarGrouping;
   hostFilter: string;
   providerFilter: ProviderId | 'all';
@@ -57,6 +61,7 @@ export interface RailProps {
   onRetrySessions: () => void;
   onRetryHost?: (hostId: string) => void;
   onArchivedView?: (value: boolean) => void;
+  onArchiveFilter?: (value: ArchiveFilterMode) => void;
   onHostFilter: (value: string) => void;
   onProviderFilter: (value: ProviderId | 'all') => void;
   onStatusFilter: (value: SessionStatus | 'all') => void;
@@ -105,6 +110,7 @@ export function Rail({
   logicalProjects,
   workspaces = [],
   archivedView = false,
+  archiveFilter,
   sidebarGrouping,
   hostFilter,
   providerFilter,
@@ -126,6 +132,7 @@ export function Rail({
   onRetrySessions,
   onRetryHost,
   onArchivedView,
+  onArchiveFilter,
   onHostFilter,
   onProviderFilter,
   onStatusFilter,
@@ -290,11 +297,31 @@ export function Rail({
     ensureExpanded: ensureWorkspaceExpanded,
   });
 
+  const effectiveArchiveFilter: ArchiveFilterMode =
+    archiveFilter ?? (archivedView ? 'archived' : 'active');
+  const [railViewMode, setRailViewMode] = useState<'tree' | 'recent'>(() => {
+    try {
+      return desktopBridge.storage.getItem('sovrel.rail.viewMode.v1') === 'recent'
+        ? 'recent'
+        : 'tree';
+    } catch {
+      return 'tree';
+    }
+  });
+  const switchRailViewMode = (mode: 'tree' | 'recent') => {
+    setRailViewMode(mode);
+    try {
+      desktopBridge.storage.setItem('sovrel.rail.viewMode.v1', mode);
+    } catch {
+      /* private mode */
+    }
+  };
   const filterCount =
+    Number(hostFilter !== 'all') +
     Number(providerFilter !== 'all') +
     Number(statusFilter !== 'all') +
     Number(projectFilter !== 'all') +
-    Number(archivedView);
+    Number(effectiveArchiveFilter !== 'active');
 
   const resolvedContextHandlers: SessionContextMenuHandlers = useMemo(
     () => ({
@@ -437,73 +464,28 @@ export function Rail({
         </button>
       </div>
 
-      {filtersOpen ? (
-        <div
-          className="rail-filters"
-          id="rail-session-filters"
-          aria-label={t('common.label.sessionFilterOptions')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              setFiltersOpen(false);
-            }
-          }}
-        >
-          <select
-            value={providerFilter}
-            aria-label={t('common.label.providerFilter')}
-            onChange={(event) =>
-              onProviderFilter(event.target.value as ProviderId | 'all')
-            }
-          >
-            <option value="all">{t('rail.filter.allProviders')}</option>
-            <option value="codex">{t('rail.filter.providerCodex')}</option>
-            <option value="agy">{t('rail.filter.providerAgy')}</option>
-            <option value="claude-code">{t('rail.filter.providerClaude')}</option>
-          </select>
-          <select
-            value={statusFilter}
-            aria-label={t('common.label.statusFilter')}
-            onChange={(event) =>
-              onStatusFilter(event.target.value as SessionStatus | 'all')
-            }
-          >
-            <option value="all">{t('rail.filter.allStatuses')}</option>
-            <option value="running">{t('rail.filter.running')}</option>
-            <option value="waiting">{t('rail.filter.waiting')}</option>
-            <option value="idle">{t('rail.filter.idle')}</option>
-            <option value="error">{t('rail.filter.error')}</option>
-            <option value="unknown">{t('rail.filter.unknown')}</option>
-          </select>
-          <select
-            value={projectFilter}
-            aria-label={t('common.label.projectFilter')}
-            onChange={(event) => onProjectFilter(event.target.value)}
-          >
-            <option value="all">{t('rail.filter.allProjects')}</option>
-            {logicalProjects.map((project) => (
-              <option value={project.id} key={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-          {onArchivedView ? (
-            <button
-              type="button"
-              className={`rail-archive-toggle${archivedView ? ' is-active' : ''}`}
-              aria-pressed={archivedView}
-              onClick={() => onArchivedView(!archivedView)}
-            >
-              <span>{t('rail.filter.archivedSessions')}</span>
-              <span>
-                {archivedView
-                  ? t('rail.filter.archivedOn')
-                  : t('rail.filter.archivedOff')}
-              </span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <RailFiltersBar
+        filtersOpen={filtersOpen}
+        filterCount={filterCount}
+        hosts={hosts}
+        logicalProjects={logicalProjects}
+        hostFilter={hostFilter}
+        providerFilter={providerFilter}
+        statusFilter={statusFilter}
+        projectFilter={projectFilter}
+        archiveFilter={effectiveArchiveFilter}
+        railViewMode={railViewMode}
+        onCloseFilters={() => setFiltersOpen(false)}
+        onHostFilter={onHostFilter}
+        onProviderFilter={onProviderFilter}
+        onStatusFilter={onStatusFilter}
+        onProjectFilter={onProjectFilter}
+        onArchiveFilter={(next) => {
+          if (onArchiveFilter) onArchiveFilter(next);
+          else onArchivedView?.(next === 'archived');
+        }}
+        onSwitchViewMode={switchRailViewMode}
+      />
 
       <div
         className="rail-list"
@@ -618,6 +600,18 @@ export function Rail({
               onSelectSession={onSelectSession}
             />
           )
+        ) : railViewMode === 'recent' ? (
+          <RecentConversationsList
+            hosts={visibleHosts}
+            sessionsByHost={sessionsByHost}
+            workspaces={workspaces}
+            logicalProjects={logicalProjects}
+            selectedHostId={selectedHostId}
+            selectedSessionId={selectedSessionId}
+            unread={unread}
+            onSelectSession={onSelectSession}
+            onOpenSessionInNewTab={onOpenSessionInNewTab}
+          />
         ) : (
           <PaseoHostTree
             hostNodes={hostNodes}

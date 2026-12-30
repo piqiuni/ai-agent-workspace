@@ -3,6 +3,7 @@ import { THEME_MODES } from '../../lib/prefs';
 import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
 import { openSpotlightTour, reopenOnboardingWizard } from '../onboarding/onboardingState';
+import { ConversationNamingCard } from './ConversationNamingCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
@@ -66,6 +67,8 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
 
         <AppearanceControls snapshot={snapshot} actions={actions} />
       </section>
+
+      <ConversationNamingCard scope="app" />
 
       <section className="settings-section" data-settings-section="onboarding-guide">
         <div className="settings-section-head">

@@ -35,6 +35,7 @@ import {
   Scissors,
   Settings,
   ShieldCheck,
+  Sparkles,
   SquareTerminal,
   Tag,
   X,
@@ -109,6 +110,7 @@ const ICON_COMPONENTS = {
   'shield-check': ShieldCheck,
   terminal: SquareTerminal,
   settings: Settings,
+  sparkles: Sparkles,
 } as const;
 
 function MenuIcon({ icon }: { icon?: ContextMenuIconId }): JSX.Element | null {
