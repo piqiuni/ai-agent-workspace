@@ -156,7 +156,7 @@ test('PaseoHostTree renders expandable workspace nodes with inline sessions, con
   assert.match(html, /data-agent-provider="codex"[^>]*aria-label="Codex"/);
   const renderedRows = html.match(/data-context-type="session"/g) ?? [];
   assert.equal(renderedRows.length, INLINE_SESSION_PAGE_SIZE);
-  assert.match(html, /Show more \(3\)/);
+  assert.match(html, /Show more \(13\)/);
 });
 
 test('Transcript auto-load helper, top history bar, and TranscriptStore.mergeTurns work together', () => {

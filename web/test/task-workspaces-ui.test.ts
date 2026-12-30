@@ -291,9 +291,13 @@ test('WorkspaceOnlyRail renders Project -> Task Workspaces hierarchy with tags, 
   assert.match(html, /task-ws-archive-toggle/);
   // Archived task workspace is hidden from active list by default
   assert.doesNotMatch(html, /已归档工作区/);
-  // Raw nested session rows are never rendered inside WorkspaceOnlyRail
-  assert.doesNotMatch(html, /paseo-session-row/);
-  assert.doesNotMatch(html, /秘密底层会话标题/);
+  // Raw nested session rows are never rendered inside WorkspaceOnlyRail cards (collapsible Recent box lives above cards)
+  assert.match(html, /data-testid="rail-recent-collapsible"/);
+  const recentIdx = html.indexOf('data-testid="rail-recent-collapsible"');
+  const recentEnd = html.indexOf('</section>', recentIdx);
+  const cardsHtml = recentEnd >= 0 ? html.slice(recentEnd + '</section>'.length) : html;
+  assert.doesNotMatch(cardsHtml, /paseo-session-row/);
+  assert.doesNotMatch(cardsHtml, /秘密底层会话标题/);
 });
 
 test('buildWorkspaceContextMenuItems provides complete right-click menu with shortcuts and remote host guards', () => {

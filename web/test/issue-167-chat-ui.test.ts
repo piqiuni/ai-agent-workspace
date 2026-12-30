@@ -324,7 +324,8 @@ test('Issue #167 #4: Scalable Agent dropdown and Codex-style Model + Reasoning E
   );
   assert.match(triggerHtml, /data-testid="composer-model-effort-trigger"/);
   assert.match(triggerHtml, /gemini-4-neon-high/);
-  assert.doesNotMatch(triggerHtml, /composer-model-effort__sep/);
+  assert.match(triggerHtml, /composer-model-effort__sep/);
+  assert.match(triggerHtml, /data-testid="composer-model-effort-level"[^>]*>High/);
 
   const popoverHtml = renderToStaticMarkup(
     createElement(ComposerModelEffortPopover, {
