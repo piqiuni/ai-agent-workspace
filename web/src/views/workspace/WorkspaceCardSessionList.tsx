@@ -10,7 +10,7 @@ import { AgentProviderBadge } from '../../components/AgentProviderBadge';
 import { useT } from '../../i18n/store';
 import '../../i18n/uxOverhaulCatalogs';
 
-export const DEFAULT_VISIBLE_SESSIONS = 8;
+export const DEFAULT_VISIBLE_SESSIONS = 5;
 
 export interface WorkspaceCardSessionListProps {
   ws: PaseoWorkspaceNode;
@@ -49,11 +49,11 @@ export function WorkspaceCardSessionList({
   const activeIdx = sorted.findIndex((session) =>
     isSessionRowActive(session.hostId ?? ws.hostId, session, activeHostId, selectedSessionId),
   );
-  const effectiveLimit =
-    activeIdx >= DEFAULT_VISIBLE_SESSIONS ? activeIdx + 1 : DEFAULT_VISIBLE_SESSIONS;
+  void activeIdx;
+  const effectiveLimit = DEFAULT_VISIBLE_SESSIONS;
   const visible = showAll ? sorted : sorted.slice(0, effectiveLimit);
   const hiddenCount = Math.max(0, sorted.length - visible.length);
-  const listVisible = !showStandaloneLabel || standaloneExpanded || activeIdx >= 0;
+  const listVisible = !showStandaloneLabel || standaloneExpanded;
 
   return (
     <div

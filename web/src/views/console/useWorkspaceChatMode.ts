@@ -14,7 +14,6 @@ import {
 import {
   buildBoundSessionKeySet,
   isSessionBoundToAnyTask,
-  matchTaskWorkspacesToHostNodes,
 } from '../workspace/taskWorkspaceMatch';
 import {
   closeOtherSessionsInWorkspaceMode,
@@ -28,7 +27,7 @@ import {
   workspaceModeTabId,
   type WorkspaceModeTabsStore,
 } from '../../lib/workspaceModeTabs';
-import { normalizeWorkspacePath, parseWorkspaceTabId } from '../../lib/workspaceTabs';
+import { parseWorkspaceTabId } from '../../lib/workspaceTabs';
 import type { ChatLayoutMode } from '../shell/activityRegistry';
 import type { WorkspaceTabsController } from './useWorkspaceTabs';
 
@@ -92,75 +91,42 @@ function workspaceSeedCandidates(
  */
 export function resolveTaskWorkspaceTabEntries(
   tw: TaskWorkspace,
-  hostNodes: readonly PaseoHostNode[],
+  _hostNodes: readonly PaseoHostNode[],
   sessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>,
 ): Array<{ hostId: string; sessionId: string }> {
   const aliasIndex = buildSessionAliasIndex(sessionsByHost);
-  const archivedBySessionKey = new Set<string>();
-  if (!tw.archived && sessionsByHost) {
+  const sessionMeta = new Map<string, SessionSummary>();
+  if (sessionsByHost) {
     for (const [hostId, list] of sessionsByHost.entries()) {
       for (const item of list) {
-        if (item.archived === true) {
-          archivedBySessionKey.add(`${hostId}:${item.id}`);
-          if (item.nativeId) archivedBySessionKey.add(`${hostId}:${item.nativeId}`);
-        }
+        sessionMeta.set(`${hostId}:${item.id}`, item);
+        if (item.nativeId) sessionMeta.set(`${hostId}:${item.nativeId}`, item);
       }
     }
   }
-  const resolvedEntries: Array<{ hostId: string; sessionId: string }> = [];
+  const resolved: Array<{ hostId: string; sessionId: string; updatedAt: number; sortOrder: number }> = [];
   const seen = new Set<string>();
-  const pushUnique = (hostId: string, rawSessionId: string) => {
-    const directKey = `${hostId}:${rawSessionId}`;
-    const mappedId = aliasIndex.direct.has(directKey)
-      ? rawSessionId
-      : aliasIndex.aliases.get(directKey) ?? rawSessionId;
-    const finalKey = `${hostId}:${mappedId}`;
-    if (
-      !tw.archived &&
-      (archivedBySessionKey.has(directKey) || archivedBySessionKey.has(finalKey))
-    ) {
-      return;
-    }
-    if (seen.has(finalKey)) return;
-    seen.add(finalKey);
-    resolvedEntries.push({ hostId, sessionId: mappedId });
-  };
-
   for (const bound of tw.sessions) {
-    pushUnique(bound.hostId, bound.sessionId);
+    const directKey = `${bound.hostId}:${bound.sessionId}`;
+    const mappedId = aliasIndex.direct.has(directKey)
+      ? bound.sessionId
+      : aliasIndex.aliases.get(directKey) ?? bound.sessionId;
+    const finalKey = `${bound.hostId}:${mappedId}`;
+    const meta = sessionMeta.get(finalKey) ?? sessionMeta.get(directKey);
+    if (!tw.archived && meta?.archived === true) continue;
+    if (seen.has(finalKey)) continue;
+    seen.add(finalKey);
+    resolved.push({
+      hostId: bound.hostId,
+      sessionId: mappedId,
+      updatedAt: meta?.updatedAt ?? 0,
+      sortOrder: bound.sortOrder ?? 0,
+    });
   }
-
-  const matched = matchTaskWorkspacesToHostNodes([tw], hostNodes, [], aliasIndex);
-  const parentKey = matched.parentWorkspaceKeyByTaskId.get(tw.id);
-  const parentNode = parentKey ? findWorkspaceNode(hostNodes, parentKey) : null;
-  if (parentNode) {
-    const siblings = parentNode.sessions
-      .filter((item) => tw.archived || item.archived !== true)
-      .slice()
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    for (const item of siblings) {
-      pushUnique(item.hostId ?? parentNode.hostId, item.id);
-    }
-  } else if (sessionsByHost) {
-    const normProject = normalizeWorkspacePath(tw.projectCwd);
-    const normWorktree = normalizeWorkspacePath(tw.worktreePath);
-    const hostSessions = (sessionsByHost.get(tw.hostId) ?? [])
-      .filter((item) => {
-        if (!tw.archived && item.archived === true) return false;
-        const sc = normalizeWorkspacePath(item.cwd);
-        if (!sc) return false;
-        const matchProj = Boolean(normProject && (sc === normProject || sc.startsWith(`${normProject}/`)));
-        const matchWt = Boolean(normWorktree && (sc === normWorktree || sc.startsWith(`${normWorktree}/`)));
-        return matchProj || matchWt;
-      })
-      .slice()
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    for (const item of hostSessions) {
-      pushUnique(item.hostId ?? tw.hostId, item.id);
-    }
-  }
-
-  return resolvedEntries;
+  resolved.sort((a, b) =>
+    b.updatedAt !== a.updatedAt ? b.updatedAt - a.updatedAt : a.sortOrder - b.sortOrder,
+  );
+  return resolved.map(({ hostId, sessionId }) => ({ hostId, sessionId }));
 }
 
 /**
@@ -283,44 +249,49 @@ export function useWorkspaceChatMode({
     (tw: TaskWorkspace) => {
       const key = taskWorkspaceKeyFor(tw.hostId, tw.id);
       const resolvedEntries = resolveTaskWorkspaceTabEntries(tw, hostNodes, sessionsByHost);
-
-      const nextStore = selectWorkspaceInMode(storeRef.current, key, [], {
-        existingOpen: resolvedEntries,
-        maxAutoSeed: 0,
-      });
-      // Ensure any newly bound or sibling workspace sessions appear as tabs.
-      let syncedStore = nextStore;
-      for (const entry of resolvedEntries) {
-        if (
-          !syncedStore.buckets[key]?.tabs.some(
-            (tab) => tab.hostId === entry.hostId && tab.sessionId === entry.sessionId,
-          )
-        ) {
-          syncedStore = openSessionInWorkspaceMode(
-            syncedStore,
-            key,
-            entry.hostId,
-            entry.sessionId,
-          );
-        }
-      }
+      const prevActive = storeRef.current.buckets[key]?.activeSessionKey ?? null;
+      const now = Date.now();
+      const freshTabs = resolvedEntries.map((entry, idx) => ({
+        hostId: entry.hostId,
+        sessionId: entry.sessionId,
+        openedAt: now - idx,
+      }));
+      const keepPrev =
+        prevActive &&
+        freshTabs.some((tab) => `${tab.hostId}:${tab.sessionId}` === prevActive);
+      const activeKey = keepPrev
+        ? prevActive
+        : freshTabs[0]
+          ? `${freshTabs[0].hostId}:${freshTabs[0].sessionId}`
+          : null;
+      const syncedStore: WorkspaceModeTabsStore = {
+        activeWorkspaceKey: key,
+        buckets: {
+          ...storeRef.current.buckets,
+          [key]: {
+            tabs: freshTabs,
+            activeSessionKey: activeKey,
+            visited: true,
+            updatedAt: now,
+          },
+        },
+      };
       storeRef.current = syncedStore;
       setStore(syncedStore);
 
-      const tabs = syncedStore.buckets[key]?.tabs ?? [];
       workspaceTabs.selectWorkspace(key, null);
-      if (tabs.length === 0) {
+      if (freshTabs.length === 0) {
         setSelectedHostId(tw.hostId);
         setSelectedSessionId(null);
         setSession(null);
         setArtifactOpen(false);
       } else {
-        for (const entry of tabs) {
+        for (const entry of freshTabs) {
           workspaceTabs.openAgent(entry.hostId, entry.sessionId, key);
         }
-        const activeKey = syncedStore.buckets[key]?.activeSessionKey;
         const activeEntry =
-          tabs.find((entry) => `${entry.hostId}:${entry.sessionId}` === activeKey) ?? tabs[0];
+          freshTabs.find((entry) => `${entry.hostId}:${entry.sessionId}` === activeKey) ??
+          freshTabs[0];
         if (activeEntry) {
           workspaceTabs.select(workspaceModeTabId(activeEntry.hostId, activeEntry.sessionId));
         }

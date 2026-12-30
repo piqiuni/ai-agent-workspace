@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive, ChevronsDownUp, ChevronsUpDown, Download, FolderKanban, FolderPlus, Plus, Search, X,
+  Archive, ChevronsDownUp, ChevronsUpDown, FolderKanban, FolderPlus, Plus, Search, X,
 } from 'lucide-react';
 import type { Host, LogicalProject, ProjectInfo, SessionSummary, TaskWorkspace, Workspace } from '../../lib/api';
 import { groupHostWorkspaces, type PaseoHostNode, type PaseoWorkspaceNode } from '../../lib/projectGroups';
@@ -36,76 +36,19 @@ import { RailQuotaFooter } from '../../components/rail/RailQuotaFooter';
 import { COLLAPSED_PROJECTS_KEY, COLLAPSED_WS_CARDS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from '../../components/rail/railTreeStorage';
 import { useT } from '../../i18n/store';
 
+import { CollapsibleRecentSection } from '../../components/rail/CollapsibleRecentSection';
+import {
+  filterWorkspaceHostNodes,
+  projectFolderLabel,
+  taskWorkspaceMatchesQuery,
+} from './workspaceRailFilter';
+export { filterWorkspaceHostNodes };
+
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/46-workspace-mode.css');
 }
 
 const COLLAPSED_HOSTS_KEY = 'sovrel.workspaceMode.collapsedHosts';
-
-function workspaceMatchesQuery(node: PaseoWorkspaceNode, hostName: string, needle: string): boolean {
-  if ([node.name, node.cwd ?? '', node.branch ?? '', hostName].join(' ').toLowerCase().includes(needle)) return true;
-  return node.sessions.some((s) => s.archived !== true && [s.customTitle ?? '', s.title ?? '', s.preview ?? ''].join(' ').toLowerCase().includes(needle));
-}
-
-function taskWorkspaceMatchesQuery(
-  tw: TaskWorkspace,
-  hostName: string,
-  needle: string,
-): boolean {
-  const haystack = [
-    tw.title,
-    tw.projectCwd,
-    tw.worktreePath ?? '',
-    tw.branchName ?? '',
-    tw.tags.join(' '),
-    hostName,
-  ]
-    .join(' ')
-    .toLowerCase();
-  return haystack.includes(needle);
-}
-
-/**
- * Pure keyword filter over Host -> Workspace nodes. Matches workspace display
- * name, directory path, git branch, or host name without ever inspecting or
- * expanding nested session trees.
- */
-export function filterWorkspaceHostNodes(
-  hostNodes: readonly PaseoHostNode[],
-  query: string,
-): PaseoHostNode[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [...hostNodes];
-
-  const filtered: PaseoHostNode[] = [];
-  for (const hostNode of hostNodes) {
-    const hostName = hostNode.host.name;
-    const hostNameMatch = hostName.toLowerCase().includes(needle);
-    if (hostNameMatch) {
-      filtered.push(hostNode);
-      continue;
-    }
-    const workspaces = hostNode.workspaces.filter((ws) =>
-      workspaceMatchesQuery(ws, hostName, needle),
-    );
-    const unmanaged = hostNode.unmanaged.filter((ws) =>
-      workspaceMatchesQuery(ws, hostName, needle),
-    );
-    if (workspaces.length > 0 || unmanaged.length > 0) {
-      filtered.push({
-        ...hostNode,
-        workspaces,
-        unmanaged,
-      });
-    }
-  }
-  return filtered;
-}
-
-function projectFolderLabel(cwd: string): string {
-  const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
-  return cleaned.split('/').filter(Boolean).at(-1) || cleaned || 'Workspace';
-}
 
 export interface WorkspaceOnlyRailProps {
   hosts: Host[];
@@ -349,7 +292,7 @@ export function WorkspaceOnlyRail({
     asideRef, hostById, projectNodeByKey, taskWorkspaceById,
     sessionsByHost, selectedHostId, selectedSessionId, unread, sessionContextHandlers,
     onSelectSession, onSelectTaskSession,
-    onNewSessionForWorkspace, onNewSessionForTaskWorkspace, onCreateTaskWorkspace,
+    onNewSessionForWorkspace, onNewSessionForTaskWorkspace, onImportStandaloneToTask: importMove.openImportForTask, onCreateTaskWorkspace,
     onRenameTaskWorkspace, onManageTaskWorkspaceTags,
     onManageTaskWorkspaceWorktree: (tw) =>
       onManageTaskWorkspaceWorktree ? onManageTaskWorkspaceWorktree(tw) : setWorktreeTarget(tw),
@@ -605,7 +548,6 @@ export function WorkspaceOnlyRail({
             <span>{archivedTaskCount}</span>
           </button>
         ) : null}
-        <IconButton icon={Download} iconSize={13} label={t('workspace.import.action')} data-testid="ws-rail-import-btn" onClick={importMove.openImport} />
         <IconButton icon={FolderPlus} label={t('workspace.mode.addWorkspace')} variant="solid" onClick={onImportProjects} />
       </div>
 
@@ -697,6 +639,30 @@ export function WorkspaceOnlyRail({
             </div>
           </div>
         ) : effectiveGrouping === 'by-project' ? (
+          <>
+          <CollapsibleRecentSection
+            storageKey="sovrel.workspaceRail.recentCollapsed.v1"
+            hosts={visibleHosts}
+            sessionsByHost={sessionsByHost}
+            workspaces={workspaces}
+            logicalProjects={logicalProjects}
+            selectedHostId={selectedHostId ?? null}
+            selectedSessionId={selectedSessionId ?? null}
+            unread={unread}
+            onSelectSession={(hostId, sessionId) => {
+              const found = (sessionsByHost.get(hostId) ?? []).find((s) => s.id === sessionId);
+              if (!found) return;
+              const tw = visibleTaskWorkspaces.find((item) =>
+                item.sessions.some((b) => b.hostId === hostId && b.sessionId === sessionId),
+              );
+              if (tw && onSelectTaskSession) { onSelectTaskSession(tw, found); return; }
+              const wsNode = hostNodes.flatMap((h) => [...h.workspaces, ...h.unmanaged]).find((ws) =>
+                ws.hostId === hostId && ws.sessions.some((s) => s.id === sessionId),
+              );
+              if (wsNode && onSelectSession) { onSelectSession(wsNode, found); return; }
+              sessionContextHandlers?.onOpenSession?.(hostId, found);
+            }}
+          />
           <ProjectFirstWorkspaceCards
             model={{ ...projectFirstModel, unmanaged: visibleByProjectUnmanaged }}
             collapsedProjects={collapsedProjects}
@@ -712,7 +678,32 @@ export function WorkspaceOnlyRail({
             renderCard={renderWorkspaceCard}
             orphanContent={renderOrphanTaskGroups()}
           />
+          </>
         ) : (
+          <>
+          <CollapsibleRecentSection
+            storageKey="sovrel.workspaceRail.recentCollapsed.v1"
+            hosts={visibleHosts}
+            sessionsByHost={sessionsByHost}
+            workspaces={workspaces}
+            logicalProjects={logicalProjects}
+            selectedHostId={selectedHostId ?? null}
+            selectedSessionId={selectedSessionId ?? null}
+            unread={unread}
+            onSelectSession={(hostId, sessionId) => {
+              const found = (sessionsByHost.get(hostId) ?? []).find((s) => s.id === sessionId);
+              if (!found) return;
+              const tw = visibleTaskWorkspaces.find((item) =>
+                item.sessions.some((b) => b.hostId === hostId && b.sessionId === sessionId),
+              );
+              if (tw && onSelectTaskSession) { onSelectTaskSession(tw, found); return; }
+              const wsNode = hostNodes.flatMap((h) => [...h.workspaces, ...h.unmanaged]).find((ws) =>
+                ws.hostId === hostId && ws.sessions.some((s) => s.id === sessionId),
+              );
+              if (wsNode && onSelectSession) { onSelectSession(wsNode, found); return; }
+              sessionContextHandlers?.onOpenSession?.(hostId, found);
+            }}
+          />
           <WorkspaceRailByHostList
             hostNodes={filteredHostNodes}
             filtering={filtering}
@@ -737,6 +728,7 @@ export function WorkspaceOnlyRail({
             renderCard={renderWorkspaceCard}
             renderOrphanTaskGroups={renderOrphanTaskGroups}
           />
+          </>
         )}
       </div>
 

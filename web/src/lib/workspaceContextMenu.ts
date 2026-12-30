@@ -61,6 +61,7 @@ export function resolveWorkspaceContextCapabilities(
 
 export interface WorkspaceContextMenuHandlers {
   onNewChat?: () => void;
+  onImportStandaloneSessions?: () => void;
   onNewTaskWorkspace?: () => void;
   onNewTerminal?: () => void;
   onOpenFolder?: () => void;
@@ -107,6 +108,15 @@ export function buildWorkspaceContextMenuItems({
       shortcut: 'Ctrl+N',
       icon: 'message',
       onSelect: () => handlers.onNewChat?.(),
+    });
+  }
+
+  if (handlers.onImportStandaloneSessions) {
+    items.push({
+      id: 'workspace-import-standalone',
+      label: t('workspace.contextMenu.importStandaloneSessions'),
+      icon: 'folder-open',
+      onSelect: () => handlers.onImportStandaloneSessions?.(),
     });
   }
 

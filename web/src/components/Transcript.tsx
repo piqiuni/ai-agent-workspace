@@ -22,6 +22,7 @@ import { ApprovalRow } from './TranscriptItem';
 import { UserInputRequestPanel } from './UserInputRequestPanel';
 import { TurnSection } from './transcript/TurnSection';
 import { UnifiedHandoffSegments } from './UnifiedHandoffSegments';
+import { partitionHandoffTimeline } from '../lib/handoffTimeline';
 import {
   TurnNavRail,
   resolveActiveTurnId,
@@ -147,8 +148,23 @@ export const Transcript = memo(function Transcript({
     setActiveTurnId(null);
   }, [sessionId]);
 
+  const excludedCurrentTurnIds = useMemo(
+    () =>
+      linkedSegments && linkedSegments.length > 1
+        ? partitionHandoffTimeline(linkedSegments, sessionId).excludedCurrentTurnIds
+        : null,
+    [linkedSegments, sessionId],
+  );
+  const effectiveStructure = useMemo(
+    () =>
+      excludedCurrentTurnIds && excludedCurrentTurnIds.size > 0
+        ? structure.filter((turn) => !excludedCurrentTurnIds.has(turn.id))
+        : structure,
+    [structure, excludedCurrentTurnIds],
+  );
+
   const window = useTranscriptWindow(
-    structure,
+    effectiveStructure,
     TRANSCRIPT_PAGE_ROWS,
     DEFAULT_TRANSCRIPT_TURN_WINDOW,
   );
@@ -330,14 +346,14 @@ export const Transcript = memo(function Transcript({
       programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
       if (scrollToTurnElement(turnId)) return;
       pendingScrollTurnId.current = turnId;
-      const existsInStructure = structure.some((turn) => turn.id === turnId);
+      const existsInStructure = effectiveStructure.some((turn) => turn.id === turnId);
       if (existsInStructure) {
         window.revealTurn(turnId);
       } else if (hasServerOlder && !loadingOlderHistory) {
         onLoadServerHistory?.();
       }
     },
-    [hasServerOlder, loadingOlderHistory, onLoadServerHistory, scrollToTurnElement, structure, window.revealTurn],
+    [hasServerOlder, loadingOlderHistory, onLoadServerHistory, scrollToTurnElement, effectiveStructure, window.revealTurn],
   );
   useEffect(() => {
     let attempted = false;
@@ -406,7 +422,7 @@ export const Transcript = memo(function Transcript({
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
-    if (structure.length === 0 && optimisticSends.length === 0) {
+    if (effectiveStructure.length === 0 && optimisticSends.length === 0) {
       followBottom.current = true;
       setActiveTurnId(null);
       return;
@@ -414,7 +430,7 @@ export const Transcript = memo(function Transcript({
     if (window.hiddenNewer > 0 && followBottom.current) window.latest();
     if (followBottom.current || optimisticSends.length > 0) {
       node.scrollTop = node.scrollHeight;
-      setActiveTurnId(structure[structure.length - 1]?.id ?? null);
+      setActiveTurnId(effectiveStructure[effectiveStructure.length - 1]?.id ?? null);
     } else if (typeof globalThis.requestAnimationFrame === 'function') {
       if (scrollRafRef.current === null) {
         scrollRafRef.current = globalThis.requestAnimationFrame(() => {
@@ -425,15 +441,15 @@ export const Transcript = memo(function Transcript({
     } else {
       syncActiveTurn();
     }
-  }, [structure, optimisticSends.length, window.hiddenNewer, window.latest, syncActiveTurn]);
+  }, [effectiveStructure, optimisticSends.length, window.hiddenNewer, window.latest, syncActiveTurn]);
 
   const eagerTurnThreshold = useMemo(
-    () => Math.max(0, structure.length - EAGER_MEDIA_TURNS),
-    [structure.length],
+    () => Math.max(0, effectiveStructure.length - EAGER_MEDIA_TURNS),
+    [effectiveStructure.length],
   );
 
   const hasLinkedTimeline = Boolean(linkedSegments && linkedSegments.length > 1);
-  if (structure.length === 0 && approvals.length === 0 && optimisticSends.length === 0 && !hasLinkedTimeline) {
+  if (effectiveStructure.length === 0 && approvals.length === 0 && optimisticSends.length === 0 && !hasLinkedTimeline) {
     return (
       <div className="transcript-empty">
         <EmptyState>{t('console.transcript.empty')}</EmptyState>
@@ -444,7 +460,7 @@ export const Transcript = memo(function Transcript({
   const showOlderBar =
     window.hiddenOlder > 0 || hasServerOlder || loadingOlderHistory;
   const stepCount = Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder);
-  const lastTurnIndex = structure.length - 1;
+  const lastTurnIndex = effectiveStructure.length - 1;
 
   return (
     <div
@@ -454,7 +470,7 @@ export const Transcript = memo(function Transcript({
       onMouseLeave={handleFrameMouseLeave}
     >
       <TurnNavRail
-        structure={structure}
+        structure={effectiveStructure}
         store={store}
         activeTurnId={activeTurnId}
         onJumpToTurn={jumpToTurn}
@@ -555,7 +571,7 @@ export const Transcript = memo(function Transcript({
           <OptimisticSendSection
             hostId={hostId}
             sessionId={sessionId}
-            structure={structure}
+            structure={effectiveStructure}
             store={store}
             onOpenFile={onOpenFile}
           />

@@ -24,8 +24,8 @@ export function useWorkspaceImportAndMove(input: {
   sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
   hostFilter: string;
 }) {
-  const { hosts, workspaces, taskWorkspaces, sessionsByHost, hostFilter } = input;
-  const [importOpen, setImportOpen] = useState(false);
+  const { hosts, workspaces, taskWorkspaces, sessionsByHost } = input;
+  const [importTargetTask, setImportTargetTask] = useState<TaskWorkspace | null>(null);
   const [moveState, setMoveState] = useState<{
     mode: 'confirm-cross-worktree' | 'pick-task';
     payload: DraggedSessionPayload;
@@ -83,14 +83,13 @@ export function useWorkspaceImportAndMove(input: {
 
   const modals = (
     <>
-      {importOpen ? (
+      {importTargetTask ? (
         <WorkspaceImportDialog
+          targetTask={importTargetTask}
           hosts={hosts}
-          workspaces={workspaces}
           taskWorkspaces={taskWorkspaces}
           sessionsByHost={sessionsByHost}
-          hostFilter={hostFilter}
-          onClose={() => setImportOpen(false)}
+          onClose={() => setImportTargetTask(null)}
         />
       ) : null}
       {moveState ? (
@@ -114,7 +113,7 @@ export function useWorkspaceImportAndMove(input: {
   );
 
   return {
-    openImport: () => setImportOpen(true),
+    openImportForTask: (tw: TaskWorkspace) => setImportTargetTask(tw),
     handleDropSessionOnTask,
     requestMoveSession,
     modals,

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { memo, useMemo, useState } from 'react';
 import type { MediaRef, TurnLinkRecord, TurnLinkSegment } from '../lib/api';
+import { partitionHandoffTimeline } from '../lib/handoffTimeline';
 import { TranscriptStore } from '../lib/transcriptStore';
 import { ProviderSwitchMarker } from './ProviderSwitchMarker';
 import { TurnSection } from './transcript/TurnSection';
@@ -96,33 +97,21 @@ export function UnifiedHandoffSegments({
 }: UnifiedHandoffSegmentsProps) {
   if (segments.length <= 1) return null;
 
-  const activeIdx = segments.findIndex(
-    (entry) => entry.active || (currentSessionId && entry.link.sessionId === currentSessionId),
+  const { activeIdx, beforeSegments, afterSegments } = partitionHandoffTimeline(
+    segments,
+    currentSessionId,
   );
   if (activeIdx < 0) return null;
+  const activeSegment = segments[activeIdx]!;
 
   if (position === 'before') {
-    if (activeIdx === 0) return null;
-    const activeSegment = segments[activeIdx]!;
-    const activeTurnIds = new Set(activeSegment.turns.map((turn) => turn.id));
-    const prior = segments.slice(0, activeIdx).map((seg, idx, arr) => {
-      const nextCreatedAt = idx < arr.length - 1 ? arr[idx + 1]!.link.createdAt : activeSegment.link.createdAt;
-      const dedupedTurns = seg.turns.filter((turn) => {
-        if (activeTurnIds.has(turn.id)) return false;
-        const turnTs = turn.completedAt ?? turn.startedAt ?? null;
-        if (nextCreatedAt && turnTs && turnTs > nextCreatedAt && seg.link.sessionId === activeSegment.link.sessionId) {
-          return false;
-        }
-        return true;
-      });
-      return { ...seg, turns: dedupedTurns };
-    });
+    if (beforeSegments.length === 0) return null;
     let cumulativeTurns = 0;
 
     return (
       <div className="unified-handoff-segments unified-handoff-segments--before">
-        {prior.map((segment, index) => {
-          const prevSegment = index > 0 ? prior[index - 1]! : null;
+        {beforeSegments.map((segment, index) => {
+          const prevSegment = index > 0 ? beforeSegments[index - 1]! : null;
           const carriedBeforeThis = cumulativeTurns;
           cumulativeTurns += segment.turns.length;
           return (
@@ -146,7 +135,7 @@ export function UnifiedHandoffSegments({
           );
         })}
         <ProviderSwitchMarker
-          fromProvider={prior[prior.length - 1]!.link.provider}
+          fromProvider={beforeSegments[beforeSegments.length - 1]!.link.provider}
           toProvider={activeSegment.link.provider}
           link={activeSegment.link}
           carriedTurns={cumulativeTurns}
@@ -156,15 +145,14 @@ export function UnifiedHandoffSegments({
     );
   }
 
-  if (activeIdx >= segments.length - 1) return null;
-  const trailing = segments.slice(activeIdx + 1);
+  if (afterSegments.length === 0) return null;
+  let runningTotal = beforeSegments.reduce((acc, item) => acc + item.turns.length, 0) + activeSegment.turns.length;
   return (
     <div className="unified-handoff-segments unified-handoff-segments--after">
-      {trailing.map((segment, index) => {
-        const prevSegment = index === 0 ? segments[activeIdx]! : trailing[index - 1]!;
-        const priorTotal = segments
-          .slice(0, activeIdx + 1 + index)
-          .reduce((acc, item) => acc + item.turns.length, 0);
+      {afterSegments.map((segment, index) => {
+        const prevSegment = index === 0 ? activeSegment : afterSegments[index - 1]!;
+        const priorTotal = runningTotal;
+        runningTotal += segment.turns.length;
         return (
           <React.Fragment key={segment.link.id}>
             <ProviderSwitchMarker

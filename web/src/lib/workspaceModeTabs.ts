@@ -5,7 +5,7 @@ import { canonicalAgentTabId, validWorkspaceKey } from './workspaceTabs';
 export const WORKSPACE_MODE_TABS_VERSION = 1;
 export const WORKSPACE_MODE_TABS_STORAGE_PREFIX = 'sovrel.workspaceModeTabs.v1';
 export const WORKSPACE_MODE_DEFAULT_AUTO_SEED = 3;
-export const WORKSPACE_MODE_MAX_TABS_PER_WORKSPACE = 24;
+export const WORKSPACE_MODE_MAX_TABS_PER_WORKSPACE = 48;
 export const WORKSPACE_MODE_MAX_WORKSPACES = 64;
 
 export interface WorkspaceModeTabEntry {

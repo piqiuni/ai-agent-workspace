@@ -267,43 +267,17 @@ export function Rail({
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() =>
     loadCollapsedSet(EXPANDED_WORKSPACES_KEY),
   );
-  const ensureWorkspaceExpanded = (workspaceKey: string) =>
+  const manuallyCollapsedWorkspacesRef = useRef<Set<string>>(new Set());
+  const ensureWorkspaceExpanded = (workspaceKey: string) => {
+    if (manuallyCollapsedWorkspacesRef.current.has(workspaceKey)) return;
     setExpandedWorkspaces((current) => {
       if (current.has(workspaceKey)) return current;
       const next = new Set(current).add(workspaceKey);
       saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
       return next;
     });
-  const selectedSessionRevealTarget = useMemo(() => {
-    if (!selectedHostId || !selectedSessionId) return null;
-    for (const hostNode of hostNodes) {
-      if (hostNode.host.id !== selectedHostId) continue;
-      for (const ws of hostNode.workspaces) {
-        if (ws.sessions.some((s) => isSessionRowActive(selectedHostId, s, selectedHostId, selectedSessionId))) {
-          return { workspaceKey: ws.workspaceKey, isUnmanaged: false };
-        }
-      }
-      for (const ws of hostNode.unmanaged) {
-        if (ws.sessions.some((s) => isSessionRowActive(selectedHostId, s, selectedHostId, selectedSessionId))) {
-          return { workspaceKey: ws.workspaceKey, isUnmanaged: true };
-        }
-      }
-    }
-    return null;
-  }, [hostNodes, selectedHostId, selectedSessionId]);
-  useEffect(() => {
-    if (!selectedSessionRevealTarget) return;
-    ensureWorkspaceExpanded(selectedSessionRevealTarget.workspaceKey);
-    if (selectedSessionRevealTarget.isUnmanaged && selectedHostId) {
-      setExpandedUnmanaged((current) => {
-        if (current.has(selectedHostId)) return current;
-        const next = new Set(current).add(selectedHostId);
-        saveCollapsedSet(EXPANDED_UNMANAGED_KEY, next);
-        return next;
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSessionRevealTarget]);  useRailReveal({
+  };
+  useRailReveal({
     asideRef,
     selectedWorkspaceKey,
     selectedHostId,
@@ -642,6 +616,8 @@ export function Rail({
             }}
             onToggleWorkspace={(key) => {
               const next = toggled(expandedWorkspaces, key);
+              if (next.has(key)) manuallyCollapsedWorkspacesRef.current.delete(key);
+              else manuallyCollapsedWorkspacesRef.current.add(key);
               setExpandedWorkspaces(next);
               saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
             }}

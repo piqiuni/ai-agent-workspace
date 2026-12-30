@@ -166,16 +166,7 @@ export function TaskWorkspaceList({
         const shortWorktree = tw.worktreePath ? formatShortWorktreePath(tw.worktreePath) : '';
 
         const showAll = showAllByTask.has(tw.id);
-        const activeIdx = boundSessions.findIndex((session) =>
-          isSessionRowActive(
-            session.hostId ?? tw.hostId,
-            session,
-            selectedHostId,
-            selectedSessionId,
-          ),
-        );
-        const effectiveLimit =
-          activeIdx >= DEFAULT_VISIBLE_SESSIONS ? activeIdx + 1 : DEFAULT_VISIBLE_SESSIONS;
+        const effectiveLimit = DEFAULT_VISIBLE_SESSIONS;
         const visibleSessions = showAll
           ? boundSessions
           : boundSessions.slice(0, effectiveLimit);

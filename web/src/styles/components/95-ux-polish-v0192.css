@@ -1,0 +1,293 @@
+/* v0.1.92 UX polish & fixes: speed popover width/clipping & today breakdowns,
+   stray dot removal on icon-only CLI badges, red Full Access permission chip,
+   Quick Window outer/inner rounded corners & anchored pickers.
+   Semantic tokens only (zero literal colors, zero backdrop-filter blur). */
+
+/* 1. Speed popover: prevent AGY / ACP clipping & style 2-column Today Usage breakdowns */
+.agent-speed-popover {
+  width: 392px;
+  max-width: calc(100vw - 24px);
+}
+
+.agent-speed-popover .agent-speed-row__name > .canvas-chip,
+.agent-speed-popover .usage-provider-badge {
+  flex: none;
+  white-space: nowrap;
+}
+
+.agent-speed-today-breakdowns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.agent-speed-today-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.agent-speed-today-col__title {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+.agent-speed-today-empty {
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+}
+
+.agent-speed-today-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-speed-today-row__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fs-2xs);
+}
+
+.agent-speed-today-row__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+}
+
+.agent-speed-today-row__val {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agent-speed-today-bar {
+  height: 3px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.agent-speed-today-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.agent-speed-today-bar__fill--host {
+  background: var(--accent-cyan);
+}
+
+/* 2. Remove stray leading dot before pure icon-only CLI badges in PaseoHostTree */
+.paseo-session-row .paseo-session-row__provider.agent-badge--icon-only {
+  padding: 0;
+  gap: 0;
+}
+
+.paseo-session-row .paseo-session-row__provider.agent-badge--icon-only::before {
+  display: none;
+  content: none;
+}
+
+/* 3. Workspace mode Recent box spacing & standalone import dialog controls */
+.ws-only-rail__list .rail-recent-box {
+  margin: 4px 2px 6px;
+}
+
+.ws-import-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ws-import-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+.ws-import-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.ws-import-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+/* 4. Permission / AGY mode icons & prominent red Full Access indicator */
+.composer-track .composer-chip.composer-chip--danger,
+.composer-chip.composer-chip--danger {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+  font-weight: 600;
+}
+
+.composer-track .composer-chip.composer-chip--danger:hover:not(:disabled),
+.composer-chip.composer-chip--danger:hover:not(:disabled) {
+  border-color: var(--danger-border-strong);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-chip__danger-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+}
+
+.composer-menu-item__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-menu-item--danger {
+  color: var(--danger-text-strong);
+}
+
+.composer-menu-item--danger .composer-menu-item__head svg {
+  color: var(--danger);
+}
+
+.composer-menu-item--danger:hover:not(:disabled),
+.composer-menu-item--danger.is-active {
+  background: var(--danger-soft);
+}
+
+/* 5. Pure-icon CLI badges inside Quick Window */
+.quick-compose .agent-badge--icon-only {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 1;
+}
+
+.quick-compose .agent-badge--codex.agent-badge--icon-only {
+  color: var(--agent-codex-text);
+}
+
+.quick-compose .agent-badge--agy.agent-badge--icon-only {
+  color: var(--agent-agy-text);
+}
+
+.quick-compose .agent-badge--claude-code.agent-badge--icon-only {
+  color: var(--agent-claude-text);
+}
+
+.quick-compose .agent-badge--paseo.agent-badge--icon-only {
+  color: var(--agent-paseo-text);
+}
+
+/* 6. Quick Window larger outer & inner rounded corners and anchored @ / slash picker */
+.quick-compose {
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.quick-compose__editor {
+  border-radius: 16px;
+}
+
+.quick-window__transcript,
+.quick-window__picker,
+.quick-compose .composer-picker,
+.quick-compose .composer-model-effort-popover,
+.quick-compose .input-reuse-popover,
+.quick-compose .plugin-templates-popover {
+  border-radius: 14px;
+}
+
+.quick-compose__chip-group,
+.quick-compose__search,
+.quick-window__drawer-tabs,
+.quick-window__tabbar {
+  border-radius: 10px;
+}
+
+.quick-window__header-icon,
+.quick-window__pill,
+.quick-window__tab {
+  border-radius: 8px;
+}
+
+.quick-compose .quick-window__popover-anchor > .composer-picker {
+  width: min(460px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(320px, calc(100dvh - 110px));
+  margin-bottom: 0;
+  box-shadow: var(--shadow-menu-float);
+}
+
+.quick-compose .quick-window__popover-anchor > .input-reuse-popover {
+  width: min(460px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(380px, calc(100dvh - 104px));
+  margin-bottom: 0;
+  box-shadow: var(--shadow-menu-float);
+}
+
+.quick-compose .quick-compose__chip-group .composer-chip--model-effort {
+  max-width: 260px;
+}
+
+.quick-compose .composer-model-effort__sep {
+  color: var(--faint);
+  flex: none;
+}
+
+.quick-compose .composer-chip-effort {
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  flex: none;
+}
+
+.composer-track .composer-chip--model-effort .composer-chip-effort {
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  flex: none;
+}

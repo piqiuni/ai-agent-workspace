@@ -662,6 +662,7 @@ export function WorkspaceSessionTabBar({
                       Boolean(item.isUnread || item.session.markedUnread),
                       {
                         ...sessionContextHandlers,
+                        onToggleArchive: undefined,
                         onOpenSession: () => onSelect(item.id),
                         onOpenSessionInSplit:
                           canSplit && onSplitTab

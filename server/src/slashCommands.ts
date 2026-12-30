@@ -202,6 +202,8 @@ def scan_claude_commands(root, scope):
 scan_skills(os.path.join(home, ".codex", "skills"), "global", "codex")
 scan_skills(os.path.join(home, ".agents", "skills"), "global", "agents")
 scan_skills(os.path.join(home, ".claude", "skills"), "global", "claude")
+scan_skills(os.path.join(home, ".gemini", "config", "skills"), "global", "agy")
+scan_skills(os.path.join(home, ".gemini", "antigravity-cli", "builtin", "skills"), "global", "agy")
 scan_claude_commands(os.path.join(home, ".claude", "commands"), "global")
 if cwd and os.path.isdir(cwd):
     scan_skills(os.path.join(cwd, ".agents", "skills"), "project", "agents")
@@ -313,10 +315,11 @@ function scanLocalClaudeCommandFiles(
   return out;
 }
 
-function scanLocalSkillDirDirect(
+function scanLocalSkillDirReadOnly(
   rootDir: string,
   scope: "global" | "project",
   source: string,
+  allowedRoots: readonly string[],
 ): DiscoveredSkillEntry[] {
   let realRoot: string;
   try {
@@ -325,6 +328,7 @@ function scanLocalSkillDirDirect(
   } catch {
     return [];
   }
+  const safeBases = [...allowedRoots, realRoot];
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -334,23 +338,18 @@ function scanLocalSkillDirDirect(
   const out: DiscoveredSkillEntry[] = [];
   for (const entry of entries) {
     if (out.length >= MAX_LOCAL_FILES) break;
-    if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isDirectory()) continue;
+    if (entry.name.startsWith(".")) continue;
     const skillDir = path.join(rootDir, entry.name);
     const skillFile = path.join(skillDir, "SKILL.md");
     try {
+      if (!fs.statSync(skillDir).isDirectory()) continue;
       if (fs.existsSync(path.join(skillDir, ".sovrel-disabled"))) continue;
       const realFile = fs.realpathSync(skillFile);
-      if (!isPathWithinRoot(realRoot, realFile)) continue;
+      if (!safeBases.some((base) => isPathWithinRoot(base, realFile))) continue;
       const bounded = readBoundedFile(realFile, MAX_COMMAND_BYTES);
       if (!bounded) continue;
       const meta = summarizeMarkdownCommand(bounded.content, entry.name);
-      out.push({
-        id: entry.name,
-        name: meta.name,
-        description: meta.description,
-        source,
-        scope,
-      });
+      out.push({ id: entry.name, name: meta.name, description: meta.description, source, scope });
     } catch {
       continue;
     }
@@ -402,17 +401,38 @@ function collectLocalDiscovery(
   }
 
   const home = effectiveSkillsHome();
+  let homeReal = home;
+  try { homeReal = fs.realpathSync(home); } catch { /* keep home */ }
+  const globalAllowed = [home, homeReal];
+  for (const [dir, src] of [
+    [path.join(home, ".claude", "skills"), "claude"],
+    [path.join(home, ".agents", "skills"), "agents"],
+    [path.join(home, ".codex", "skills"), "codex"],
+    [path.join(home, ".gemini", "config", "skills"), "agy"],
+    [path.join(home, ".gemini", "antigravity", "skills"), "agy"],
+    [path.join(home, ".gemini", "antigravity-cli", "builtin", "skills"), "agy"],
+  ] as const) {
+    for (const item of scanLocalSkillDirReadOnly(dir, "global", src, globalAllowed)) {
+      addSkill(item);
+    }
+  }
   for (const item of scanLocalClaudeCommandFiles(path.join(home, ".claude", "commands"), "global")) {
     addSkill(item);
   }
   if (cwd) {
+    let cwdReal = cwd;
+    try { cwdReal = fs.realpathSync(cwd); } catch { /* keep cwd */ }
+    const projAllowed = [home, homeReal, cwd, cwdReal];
     for (const item of scanLocalClaudeCommandFiles(path.join(cwd, ".claude", "commands"), "project")) {
       addSkill(item);
     }
-    for (const item of scanLocalSkillDirDirect(path.join(cwd, ".agents", "skills"), "project", "agents")) {
+    for (const item of scanLocalSkillDirReadOnly(path.join(cwd, ".agents", "skills"), "project", "agents", projAllowed)) {
       addSkill(item);
     }
-    for (const item of scanLocalSkillDirDirect(path.join(cwd, ".claude", "skills"), "project", "claude")) {
+    for (const item of scanLocalSkillDirReadOnly(path.join(cwd, ".claude", "skills"), "project", "claude", projAllowed)) {
+      addSkill(item);
+    }
+    for (const item of scanLocalSkillDirReadOnly(path.join(cwd, ".gemini", "skills"), "project", "agy", projAllowed)) {
       addSkill(item);
     }
   }

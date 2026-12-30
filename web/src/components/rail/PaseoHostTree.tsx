@@ -43,7 +43,7 @@ import { ProjectFirstWorkspaceTree } from './ProjectFirstWorkspaceTree';
 import { HostWarningPopover } from './HostWarningPopover';
 import { COLLAPSED_PROJECTS_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './railTreeStorage';
 
-export const INLINE_SESSION_PAGE_SIZE = 15;
+export const INLINE_SESSION_PAGE_SIZE = 5;
 
 export interface PaseoHostTreeProps {
   hostNodes: readonly PaseoHostNode[];
@@ -181,10 +181,7 @@ function WorkspaceSessionsList({
     );
   }
 
-  const activeIdx = sessions.findIndex((session) =>
-    isSessionRowActive(node.hostId, session, selectedHostId, selectedSessionId),
-  );
-  const effectiveLimit = activeIdx >= visibleLimit ? activeIdx + 1 : visibleLimit;
+  const effectiveLimit = visibleLimit;
   const shown = sessions.slice(0, effectiveLimit);
   const remaining = Math.max(0, sessions.length - shown.length);
 

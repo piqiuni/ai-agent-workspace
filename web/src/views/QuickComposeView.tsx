@@ -229,7 +229,7 @@ export function QuickComposeView({
     provider: effectiveProvider,
     cwd: activeCwd,
     workspaceId: activeWorkspaceId,
-    disableSlash: true,
+    disableSlash: false,
     capability,
     text: activeTab.draft,
     persistText: (draft) =>
@@ -339,6 +339,12 @@ export function QuickComposeView({
     void quickWindowDesktop.resizeWindow({ expanded: next, anchor: 'top' });
   };
 
+  useEffect(() => {
+    if ((pickers.hasOpenPicker || openPopover !== 'none') && !expanded) {
+      setExpandedState(true);
+    }
+  }, [pickers.hasOpenPicker, openPopover, expanded]);
+
   const hide = () => {
     void desktopBridge.hideQuickCompose?.();
   };
@@ -417,7 +423,11 @@ export function QuickComposeView({
     ) {
       return;
     }
-    if (slashBlockReason && isNativeSlashCommandCandidate(tabSnapshot.draft)) {
+    if (
+      slashBlockReason &&
+      isNativeSlashCommandCandidate(tabSnapshot.draft) &&
+      !(pickers.suppressSlashBlock?.(tabSnapshot.draft))
+    ) {
       updateTab(tabId, { error: slashBlockReason });
       messageRef.current?.focus();
       return;
