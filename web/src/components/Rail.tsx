@@ -10,12 +10,13 @@ import {
   resolveSessionKeyboardAction,
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
+import { isSessionRowActive } from '../lib/workspaceTabsReconcile';
 import { visibleNativeHostSessions } from './rail/NativeHostSessionList';
 import { HostWarningPopover } from './rail/HostWarningPopover';
 import { RailQuotaFooter } from './rail/RailQuotaFooter';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { RailFiltersBar } from './rail/RailFiltersBar';
-import { RecentConversationsList } from './rail/RecentConversationsList';
+import { CollapsibleRecentSection } from './rail/CollapsibleRecentSection';
 import type { ArchiveFilterMode } from '../lib/sessionSearch';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { COLLAPSED_HOSTS_KEY, EXPANDED_UNMANAGED_KEY, EXPANDED_WORKSPACES_KEY, loadCollapsedSet, saveCollapsedSet, toggled } from './rail/railTreeStorage';
@@ -273,20 +274,36 @@ export function Rail({
       saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
       return next;
     });
-  const selectedSessionWorkspaceKey = useMemo(() => {
+  const selectedSessionRevealTarget = useMemo(() => {
     if (!selectedHostId || !selectedSessionId) return null;
     for (const hostNode of hostNodes) {
       if (hostNode.host.id !== selectedHostId) continue;
-      for (const ws of [...hostNode.workspaces, ...hostNode.unmanaged]) {
-        if (ws.sessions.some((s) => s.id === selectedSessionId)) return ws.workspaceKey;
+      for (const ws of hostNode.workspaces) {
+        if (ws.sessions.some((s) => isSessionRowActive(selectedHostId, s, selectedHostId, selectedSessionId))) {
+          return { workspaceKey: ws.workspaceKey, isUnmanaged: false };
+        }
+      }
+      for (const ws of hostNode.unmanaged) {
+        if (ws.sessions.some((s) => isSessionRowActive(selectedHostId, s, selectedHostId, selectedSessionId))) {
+          return { workspaceKey: ws.workspaceKey, isUnmanaged: true };
+        }
       }
     }
     return null;
   }, [hostNodes, selectedHostId, selectedSessionId]);
   useEffect(() => {
-    if (selectedSessionWorkspaceKey) ensureWorkspaceExpanded(selectedSessionWorkspaceKey);
+    if (!selectedSessionRevealTarget) return;
+    ensureWorkspaceExpanded(selectedSessionRevealTarget.workspaceKey);
+    if (selectedSessionRevealTarget.isUnmanaged && selectedHostId) {
+      setExpandedUnmanaged((current) => {
+        if (current.has(selectedHostId)) return current;
+        const next = new Set(current).add(selectedHostId);
+        saveCollapsedSet(EXPANDED_UNMANAGED_KEY, next);
+        return next;
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSessionWorkspaceKey]);  useRailReveal({
+  }, [selectedSessionRevealTarget]);  useRailReveal({
     asideRef,
     selectedWorkspaceKey,
     selectedHostId,
@@ -299,23 +316,6 @@ export function Rail({
 
   const effectiveArchiveFilter: ArchiveFilterMode =
     archiveFilter ?? (archivedView ? 'archived' : 'active');
-  const [railViewMode, setRailViewMode] = useState<'tree' | 'recent'>(() => {
-    try {
-      return desktopBridge.storage.getItem('sovrel.rail.viewMode.v1') === 'recent'
-        ? 'recent'
-        : 'tree';
-    } catch {
-      return 'tree';
-    }
-  });
-  const switchRailViewMode = (mode: 'tree' | 'recent') => {
-    setRailViewMode(mode);
-    try {
-      desktopBridge.storage.setItem('sovrel.rail.viewMode.v1', mode);
-    } catch {
-      /* private mode */
-    }
-  };
   const filterCount =
     Number(hostFilter !== 'all') +
     Number(providerFilter !== 'all') +
@@ -474,7 +474,6 @@ export function Rail({
         statusFilter={statusFilter}
         projectFilter={projectFilter}
         archiveFilter={effectiveArchiveFilter}
-        railViewMode={railViewMode}
         onCloseFilters={() => setFiltersOpen(false)}
         onHostFilter={onHostFilter}
         onProviderFilter={onProviderFilter}
@@ -484,7 +483,6 @@ export function Rail({
           if (onArchiveFilter) onArchiveFilter(next);
           else onArchivedView?.(next === 'archived');
         }}
-        onSwitchViewMode={switchRailViewMode}
       />
 
       <div
@@ -600,19 +598,20 @@ export function Rail({
               onSelectSession={onSelectSession}
             />
           )
-        ) : railViewMode === 'recent' ? (
-          <RecentConversationsList
+        ) : (
+          <>
+          <CollapsibleRecentSection
             hosts={visibleHosts}
             sessionsByHost={sessionsByHost}
             workspaces={workspaces}
             logicalProjects={logicalProjects}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}
+            archiveFilter={effectiveArchiveFilter}
             unread={unread}
             onSelectSession={onSelectSession}
             onOpenSessionInNewTab={onOpenSessionInNewTab}
           />
-        ) : (
           <PaseoHostTree
             hostNodes={hostNodes}
             logicalProjects={logicalProjects}
@@ -658,6 +657,7 @@ export function Rail({
             onRetryHost={onRetryHost}
             onRetryAllWarnings={onRetrySessions}
           />
+          </>
         )}
 
         {(sessionsStale || sessionsRefreshing) && sessionsSnapshotAt ? (

@@ -93,19 +93,21 @@ export function OptimisticSendSection({
 
   return (
     <div className="optimistic-send-stack" data-testid="optimistic-send-stack">
-      {activeDisplays.map(({ entry, showUserMessage, phase }) => (
+      {activeDisplays.map(({ entry, showUserMessage }) => (
         <div key={entry.id} className="optimistic-send-turn">
           {showUserMessage ? (
             <div className="item-row item-row--user">
               <div className="user-message user-message--optimistic" data-testid="optimistic-user-message">
-                <div className="item-author">{t('console.item.you')}</div>
                 <div className="user-content">
                   <Markdown source={entry.text} onOpenFile={onOpenFile} />
                 </div>
               </div>
             </div>
           ) : null}
-          <OptimisticProgressBanner phase={phase} startedAt={entry.startedAt} />
+          <div className="optimistic-thinking-inline" role="status" aria-live="polite" data-testid="optimistic-thinking-inline">
+            <span className="optimistic-thinking-inline__dot" aria-hidden="true" />
+            <span>{t('console.item.thinkingMinimal')}</span>
+          </div>
         </div>
       ))}
     </div>

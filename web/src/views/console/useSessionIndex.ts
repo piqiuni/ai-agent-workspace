@@ -23,6 +23,7 @@ import {
 } from '../../lib/sessionIndexCache';
 import { recordSessionNavigation } from '../../lib/sessionNavigationPerf';
 import { refreshWorkspaceState } from '../../lib/workspaceState';
+import { startVisibilityInterval } from '../../lib/visibilityInterval';
 
 import type { ArchiveFilterMode } from '../../lib/sessionSearch';
 export type { ArchiveFilterMode };
@@ -82,6 +83,7 @@ export function useSessionIndex({
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsLoadError, setSessionsLoadError] = useState('');
   const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
+  const [silentRefreshKey, setSilentRefreshKey] = useState(0);
   const [indexFilterKey, setIndexFilterKey] = useState('');
   const [indexUserId, setIndexUserId] = useState(userId);
   const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
@@ -90,6 +92,36 @@ export function useSessionIndex({
   const [sessionsRefreshing, setSessionsRefreshing] = useState(false);
 
   const retrySessions = () => setSessionsReloadKey((key) => key + 1);
+
+  // Silent auto-refresh (#6): catch external new/updated conversations (e.g.
+  // ZGCA AGY/Codex sessions) on window focus / visibility return and every 45s
+  // while visible, without clearing rows or flashing loading states.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || hosts.length === 0) return;
+    let lastRefreshAt = Date.now();
+    const triggerSilent = (minGapMs: number) => {
+      if (document.hidden) return;
+      const now = Date.now();
+      if (now - lastRefreshAt < minGapMs) return;
+      lastRefreshAt = now;
+      setSilentRefreshKey((key) => key + 1);
+    };
+    const onFocus = () => triggerSilent(15_000);
+    const onVisibility = () => {
+      if (!document.hidden) triggerSilent(15_000);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    const stopInterval = startVisibilityInterval(() => triggerSilent(40_000), 45_000, {
+      pauseOnBlur: false,
+      immediate: false,
+    });
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      stopInterval();
+    };
+  }, [hosts.length]);
 
   // One timer for both trees. No SSE event is guaranteed when an external process exits.
   useEffect(() => {
@@ -217,8 +249,8 @@ export function useSessionIndex({
       );
     }
     const canReuseFreshSnapshot =
-      cached !== null && !cached.stale && sessionsReloadKey === 0;
-    setSessionsLoading(!cached);
+      cached !== null && !cached.stale && sessionsReloadKey === 0 && silentRefreshKey === 0;
+    setSessionsLoading(!cached && silentRefreshKey === 0);
     setSessionsRefreshing(Boolean(cached) && !canReuseFreshSnapshot);
     if (canReuseFreshSnapshot) {
       // Paint the cached tree first. Only the bounded live-status head refresh
@@ -299,6 +331,7 @@ export function useSessionIndex({
     statusFilter,
     projectFilter,
     sessionsReloadKey,
+    silentRefreshKey,
     userId,
   ]);
 

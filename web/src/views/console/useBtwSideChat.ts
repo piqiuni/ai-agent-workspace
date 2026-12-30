@@ -19,6 +19,12 @@ import {
 } from '../../lib/customShortcuts';
 import { isImeComposing, isSensitiveInputTarget } from '../../lib/shortcuts';
 import { BtwSideChatPanel } from '../../components/BtwSideChatPanel';
+import {
+  buildAiErrorAnalyzePrompt,
+  SOVREL_AI_ANALYZE_ERROR_EVENT,
+  type AiErrorAnalyzeDetail,
+} from '../../lib/aiErrorAnalyze';
+import { useT } from '../../i18n/store';
 
 export interface UseBtwSideChatOptions {
   parentConversationId: string | null;
@@ -58,9 +64,11 @@ export function useBtwSideChat({
   enabled,
   modalOpen = false,
 }: UseBtwSideChatOptions) {
+  const { locale } = useT();
   const resolvedParentId = buildConversationParentKey(provider, hostId, parentConversationId);
   const [open, setOpen] = useState(false);
   const [sideChat, setSideChat] = useState<ConversationSideChatRecord | null>(null);
+  const [permission, setPermission] = useState<'readonly' | 'workspace-write'>('readonly');
   const [executionMode, setExecutionMode] = useState<SideChatExecutionMode | null>(null);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
   const [messages, setMessages] = useState<SideChatStreamMessage[]>([]);
@@ -73,8 +81,10 @@ export function useBtwSideChat({
   const [combo, setCombo] = useState(() => getEffectiveShortcutCombo('btw-side-chat', loadCustomShortcuts()));
   const abortRef = useRef<AbortController | null>(null);
   const sideChatRef = useRef<ConversationSideChatRecord | null>(null);
+  const permissionRef = useRef<'readonly' | 'workspace-write'>('readonly');
   const parentRef = useRef<string | null>(resolvedParentId);
   sideChatRef.current = sideChat;
+  permissionRef.current = permission;
   parentRef.current = resolvedParentId;
 
   useEffect(() => subscribeCustomShortcuts((map) => {
@@ -91,7 +101,9 @@ export function useBtwSideChat({
     const current = sideChatRef.current;
     const parent = parentRef.current;
     sideChatRef.current = null;
+    permissionRef.current = 'readonly';
     setSideChat(null);
+    setPermission('readonly');
     setExecutionMode(null);
     setFallbackReason(null);
     setMessages([]);
@@ -117,6 +129,8 @@ export function useBtwSideChat({
       stopStream();
       setOpen(false);
       setSideChat(null);
+      permissionRef.current = 'readonly';
+      setPermission('readonly');
       setExecutionMode(null);
       setFallbackReason(null);
       setMessages([]);
@@ -225,13 +239,18 @@ export function useBtwSideChat({
     })();
   }, [applySseEvent, stopStream]);
 
-  const send = useCallback(async (question: string, overrideDirectModel?: SideChatDirectModelSelection | null) => {
+  const send = useCallback(async (
+    question: string,
+    overrideDirectModel?: SideChatDirectModelSelection | null,
+    overridePermission?: 'readonly' | 'workspace-write',
+  ) => {
     const trimmed = question.trim();
     if (!trimmed || !resolvedParentId) return;
     setBusy(true);
     setError('');
     try {
       const current = sideChatRef.current;
+      const effectivePermission = overridePermission ?? permissionRef.current;
       if (!current) {
         setMessages([{ id: `local-${Date.now()}`, role: 'user', text: trimmed, createdAt: Date.now(), status: 'done' }]);
         const created = await api.createConversationSideChat({
@@ -242,9 +261,12 @@ export function useBtwSideChat({
           hostId,
           initialMessage: trimmed,
           directModel: overrideDirectModel ?? selectedDirectModel,
+          permission: effectivePermission,
         });
         setSideChat(created.sideChat);
         sideChatRef.current = created.sideChat;
+        permissionRef.current = created.sideChat.permission ?? effectivePermission;
+        setPermission(permissionRef.current);
         setExecutionMode(created.sideChat.executionMode ?? (created.sideChat.forkKind === 'context' ? 'context_direct_model' : 'native'));
         setFallbackReason(created.sideChat.fallbackReason ?? null);
         setRunning(true);
@@ -266,13 +288,36 @@ export function useBtwSideChat({
     }
   }, [connectStream, hostId, resolvedParentId, selectedDirectModel, workspaceId]);
 
-  const trigger = useCallback((initialQuestion = '') => {
+  const trigger = useCallback((initialQuestion = '', nextPermission: 'readonly' | 'workspace-write' = 'readonly') => {
     if (!enabled || !resolvedParentId) return;
+    permissionRef.current = nextPermission;
+    setPermission(nextPermission);
     setOpen(true);
     setError('');
     const trimmed = initialQuestion.trim();
-    if (trimmed) void send(trimmed);
+    if (trimmed) void send(trimmed, undefined, nextPermission);
   }, [enabled, resolvedParentId, send]);
+
+  useEffect(() => {
+    if (!enabled || !resolvedParentId || typeof window === 'undefined') return;
+    const onAnalyze = (event: Event) => {
+      const detail = (event as CustomEvent<AiErrorAnalyzeDetail>).detail;
+      if (!detail?.errorMessage?.trim()) return;
+      const prompt = buildAiErrorAnalyzePrompt(detail, locale);
+      void (async () => {
+        if (sideChatRef.current && permissionRef.current !== 'workspace-write') {
+          await discardCurrent();
+        }
+        permissionRef.current = 'workspace-write';
+        setPermission('workspace-write');
+        setOpen(true);
+        setError('');
+        await send(prompt, undefined, 'workspace-write');
+      })();
+    };
+    window.addEventListener(SOVREL_AI_ANALYZE_ERROR_EVENT, onAnalyze);
+    return () => window.removeEventListener(SOVREL_AI_ANALYZE_ERROR_EVENT, onAnalyze);
+  }, [discardCurrent, enabled, locale, resolvedParentId, send]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -320,6 +365,7 @@ export function useBtwSideChat({
         open,
         parentTitle,
         sideChat,
+        permission,
         executionMode,
         fallbackReason,
         messages,

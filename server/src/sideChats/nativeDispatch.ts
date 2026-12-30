@@ -5,6 +5,7 @@ import type { HostEvent } from "../rpc/host-connection.js";
 import {
   SideChatError,
   type ConversationSideChatBoundary,
+  type SideChatPermission,
   type SideChatStorage,
   type SideChatStreamMessage,
 } from "../sideChatContract.js";
@@ -38,6 +39,14 @@ export const SIDE_CHAT_POLICY = [
   "This side chat is read-only; approvals and permissions must not be widened.",
 ].join("\n");
 
+export const SIDE_CHAT_RW_FIX_POLICY = [
+  "Sovrel Side Chat boundary (read-write fix mode).",
+  "Earlier messages and tool activity belong to the parent conversation and are reference only.",
+  "Focus strictly on diagnosing and fixing the error reported after this boundary inside the current workspace.",
+  "You are allowed to edit workspace files and run verification commands as needed to resolve the error.",
+  "Do not create unrelated worktrees, start sub-agents, or continue unrelated parent tasks.",
+].join("\n");
+
 const MAX_NATIVE_STATES = 128;
 const MAX_NATIVE_MESSAGES = 40;
 const NATIVE_STATE_TTL_MS = 30 * 60_000;
@@ -63,6 +72,7 @@ interface NativeSideChatState {
   storage: SideChatStorage;
   model: string | null;
   effort: string | null;
+  permission: SideChatPermission;
   boundary: ConversationSideChatBoundary;
   activeTurnId: string | null;
   status: "idle" | "running" | "error" | "closed";
@@ -138,8 +148,13 @@ function formatPriorQa(messages: readonly SideChatStreamMessage[]): string {
   return lines.length > 0 ? ["Prior side-chat exchanges (reference only):", ...lines].join("\n") : "";
 }
 
-export function sidePolicy(_providerId: ProviderId, boundary: ConversationSideChatBoundary): string {
-  return `${SIDE_CHAT_POLICY}\nBoundary digest: ${boundary.digest}. Source turn: ${boundary.sourceTurnId ?? "unknown"}.`;
+export function sidePolicy(
+  _providerId: ProviderId,
+  boundary: ConversationSideChatBoundary,
+  permission: SideChatPermission = "readonly",
+): string {
+  const base = permission === "workspace-write" ? SIDE_CHAT_RW_FIX_POLICY : SIDE_CHAT_POLICY;
+  return `${base}\nBoundary digest: ${boundary.digest}. Source turn: ${boundary.sourceTurnId ?? "unknown"}.`;
 }
 
 export function providerSupportsNativeSideChat(host: HostRow, provider: ProviderId): boolean {
@@ -340,6 +355,7 @@ export async function createCodexSideChat(
   workspaceId: string, targetRoot: string, storage: SideChatStorage,
   model: string | null, effort: string | null, initialMessage: string | null,
   boundary: ConversationSideChatBoundary, runtime: NativeDispatchRuntime,
+  permission: SideChatPermission = "readonly",
 ): Promise<SessionSummary & Record<string, unknown>> {
   const connection = runtime.connection ?? connectionFor(userId, host);
   const turn = await lastCompletedCodexTurn(connection, identity.nativeId);
@@ -349,8 +365,8 @@ export async function createCodexSideChat(
   const params: Record<string, unknown> = {
     threadId: identity.nativeId, cwd: targetRoot, excludeTurns: false,
     ephemeral: storage === "ephemeral", threadSource: "tui_side_chat",
-    developerInstructions: sidePolicy("codex", boundary),
-    approvalPolicy: "on-request", sandbox: "read-only",
+    developerInstructions: sidePolicy("codex", boundary, permission),
+    approvalPolicy: "on-request", sandbox: permission === "workspace-write" ? "workspace-write" : "read-only",
     ...(turn.turnId ? { lastTurnId: turn.turnId } : {}),
     ...(model ? { model } : {}),
   };
@@ -361,7 +377,7 @@ export async function createCodexSideChat(
   registerManagedCodexInput(host, childNativeId);
   const state = registerNativeState({
     relationId, userId, hostId: host.id, providerId: "codex", parentNativeId: identity.nativeId,
-    childNativeId, targetRoot, storage, model, effort, boundary, activeTurnId: null,
+    childNativeId, targetRoot, storage, model, effort, permission, boundary, activeTurnId: null,
     status: initialMessage ? "running" : "idle", messages: [], listeners: new Set(), upstreamUnsub: null, updatedAt: Date.now(),
   });
   attachCodexListener(state, connection);
@@ -386,6 +402,7 @@ export async function createClaudeSideChat(
   workspaceId: string, targetRoot: string | null, storage: SideChatStorage,
   model: string | null, effort: string | null, message: string | null,
   boundary: ConversationSideChatBoundary, runtime: NativeDispatchRuntime = {},
+  permission: SideChatPermission = "readonly",
 ): Promise<SessionSummary & Record<string, unknown>> {
   if (host.config.kind !== "local") {
     throw new SideChatError("Claude Code native side chat is currently available only on local Hosts", 409, "platform_unsupported");
@@ -402,8 +419,8 @@ export async function createClaudeSideChat(
   if (!message) throw new SideChatError("Claude Code needs a first side-chat message to establish the native fork", 409, "initial_message_required");
   const result = await sendLocalClaudeResumeMessage({
     userId, host, sessionId: parentNativeId, forkSession: true, persistSession: storage === "persistent",
-    cwd: targetRoot, text: `${sidePolicy("claude-code", boundary)}\n\n---\n\n${message}`, model, effort,
-    permissionMode: "plan", spawnFn: runtime.claudeSpawnFn, binaryOverride: runtime.claudeBinaryOverride,
+    cwd: targetRoot, text: `${sidePolicy("claude-code", boundary, permission)}\n\n---\n\n${message}`, model, effort,
+    permissionMode: permission === "workspace-write" ? "acceptEdits" : "plan", spawnFn: runtime.claudeSpawnFn, binaryOverride: runtime.claudeBinaryOverride,
     paseoDir: runtime.paseoDir, now: runtime.now,
   });
   const childNativeId = normalizeClaudeSessionId(result.nativeId);
@@ -411,7 +428,7 @@ export async function createClaudeSideChat(
   const now = Date.now();
   const state = registerNativeState({
     relationId, userId, hostId: host.id, providerId: "claude-code", parentNativeId, childNativeId,
-    targetRoot, storage, model, effort, boundary, activeTurnId: result.turnId, status: "running",
+    targetRoot, storage, model, effort, permission, boundary, activeTurnId: result.turnId, status: "running",
     messages: [{ id: randomUUID(), role: "user", text: message, createdAt: now, status: "done" }],
     listeners: new Set(), upstreamUnsub: null, updatedAt: now,
   });
@@ -431,19 +448,20 @@ export async function createAgySideChat(
   identity: { nativeId: string; providerId: ProviderId },
   workspaceId: string, targetRoot: string, storage: SideChatStorage,
   message: string | null, boundary: ConversationSideChatBoundary,
+  permission: SideChatPermission = "readonly",
 ): Promise<{ session: SessionSummary & Record<string, unknown>; storage: SideChatStorage; storageDowngraded: boolean }> {
   const parentNativeId = identity.nativeId.replace(/^agy:/, "");
   const acpState = await forkAcpSession(userId, host, parentNativeId, targetRoot);
   const state = registerNativeState({
     relationId, userId, hostId: host.id, providerId: "agy", parentNativeId, childNativeId: acpState.acpSessionId,
-    targetRoot, storage: "persistent", model: null, effort: null, boundary, activeTurnId: null,
+    targetRoot, storage: "persistent", model: null, effort: null, permission, boundary, activeTurnId: null,
     status: message ? "running" : "idle",
     messages: message ? [{ id: randomUUID(), role: "user", text: message, createdAt: Date.now(), status: "done" }] : [],
     listeners: new Set(), upstreamUnsub: null, updatedAt: Date.now(),
   });
   attachAgyListener(state);
   if (message) {
-    state.activeTurnId = (await startAcpPrompt(userId, host.id, acpState.canonicalId, `${sidePolicy("agy", boundary)}\n\n---\n\n${message}`)).turnId;
+    state.activeTurnId = (await startAcpPrompt(userId, host.id, acpState.canonicalId, `${sidePolicy("agy", boundary, permission)}\n\n---\n\n${message}`)).turnId;
   }
   return {
     session: {
@@ -460,6 +478,7 @@ export async function sendNativeFollowUp(
   userId: string, host: HostRow, relationId: string, providerId: ProviderId,
   parentConversationId: string, childConversationId: string, storage: SideChatStorage,
   boundary: ConversationSideChatBoundary, text: string, runtime: NativeDispatchRuntime = {},
+  permission: SideChatPermission = "readonly",
 ): Promise<{ messageId: string; busyFallbackReason?: string; priorMessages?: SideChatStreamMessage[] }> {
   const parentIdentity = parseConversationIdentityKey(parentConversationId);
   const childIdentity = parseConversationIdentityKey(childConversationId);
@@ -467,8 +486,9 @@ export async function sendNativeFollowUp(
   const state = getNativeSideChatState(userId, relationId) ?? registerNativeState({
     relationId, userId, hostId: host.id, providerId, parentNativeId: parentIdentity.nativeId,
     childNativeId: childIdentity.nativeId, targetRoot: null, storage, model: null, effort: null,
-    boundary, activeTurnId: null, status: "idle", messages: [], listeners: new Set(), upstreamUnsub: null, updatedAt: Date.now(),
+    permission, boundary, activeTurnId: null, status: "idle", messages: [], listeners: new Set(), upstreamUnsub: null, updatedAt: Date.now(),
   });
+  const effectivePermission = state.permission ?? permission;
   const messageId = randomUUID();
   const userMsg: SideChatStreamMessage = { id: messageId, role: "user", text, createdAt: Date.now(), status: "done" };
   if (providerId === "claude-code") {
@@ -482,8 +502,8 @@ export async function sendNativeFollowUp(
     const result = await sendLocalClaudeResumeMessage({
       userId, host, sessionId: storage === "ephemeral" ? parentIdentity.nativeId : childIdentity.nativeId,
       forkSession: storage === "ephemeral", persistSession: storage === "persistent", cwd: state.targetRoot,
-      text: [sidePolicy("claude-code", boundary), prior, `---\n\n${text}`].filter(Boolean).join("\n\n"),
-      model: state.model, effort: state.effort, permissionMode: "plan",
+      text: [sidePolicy("claude-code", boundary, effectivePermission), prior, `---\n\n${text}`].filter(Boolean).join("\n\n"),
+      model: state.model, effort: state.effort, permissionMode: effectivePermission === "workspace-write" ? "acceptEdits" : "plan",
       spawnFn: runtime.claudeSpawnFn, binaryOverride: runtime.claudeBinaryOverride,
       paseoDir: runtime.paseoDir, now: runtime.now,
     });

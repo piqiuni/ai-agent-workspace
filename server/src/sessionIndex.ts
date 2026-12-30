@@ -28,6 +28,7 @@ import { connectionFor } from "./hub.js";
 import { BoundedCache } from "./boundedCache.js";
 import { noteHostReachable } from "./workspaceAutoVerify.js";
 import { delegationActivityByBinding } from "./sessionRelations.js";
+import { listTurnLinkGroupsForUser } from "./db/turnLinks.js";
 import {
   formatDiscoveryWarning,
   isBenignCliMissingDiscoveryFailure,
@@ -392,17 +393,24 @@ export async function discoverIndexedSessions(
         signal.throwIfAborted();
         const normalizedQuery = filters.query.toLowerCase();
         const delegationActivity = delegationActivityByBinding(userId);
+        const turnLinkGroups = listTurnLinkGroupsForUser(userId);
         const sorted = groups
           .flat()
-          .map((session): IndexedSession => ({
-            ...session,
-            delegationCount: session.provider === "codex"
-              ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.count ?? 0
-              : 0,
-            activeDelegationCount: session.provider === "codex"
-              ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.activeCount ?? 0
-              : 0,
-          }))
+          .map((session): IndexedSession => {
+            const linkMeta = turnLinkGroups.get(`${session.hostId}\u0000${session.nativeId}`)
+              ?? turnLinkGroups.get(`${session.hostId}\u0000${session.id}`);
+            return {
+              ...session,
+              delegationCount: session.provider === "codex"
+                ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.count ?? 0
+                : 0,
+              activeDelegationCount: session.provider === "codex"
+                ? delegationActivity.get(`${session.hostId}\u0000${session.nativeId}`)?.activeCount ?? 0
+                : 0,
+              turnLinkGroupId: linkMeta?.groupId ?? null,
+              linkedProviders: linkMeta?.providers ?? [],
+            };
+          })
           .filter((session) => {
             if (filters.archiveFilter === "0" && session.archived) return false;
             if (filters.archiveFilter === "1" && !session.archived) return false;

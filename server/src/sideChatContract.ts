@@ -3,7 +3,7 @@ import type { ConversationForkKind, ProviderId } from "./contracts.js";
 export const SIDE_CHAT_STORAGES = ["ephemeral", "persistent"] as const;
 export type SideChatStorage = (typeof SIDE_CHAT_STORAGES)[number];
 export type SideChatStatus = "creating" | "ready" | "failed" | "closed";
-export type SideChatPermission = "readonly";
+export type SideChatPermission = "readonly" | "workspace-write";
 
 export const SIDE_CHAT_EXECUTION_MODES = [
   "native",
@@ -36,6 +36,7 @@ export interface ConversationSideChatBoundary {
   parentProvider?: string | null;
   directModel?: SideChatDirectModelSelection | null;
   contextTurns?: number;
+  effectivePermission?: SideChatPermission;
 }
 
 export type SideChatErrorCode =

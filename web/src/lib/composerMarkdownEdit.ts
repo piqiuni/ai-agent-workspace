@@ -1,21 +1,6 @@
-/**
- * Pure Markdown editing transformations for the Composer textarea:
- * list auto-continuation & ordered renumbering, empty list reset, lone ```
- * fence closure, 2-space Tab/Shift+Tab indentation, and inline/code formatting.
- */
-
-export interface MarkdownEditState {
-  text: string;
-  selectionStart: number;
-  selectionEnd: number;
-}
-
-export interface MarkdownEditResult {
-  text: string;
-  selectionStart: number;
-  selectionEnd: number;
-}
-
+/** Pure Markdown edits for Composer: list continuation/renumbering, fence close, Tab indent, inline format. */
+export interface MarkdownEditState { text: string; selectionStart: number; selectionEnd: number; }
+export interface MarkdownEditResult { text: string; selectionStart: number; selectionEnd: number; }
 export type InlineMarkdownWrapper = '**' | '*' | '`';
 
 const ORDERED_ITEM_RE = /^([ \t]*)(\d+)\.([ \t]+)(.*)$/;
@@ -58,19 +43,13 @@ function renumberContiguousOrderedItems(
   const lines = tailText.split('\n');
   let expected = startNextNumber;
   let changed = false;
-
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     if (!line.trim()) break;
     const match = line.match(ORDERED_ITEM_RE);
     if (match) {
       const [, indent = '', , sep = ' ', body = ''] = match;
-      if (indent === targetIndent) {
-        lines[i] = `${indent}${expected}.${sep}${body}`;
-        expected += 1;
-        changed = true;
-        continue;
-      }
+      if (indent === targetIndent) { lines[i] = `${indent}${expected}.${sep}${body}`; expected += 1; changed = true; continue; }
       if (indent.length > targetIndent.length) continue;
       break;
     }
@@ -79,7 +58,6 @@ function renumberContiguousOrderedItems(
     if (/^[ \t]+/.test(line) && line.search(/\S/) > targetIndent.length) continue;
     break;
   }
-
   return changed ? lines.join('\n') : tailText;
 }
 
@@ -247,4 +225,19 @@ export function applyCodeBlockFormat(state: MarkdownEditState): MarkdownEditResu
     selectionStart: innerStart,
     selectionEnd: innerStart + body.length,
   };
+}
+
+/** Auto-indent column-0 list markers (`1. `, `- `, `* `, `+ `) by 2 spaces outside code fences. */
+export function applyMarkdownListAutoIndent(
+  prevText: string,
+  nextText: string,
+  selectionStart: number,
+): MarkdownEditResult | null {
+  if (nextText.length !== prevText.length + 1) return null;
+  const caret = clampOffset(selectionStart, nextText.length);
+  if (caret <= 0 || nextText[caret - 1] !== ' ') return null;
+  const lStart = lineStartAt(nextText, caret);
+  if (countPriorFences(lStart > 0 ? nextText.slice(0, lStart - 1) : '') % 2 === 1) return null;
+  if (!/^(?:\d+\.|[-*+]) $/.test(nextText.slice(lStart, caret))) return null;
+  return { text: `${nextText.slice(0, lStart)}  ${nextText.slice(lStart)}`, selectionStart: caret + 2, selectionEnd: caret + 2 };
 }

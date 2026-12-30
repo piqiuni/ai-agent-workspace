@@ -7,6 +7,7 @@ import {
   type SideChatErrorCode,
   type SideChatExecutionMode,
   type SideChatModeRequest,
+  type SideChatPermission,
   type SideChatStorage,
 } from "./sideChatContract.js";
 import {
@@ -55,6 +56,7 @@ export interface CreateSideChatInput {
   reasoningEffort?: string | null;
   initialMessage?: string | null;
   directModel?: SideChatDirectModelSelection | null;
+  permission?: SideChatPermission;
 }
 
 export interface SideChatRuntime extends NativeDispatchRuntime, ContextRunnerRuntime {}
@@ -193,6 +195,7 @@ async function createContextFallback(
   userId: string, relationId: string, target: ParsedParentTarget, workspaceId: string | null,
   model: string | null, effort: string | null, initialMessage: string | null,
   directModel: SideChatDirectModelSelection | null, fallbackReason: string, now: number, runtime: SideChatRuntime,
+  permission: SideChatPermission = "readonly",
 ): Promise<SideChatCreation> {
   const backend = resolveContextBackend(userId, directModel, runtime);
   const snapshot = await readParentRedactedSnapshot(userId, { hostId: target.hostId, sessionId: target.sessionIdForReader, provider: target.provider }, runtime);
@@ -202,7 +205,7 @@ async function createContextFallback(
   createContextSession({
     relationId, userId, parentConversationId: target.rawId, hostId: target.hostId, parentProvider: target.provider,
     parentTitle: snapshot.title, executionMode: backend.executionMode, fallbackReason, directModel: backend.directModel,
-    contextSnapshot: snapshot.snapshot, contextTurnCount: snapshot.turnCount, cliHost: backend.cliHost, cliModel: model, initialMessage,
+    contextSnapshot: snapshot.snapshot, contextTurnCount: snapshot.turnCount, cliHost: backend.cliHost, cliModel: model, permission, initialMessage,
   }, runtime);
   const ready = updateConversationSideChat(userId, relationId, {
     childConversationId: null, forkKind: "context", boundary, storage: "ephemeral", storageDowngraded: false, status: "ready", error: null, closedAt: null,
@@ -234,6 +237,12 @@ export async function createConversationSideChat(
   const effort = optionalEffort(input.reasoningEffort);
   const initialMessage = optionalMessage(input.initialMessage);
   const directModel = parseDirectModelInput(input.directModel);
+  const permission: SideChatPermission =
+    input.permission === undefined || input.permission === "readonly"
+      ? "readonly"
+      : input.permission === "workspace-write"
+        ? "workspace-write"
+        : fail(400, "validation_failed", "permission must be readonly or workspace-write");
   const openCount = listConversationSideChats(userId, parentConversationId, 50).filter((e) => e.status === "creating" || e.status === "ready").length;
   if (openCount >= MAX_OPEN_SIDE_CHATS_PER_PARENT) {
     fail(409, "conflict", `A parent conversation can keep at most ${MAX_OPEN_SIDE_CHATS_PER_PARENT} open side chats`);
@@ -255,7 +264,7 @@ export async function createConversationSideChat(
   insertConversationSideChat({
     id: relationId, userId, parentConversationId, childConversationId: null, providerId: target.storageProvider,
     hostId: target.hostId, workspaceId: ws.workspaceId, forkKind: "native", storage, requestedStorage: storage,
-    storageDowngraded: false, boundary: initialBoundary, status: "creating", model, reasoningEffort: effort, permission: "readonly", error: null,
+    storageDowngraded: false, boundary: initialBoundary, status: "creating", model, reasoningEffort: effort, permission, error: null,
   });
 
   try {
@@ -267,7 +276,7 @@ export async function createConversationSideChat(
         : host.config.enabled === false ? "host_disabled"
         : !providerSupportsNativeSideChat(host, target.storageProvider) ? "platform_unsupported"
         : !ws.workspaceId || !ws.targetRoot ? "workspace_unverified" : null;
-      if (immediate) return await createContextFallback(userId, relationId, target, ws.workspaceId, model, effort, initialMessage, directModel, immediate, now, runtime);
+      if (immediate) return await createContextFallback(userId, relationId, target, ws.workspaceId, model, effort, initialMessage, directModel, immediate, now, runtime, permission);
     }
     const verifiedHost = host!, verifiedWsId = ws.workspaceId!, verifiedRoot = ws.targetRoot!;
     const identity = { nativeId: target.nativeId, providerId: target.storageProvider };
@@ -276,11 +285,11 @@ export async function createConversationSideChat(
     let storageDowngraded = false;
     try {
       if (target.storageProvider === "codex") {
-        session = await createCodexSideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, model, effort, initialMessage, initialBoundary, runtime);
+        session = await createCodexSideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, model, effort, initialMessage, initialBoundary, runtime, permission);
       } else if (target.storageProvider === "claude-code") {
-        session = await createClaudeSideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, model, effort, initialMessage, initialBoundary, runtime);
+        session = await createClaudeSideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, model, effort, initialMessage, initialBoundary, runtime, permission);
       } else {
-        const agy = await createAgySideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, initialMessage, initialBoundary);
+        const agy = await createAgySideChat(relationId, userId, verifiedHost, identity, verifiedWsId, verifiedRoot, storage, initialMessage, initialBoundary, permission);
         session = agy.session;
         effectiveStorage = agy.storage;
         storageDowngraded = agy.storageDowngraded;
@@ -288,7 +297,7 @@ export async function createConversationSideChat(
     } catch (nativeError) {
       if (mode === "auto") {
         evictNativeSideChatState(userId, relationId);
-        return await createContextFallback(userId, relationId, target, verifiedWsId, model, effort, initialMessage, directModel, fallbackCodeOf(nativeError), now, runtime);
+        return await createContextFallback(userId, relationId, target, verifiedWsId, model, effort, initialMessage, directModel, fallbackCodeOf(nativeError), now, runtime, permission);
       }
       throw nativeError;
     }
@@ -354,7 +363,7 @@ export async function sendSideChatMessage(
   }
   const host = getHost(userId, found.hostId) ?? fail(404, "not_found", "side-chat Host was not found");
   if (!found.childConversationId) fail(409, "conflict", "side-chat child session is not ready");
-  const res = await sendNativeFollowUp(userId, host, relationId, found.providerId, found.parentConversationId, found.childConversationId, found.storage, found.boundary, text, runtime);
+  const res = await sendNativeFollowUp(userId, host, relationId, found.providerId, found.parentConversationId, found.childConversationId, found.storage, found.boundary, text, runtime, found.permission);
   if (!res.busyFallbackReason) return { messageId: res.messageId, sideChat: publicSideChat(found) };
   const target = parseParentTarget(userId, found.parentConversationId, found.hostId);
   const backend = resolveContextBackend(userId, directModel ?? null, runtime);
@@ -363,7 +372,7 @@ export async function sendSideChatMessage(
     relationId, userId, parentConversationId: found.parentConversationId, hostId: found.hostId, parentProvider: target.provider,
     parentTitle: snapshot.title, executionMode: backend.executionMode, fallbackReason: res.busyFallbackReason,
     directModel: backend.directModel, contextSnapshot: snapshot.snapshot, contextTurnCount: snapshot.turnCount,
-    cliHost: backend.cliHost, priorMessages: res.priorMessages, initialMessage: text,
+    cliHost: backend.cliHost, permission: found.permission, priorMessages: res.priorMessages, initialMessage: text,
   }, runtime);
   const updated = updateConversationSideChat(userId, relationId, {
     forkKind: "context", storage: "ephemeral", status: "ready",

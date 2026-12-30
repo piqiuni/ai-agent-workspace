@@ -197,6 +197,8 @@ export async function executeCrossAgentHandoff(
     primarySourceContext: sourceContext,
     readContext,
     afterSessionId: canReuse && reusable ? reusable.sessionId : null,
+    excludeSessionId: canReuse && reusable ? reusable.sessionId : null,
+    afterTimestampMs: canReuse && reusable ? reusable.createdAt : null,
   });
 
   const brief = buildHandoffBrief({

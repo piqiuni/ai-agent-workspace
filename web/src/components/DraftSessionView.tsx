@@ -24,7 +24,6 @@ import {
 } from '../lib/draftSession';
 import { basename } from '../lib/format';
 import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend';
-import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
 import { HostStatusDot } from './HostStatusDot';
 import { ComposerContextIndicator } from './ComposerContextIndicator';
@@ -34,6 +33,8 @@ import { buildComposerMessageContext, ComposerMentionChipBar } from './composer/
 import { DraftComposerOptions } from './composer/DraftComposerOptions';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { noteGoalSent } from '../lib/goalMode';
+import { applyMarkdownListAutoIndent } from '../lib/composerMarkdownEdit';
+import '../i18n/uxOverhaulCatalogs';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { tNow, useT } from '../i18n/store';
@@ -427,6 +428,19 @@ function ScopedDraftSession({
             projectId: createdSession.logicalProjectId ?? createdSession.projectId ?? null,
             cwd: createdSession.cwd ?? resolved.draft.cwd ?? null,
           })
+          .then((named) => {
+            if (named?.applied && named.title && typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('sovrel:session-auto-named', {
+                  detail: {
+                    hostId: selectedHost.id,
+                    sessionId: createdSession.id,
+                    title: named.title,
+                  },
+                }),
+              );
+            }
+          })
           .catch(() => undefined);
       }
     } catch (cause: unknown) {
@@ -601,7 +615,12 @@ function ScopedDraftSession({
               {t('console.draft.reusingCreatedSession')}
             </div>
           ) : null}
-          {sending ? <OptimisticProgressBanner phase="sending" startedAt={sendingStartedAt} /> : null}
+          {sending ? (
+            <div className="optimistic-thinking-inline" role="status" aria-live="polite" data-testid="draft-sending-inline">
+              <span className="optimistic-thinking-inline__dot" aria-hidden="true" />
+              <span>{t('console.item.thinkingMinimal')}</span>
+            </div>
+          ) : null}
           <DraftComposerPopovers extras={extras} provider={draft.provider} cwd={displayCwd} />
           <ComposerVoiceBanner state={voice.state} visible={voice.enabled} onAbort={voice.abort} onDismissError={voice.dismissError} />
           <div className="composer draft-session__composer">
@@ -622,9 +641,20 @@ function ScopedDraftSession({
               placeholder={t('console.draft.placeholder')}
               aria-label={t('console.draft.placeholder')}
               onChange={(event) => {
-                const next = event.target.value;
+                const raw = event.target.value;
+                const composing = (event.nativeEvent as InputEvent | undefined)?.isComposing === true;
+                const auto = !composing
+                  ? applyMarkdownListAutoIndent(text, raw, event.target.selectionStart ?? raw.length)
+                  : null;
+                const next = auto ? auto.text : raw;
                 setText(next);
-                extras.pickers.syncPicker(next, event.target.selectionStart ?? next.length);
+                if (auto) {
+                  const target = event.target;
+                  window.requestAnimationFrame(() => {
+                    try { target.setSelectionRange(auto.selectionStart, auto.selectionEnd); } catch { /* ignore */ }
+                  });
+                }
+                extras.pickers.syncPicker(next, auto ? auto.selectionStart : (event.target.selectionStart ?? next.length));
               }}
               onKeyDown={(event) => {
                 if (extras.pickers.handleTextareaKeyDown(event)) return;

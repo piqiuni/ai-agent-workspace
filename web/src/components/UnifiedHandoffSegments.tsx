@@ -103,8 +103,20 @@ export function UnifiedHandoffSegments({
 
   if (position === 'before') {
     if (activeIdx === 0) return null;
-    const prior = segments.slice(0, activeIdx);
     const activeSegment = segments[activeIdx]!;
+    const activeTurnIds = new Set(activeSegment.turns.map((turn) => turn.id));
+    const prior = segments.slice(0, activeIdx).map((seg, idx, arr) => {
+      const nextCreatedAt = idx < arr.length - 1 ? arr[idx + 1]!.link.createdAt : activeSegment.link.createdAt;
+      const dedupedTurns = seg.turns.filter((turn) => {
+        if (activeTurnIds.has(turn.id)) return false;
+        const turnTs = turn.completedAt ?? turn.startedAt ?? null;
+        if (nextCreatedAt && turnTs && turnTs > nextCreatedAt && seg.link.sessionId === activeSegment.link.sessionId) {
+          return false;
+        }
+        return true;
+      });
+      return { ...seg, turns: dedupedTurns };
+    });
     let cumulativeTurns = 0;
 
     return (

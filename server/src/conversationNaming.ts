@@ -70,6 +70,8 @@ export interface ConversationNamingRule {
   referenceActiveSessions: boolean;
   preserveManualTitle: boolean;
   maxLength: number;
+  modelEndpointId?: string | null;
+  modelId?: string | null;
 }
 
 export interface ConversationNamingSettings {
@@ -85,6 +87,8 @@ export const DEFAULT_NAMING_RULE: ConversationNamingRule = {
   referenceActiveSessions: true,
   preserveManualTitle: true,
   maxLength: 42,
+  modelEndpointId: null,
+  modelId: null,
 };
 
 export const DEFAULT_NAMING_SETTINGS: ConversationNamingSettings = {
@@ -121,6 +125,18 @@ export function normalizeNamingRule(
   const maxLength = Number.isFinite(maxLenNum)
     ? Math.min(80, Math.max(16, Math.trunc(maxLenNum)))
     : fallback.maxLength;
+  const modelEndpointId =
+    typeof obj.modelEndpointId === "string"
+      ? obj.modelEndpointId.trim().slice(0, 160) || null
+      : obj.modelEndpointId === null
+        ? null
+        : fallback.modelEndpointId ?? null;
+  const modelId =
+    typeof obj.modelId === "string"
+      ? obj.modelId.trim().slice(0, 160) || null
+      : obj.modelId === null
+        ? null
+        : fallback.modelId ?? null;
   return {
     enabled: typeof obj.enabled === "boolean" ? obj.enabled : fallback.enabled,
     preset,
@@ -135,6 +151,8 @@ export function normalizeNamingRule(
         ? obj.preserveManualTitle
         : fallback.preserveManualTitle,
     maxLength,
+    modelEndpointId: modelEndpointId && modelId ? modelEndpointId : null,
+    modelId: modelEndpointId && modelId ? modelId : null,
   };
 }
 

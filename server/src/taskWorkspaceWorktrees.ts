@@ -6,8 +6,16 @@ import { db } from "./db/core.js";
 import { getHost, type HostRow } from "./db.js";
 import { getTaskWorkspace, updateTaskWorkspace, type TaskWorkspaceRow } from "./db/taskWorkspaces.js";
 import { GitInspectorError, inspectGitStatus } from "./git/inspector.js";
-import { listGitWorktrees, removeGitWorktree } from "./git/worktrees.js";
-import { resolveAuthorizedGitCwd } from "./routes/git.js";
+import {
+  inspectSshGitStatus,
+  listGitBranches,
+  listGitWorktrees,
+  removeGitWorktree,
+  resolveAuthorizedSshGitCwd,
+  type GitBranchEntry,
+  type GitWorktreeEntry,
+} from "./git/worktrees.js";
+import { listAuthorizedGitRootsForHost, resolveAuthorizedGitCwd } from "./routes/git.js";
 import { isHostDisabled } from "./hostDisabled.js";
 
 // One local execution surface may be registered under several hosts/users.
@@ -93,24 +101,72 @@ export interface TaskWorkspaceGitContext {
   branch: string | null;
   path: string | null;
   changed: number | null;
+  repoWorktrees?: GitWorktreeEntry[];
+  branches?: GitBranchEntry[];
 }
 
 export async function taskWorkspaceGitContext(workspace: TaskWorkspaceRow): Promise<TaskWorkspaceGitContext> {
   const base = { branch: workspace.branchName, path: workspace.worktreePath, changed: null };
-  if (!workspace.worktreePath) return { ...base, state: "unbound" };
-  if (getHost(workspace.userId, workspace.hostId)?.config.kind !== "local") {
+  const host = getHost(workspace.userId, workspace.hostId);
+  if (!host) return { ...base, state: workspace.worktreePath ? "unknown" : "unbound" };
+  if (host.config.kind === "ssh") {
+    try {
+      const authorizedRoots = listAuthorizedGitRootsForHost(workspace.userId, workspace.hostId);
+      const sshProject = resolveAuthorizedSshGitCwd(workspace.projectCwd, authorizedRoots);
+      const [wtRes, branches] = await Promise.all([
+        listGitWorktrees(host, sshProject).catch(() => ({ repoRoot: null, worktrees: [] as GitWorktreeEntry[] })),
+        listGitBranches(host, sshProject).catch(() => [] as GitBranchEntry[]),
+      ]);
+      const extras = { repoWorktrees: wtRes.worktrees, branches };
+      if (!workspace.worktreePath) return { ...base, state: "unbound", ...extras };
+      try {
+        const sshWt = resolveAuthorizedSshGitCwd(workspace.worktreePath, authorizedRoots);
+        const status = await inspectSshGitStatus(host, sshWt);
+        return {
+          branch: status.branch ?? workspace.branchName,
+          path: sshWt,
+          changed: status.totalChanged,
+          state: status.totalChanged > 0 ? "dirty" : "clean",
+          ...extras,
+        };
+      } catch {
+        return { ...base, state: "unknown", ...extras };
+      }
+    } catch {
+      return { ...base, state: "unsupported" };
+    }
+  }
+  if (host.config.kind !== "local") {
     return { ...base, state: "unsupported" };
   }
+  const loadLocalExtras = async () => {
+    try {
+      const authorized = await resolveAuthorizedGitCwd(workspace.userId, host, workspace.projectCwd);
+      const [wtRes, branches] = await Promise.all([
+        listGitWorktrees(host, authorized.cwd).catch(() => ({ repoRoot: null, worktrees: [] as GitWorktreeEntry[] })),
+        listGitBranches(host, authorized.cwd).catch(() => [] as GitBranchEntry[]),
+      ]);
+      return { repoWorktrees: wtRes.worktrees, branches };
+    } catch {
+      return {};
+    }
+  };
+  if (!workspace.worktreePath) {
+    return { ...base, state: "unbound", ...(await loadLocalExtras()) };
+  }
   try {
-    const { entry } = await validateTaskWorktree(
-      workspace.userId, workspace.hostId, workspace.projectCwd, workspace.worktreePath, workspace.id,
-    );
+    const [{ entry }, extras] = await Promise.all([
+      validateTaskWorktree(
+        workspace.userId, workspace.hostId, workspace.projectCwd, workspace.worktreePath, workspace.id,
+      ),
+      loadLocalExtras(),
+    ]);
     const status = await inspectGitStatus(entry.path);
     const changed = status.totalChanged + await ignoredFiles(entry.path);
     return { branch: status.branch ?? entry.branch, path: entry.path,
-      changed, state: changed ? "dirty" : "clean" };
+      changed, state: changed ? "dirty" : "clean", ...extras };
   } catch {
-    return { ...base, state: "unknown" };
+    return { ...base, state: "unknown", ...(await loadLocalExtras()) };
   }
 }
 

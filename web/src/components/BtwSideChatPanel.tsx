@@ -9,6 +9,7 @@ import type {
   SideChatStreamMessage,
 } from '../lib/api';
 import { useT } from '../i18n/store';
+import '../i18n/uxOverhaulCatalogs';
 import type { MessageKey } from '../i18n/types';
 import { IconButton } from './ui';
 import { BtwMessageList } from './btw/BtwMessageList';
@@ -21,6 +22,7 @@ export interface BtwSideChatPanelProps {
   open: boolean;
   parentTitle: string;
   sideChat: ConversationSideChatRecord | null;
+  permission?: 'readonly' | 'workspace-write';
   executionMode: SideChatExecutionMode | null;
   fallbackReason: string | null;
   messages: readonly SideChatStreamMessage[];
@@ -66,6 +68,7 @@ export function BtwSideChatPanel({
   open,
   parentTitle,
   sideChat,
+  permission,
   executionMode,
   fallbackReason,
   messages,
@@ -142,6 +145,9 @@ export function BtwSideChatPanel({
     }
   };
 
+  const effectivePermission = sideChat?.permission ?? permission ?? 'readonly';
+  const isRwFix = effectivePermission === 'workspace-write';
+
   return (
     <aside
       className="btw-panel"
@@ -170,10 +176,16 @@ export function BtwSideChatPanel({
       </header>
 
       <div className="btw-panel__badges">
-        <span className="btw-badge btw-badge--readonly">
-          <Shield size={11} aria-hidden="true" />
-          {t('dialog.btw.readonlyBadge')}
-        </span>
+        {isRwFix ? (
+          <span className="side-chat-rw-badge" data-testid="btw-rw-badge">
+            {t('aiError.rwBadge')}
+          </span>
+        ) : (
+          <span className="btw-badge btw-badge--readonly">
+            <Shield size={11} aria-hidden="true" />
+            {t('dialog.btw.readonlyBadge')}
+          </span>
+        )}
         {modeLabel ? (
           <span
             className={`btw-badge ${isNative ? 'btw-badge--native' : 'btw-badge--context'}`}

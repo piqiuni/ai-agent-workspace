@@ -87,6 +87,12 @@ export interface GitWorktreeEntry {
   isMain: boolean;
 }
 
+export interface GitBranchEntry {
+  name: string;
+  current: boolean;
+  worktreePath: string | null;
+}
+
 export interface PostCreateHookResult {
   executed: boolean;
   ok: boolean;
@@ -374,6 +380,32 @@ export async function listGitWorktrees(
     repoRoot,
     worktrees,
   };
+}
+
+export async function listGitBranches(
+  host: HostRow,
+  cwd: string,
+): Promise<GitBranchEntry[]> {
+  const repoRoot = await resolveHostRepoRoot(host, cwd);
+  if (!repoRoot) return [];
+  const { stdout } = await execGitForHost(host, repoRoot, [
+    "for-each-ref",
+    "--format=%(refname:short)\t%(HEAD)\t%(worktreepath)",
+    "refs/heads",
+  ]);
+  const branches: GitBranchEntry[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const [name = "", headMark = "", worktreePath = ""] = rawLine.split("\t");
+    const cleanName = name.trim();
+    if (!cleanName) continue;
+    branches.push({
+      name: cleanName,
+      current: headMark.trim() === "*",
+      worktreePath: worktreePath.trim() || null,
+    });
+  }
+  return branches;
 }
 
 function sameWorktreePath(host: HostRow, a: string, b: string): boolean {

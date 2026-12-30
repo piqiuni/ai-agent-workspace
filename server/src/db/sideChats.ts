@@ -50,12 +50,19 @@ function rowToSideChat(row: Record<string, unknown>): ConversationSideChatRow {
     executionMode: parseExecutionMode(undefined, forkKind),
     fallbackReason: null,
   };
+  let effectivePermission: SideChatPermission | undefined;
   try {
     const parsed = JSON.parse(String(row.boundary_json ?? "{}")) as Partial<
       ConversationSideChatBoundary
     >;
     const executionMode = parseExecutionMode(parsed.executionMode, forkKind);
     const directModel = parseDirectModel(parsed.directModel);
+    effectivePermission =
+      parsed.effectivePermission === "workspace-write"
+        ? "workspace-write"
+        : parsed.effectivePermission === "readonly"
+          ? "readonly"
+          : undefined;
     boundary = {
       at: Number(parsed.at ?? row.created_at ?? 0),
       sourceTurnId:
@@ -74,6 +81,7 @@ function rowToSideChat(row: Record<string, unknown>): ConversationSideChatRow {
       ...(typeof parsed.contextTurns === "number" && Number.isFinite(parsed.contextTurns)
         ? { contextTurns: Math.max(0, Math.trunc(parsed.contextTurns)) }
         : {}),
+      ...(effectivePermission ? { effectivePermission } : {}),
     };
   } catch {
     /* malformed legacy metadata remains visible with an empty digest */
@@ -100,7 +108,7 @@ function rowToSideChat(row: Record<string, unknown>): ConversationSideChatRow {
     model: row.model == null ? null : String(row.model),
     reasoningEffort:
       row.reasoning_effort == null ? null : String(row.reasoning_effort),
-    permission: String(row.permission) as SideChatPermission,
+    permission: effectivePermission ?? (String(row.permission) as SideChatPermission),
     parentStatus: null,
     childStatus: null,
     error: row.error == null ? null : String(row.error),
@@ -117,6 +125,12 @@ export function insertConversationSideChat(
   >,
 ): ConversationSideChatRow {
   const now = Date.now();
+  const boundary: ConversationSideChatBoundary =
+    input.permission === "workspace-write"
+      ? { ...input.boundary, effectivePermission: "workspace-write" }
+      : input.boundary;
+  // Store "readonly" in the legacy CHECK-constrained column so upgraded DBs
+  // require zero table rebuilds; effectivePermission lives in boundary_json.
   db.prepare(
     `INSERT INTO conversation_side_chats
       (id, user_id, parent_conversation_id, child_conversation_id, provider, host_id,
@@ -136,17 +150,18 @@ export function insertConversationSideChat(
     input.storage,
     input.requestedStorage,
     input.storageDowngraded ? 1 : 0,
-    JSON.stringify(input.boundary),
+    JSON.stringify(boundary),
     input.status,
     input.model,
     input.reasoningEffort,
-    input.permission,
+    "readonly",
     input.error,
     now,
     now,
   );
   return {
     ...input,
+    boundary,
     createdAt: now,
     updatedAt: now,
     closedAt: null,
@@ -186,15 +201,26 @@ export function updateConversationSideChat(
 ): ConversationSideChatRow | null {
   const current = getConversationSideChat(userId, id);
   if (!current) return null;
+  const nextEffectivePermission =
+    patch.boundary?.effectivePermission ??
+    (current.permission === "workspace-write" ? "workspace-write" : undefined);
+  const nextBoundary: ConversationSideChatBoundary = patch.boundary
+    ? {
+        ...patch.boundary,
+        ...(nextEffectivePermission ? { effectivePermission: nextEffectivePermission } : {}),
+      }
+    : current.boundary;
   const next = {
     ...current,
     ...patch,
+    boundary: nextBoundary,
+    permission: nextEffectivePermission ?? current.permission,
     executionMode:
-      patch.boundary?.executionMode ??
+      nextBoundary.executionMode ??
       (patch.forkKind ? parseExecutionMode(undefined, patch.forkKind) : current.executionMode),
     fallbackReason:
       patch.boundary !== undefined
-        ? (patch.boundary.fallbackReason ?? null)
+        ? (nextBoundary.fallbackReason ?? null)
         : current.fallbackReason,
     canKeepPersistent:
       (patch.storage ?? current.storage) === "persistent" &&
@@ -210,7 +236,7 @@ export function updateConversationSideChat(
   ).run(
     next.childConversationId,
     next.forkKind,
-    JSON.stringify(next.boundary),
+    JSON.stringify(nextBoundary),
     next.storage,
     next.storageDowngraded ? 1 : 0,
     next.status,

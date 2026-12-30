@@ -12,6 +12,7 @@ import {
 } from '../../lib/format';
 import { IconButton } from '../ui';
 import { SwarmToolSummary } from '../swarm/SwarmToolSummary';
+import { AiErrorAnalyzeButton } from '../AiErrorAnalyzeButton';
 import { useT } from '../../i18n/store';
 
 const SHELL_TOOL_NAME = /^(?:exec_command|shell|command|exec|bash|pwsh|powershell)$/i;
@@ -215,6 +216,13 @@ export function ToolUsageItem({
               <div className="detail-section">
                 <div className="detail-section-label">{t('console.item.stderr')}</div>
                 <pre className="tool-output">{tool.stderr}</pre>
+                {statusTone === 'bad' ? (
+                  <AiErrorAnalyzeButton
+                    errorMessage={tool.stderr}
+                    source={`command:${tool.command ?? label}`}
+                    cwd={tool.cwd ?? undefined}
+                  />
+                ) : null}
               </div>
             ) : null}
             {tool.truncated ? (
@@ -260,6 +268,11 @@ export function ToolUsageItem({
               <div className="detail-section">
                 <div className="detail-section-label">{t('console.item.error')}</div>
                 <pre className="detail-pre">{tool.error}</pre>
+                <AiErrorAnalyzeButton
+                  errorMessage={tool.error}
+                  source={`tool:${name || label}`}
+                  details={tool.command ?? argumentsBody}
+                />
               </div>
             ) : null}
             {output ? (

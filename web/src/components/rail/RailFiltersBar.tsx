@@ -12,14 +12,12 @@ export interface RailFiltersBarProps {
   statusFilter: SessionStatus | 'all';
   projectFilter: string;
   archiveFilter: ArchiveFilterMode;
-  railViewMode: 'tree' | 'recent';
   onCloseFilters: () => void;
   onHostFilter: (value: string) => void;
   onProviderFilter: (value: ProviderId | 'all') => void;
   onStatusFilter: (value: SessionStatus | 'all') => void;
   onProjectFilter: (value: string) => void;
   onArchiveFilter: (value: ArchiveFilterMode) => void;
-  onSwitchViewMode: (mode: 'tree' | 'recent') => void;
 }
 
 export function RailFiltersBar({
@@ -32,14 +30,12 @@ export function RailFiltersBar({
   statusFilter,
   projectFilter,
   archiveFilter,
-  railViewMode,
   onCloseFilters,
   onHostFilter,
   onProviderFilter,
   onStatusFilter,
   onProjectFilter,
   onArchiveFilter,
-  onSwitchViewMode,
 }: RailFiltersBarProps) {
   const { t } = useT();
   return (
@@ -135,29 +131,6 @@ export function RailFiltersBar({
           ) : null}
         </div>
       ) : null}
-
-      <div className="rail-view-tabs" role="tablist" aria-label={t('rail.view.label')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={railViewMode === 'tree'}
-          data-testid="rail-tab-tree"
-          className={`rail-view-tab${railViewMode === 'tree' ? ' is-active' : ''}`}
-          onClick={() => onSwitchViewMode('tree')}
-        >
-          {t('rail.view.tree')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={railViewMode === 'recent'}
-          data-testid="rail-tab-recent"
-          className={`rail-view-tab${railViewMode === 'recent' ? ' is-active' : ''}`}
-          onClick={() => onSwitchViewMode('recent')}
-        >
-          {t('rail.view.recent')}
-        </button>
-      </div>
     </>
   );
 }

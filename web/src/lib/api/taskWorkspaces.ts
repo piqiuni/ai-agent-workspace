@@ -1,3 +1,4 @@
+import type { GitWorktreeEntry } from './git';
 import type { ProviderId } from './types';
 import { jsonBody, request } from './core';
 
@@ -10,11 +11,19 @@ export interface TaskWorkspaceSession {
   addedAt: number;
 }
 
+export interface TaskWorkspaceGitBranchEntry {
+  name: string;
+  current: boolean;
+  worktreePath: string | null;
+}
+
 export interface TaskWorkspaceGitContext {
   state: 'clean' | 'dirty' | 'unbound' | 'unknown' | 'unsupported';
   branch: string | null;
   path: string | null;
   changed: number | null;
+  repoWorktrees?: GitWorktreeEntry[];
+  branches?: TaskWorkspaceGitBranchEntry[];
 }
 
 export interface TaskWorkspace {

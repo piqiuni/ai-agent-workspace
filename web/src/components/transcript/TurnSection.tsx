@@ -95,18 +95,33 @@ export const TurnSection = memo(function TurnSection({
 
   let hiddenActivityCount = 0;
   let toolCount = 0;
-  let hasFinalReply = false;
+  let hasError = false;
+  let finalAgentItemId: string | null = null;
+  const visibleAgentIds: string[] = [];
   for (const itemId of turnView.itemIds) {
     const item = store.getItem(itemId);
     if (!item) continue;
     if (isAgentMessageItem(item.type)) {
-      if (hasVisibleAgentMessage(item)) hasFinalReply = true;
+      if (hasVisibleAgentMessage(item)) {
+        visibleAgentIds.push(itemId);
+        finalAgentItemId = itemId;
+      }
+    } else if (isErrorItem(item.type)) {
+      hasError = true;
     } else if (isToolUsageItem(item.type)) {
       toolCount += 1;
     } else if (isActivityItem(item.type)) {
       hiddenActivityCount += 1;
     }
   }
+  const hasFinalReply = finalAgentItemId !== null;
+  // Option A (#3): in completed turns, treat earlier narration AgentMessages
+  // before the final reply as intermediate process items so they fold cleanly.
+  const intermediateAgentIds =
+    !isLive && visibleAgentIds.length > 1
+      ? new Set(visibleAgentIds.slice(0, -1))
+      : new Set<string>();
+  hiddenActivityCount += intermediateAgentIds.size;
 
   const totalProcessCount = hiddenActivityCount + toolCount;
   const shouldUnifiedFoldCompleted = !isLive && hasFinalReply && totalProcessCount > 0;
@@ -120,6 +135,9 @@ export const TurnSection = memo(function TurnSection({
         if (!item) return false;
         if (isAgentMessageItem(item.type) && !hasVisibleAgentMessage(item)) {
           return false;
+        }
+        if (intermediateAgentIds.has(itemId)) {
+          return unifiedExpanded;
         }
         if (
           isUserMessageItem(item.type) ||
@@ -182,6 +200,9 @@ export const TurnSection = memo(function TurnSection({
       key={itemId}
       id={itemId}
       store={store}
+      sessionId={sessionId}
+      timestampMs={turnView.startedAt ?? turnView.completedAt ?? null}
+      showAgentHeader={false}
       onOpenFile={onOpenFile}
       onOpenMedia={onOpenMedia}
       onOpenSwarm={onOpenSwarm}
@@ -263,13 +284,15 @@ export const TurnSection = memo(function TurnSection({
         {trailingItems.map(renderItem)}
       </div>
 
-      <TurnFooterBar
-        sessionId={sessionId}
-        turn={turnView}
-        store={store}
-        fallbackUsage={fallbackUsage}
-        onForkTurn={onForkTurn}
-      />
+      {hasFinalReply || hasError ? (
+        <TurnFooterBar
+          sessionId={sessionId}
+          turn={turnView}
+          store={store}
+          fallbackUsage={fallbackUsage}
+          onForkTurn={onForkTurn}
+        />
+      ) : null}
     </section>
   );
 });

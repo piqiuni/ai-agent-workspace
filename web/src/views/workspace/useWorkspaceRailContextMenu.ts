@@ -18,6 +18,8 @@ import {
 } from '../../lib/workspaceContextMenu';
 import { verifyWorkspaceAndRefresh } from '../../lib/workspaceState';
 import type { Translator } from '../../i18n/store';
+import '../../i18n/uxOverhaulCatalogs';
+import type { DraggedSessionPayload } from './MoveSessionWorktreeDialog';
 
 export interface BuildWorkspaceSessionMenuInput {
   hostId: string;
@@ -94,6 +96,7 @@ export interface WorkspaceRailContextMenuOptions {
   onToggleWorkspacePin?: (node: PaseoWorkspaceNode, pinned: boolean) => void;
   onRequestArchiveWorkspace?: (node: PaseoWorkspaceNode) => void;
   onVerifyWorkspace?: (workspaceId: string) => void;
+  onRequestMoveSession?: (payload: DraggedSessionPayload) => void;
   onOpenSettings?: () => void;
   t: Translator['t'];
 }
@@ -123,6 +126,7 @@ export function useWorkspaceRailContextMenu({
   onToggleWorkspacePin,
   onRequestArchiveWorkspace,
   onVerifyWorkspace,
+  onRequestMoveSession,
   onOpenSettings,
   t,
 }: WorkspaceRailContextMenuOptions): void {
@@ -148,23 +152,37 @@ export function useWorkspaceRailContextMenu({
         const wsContainer = targetEl?.closest('[data-ws-card-sessions]');
         const wsKey = wsContainer?.getAttribute('data-ws-card-sessions') ?? '';
         const wsNode = wsKey ? projectNodeByKey.get(wsKey) : undefined;
-        detail.setItems(
-          buildWorkspaceSessionContextMenuItems({
-            hostId: match.hostId,
-            session: match.session,
-            selectedHostId,
-            selectedSessionId,
-            unread,
-            sessionContextHandlers,
-            onOpenSession:
-              tw && onSelectTaskSession
-                ? (_hostId, session) => onSelectTaskSession(tw, session)
-                : wsNode && onSelectSession
-                  ? (_hostId, session) => onSelectSession(wsNode, session)
-                  : sessionContextHandlers?.onOpenSession,
-            t,
-          }),
-        );
+        const sessionItems = buildWorkspaceSessionContextMenuItems({
+          hostId: match.hostId,
+          session: match.session,
+          selectedHostId,
+          selectedSessionId,
+          unread,
+          sessionContextHandlers,
+          onOpenSession:
+            tw && onSelectTaskSession
+              ? (_hostId, session) => onSelectTaskSession(tw, session)
+              : wsNode && onSelectSession
+                ? (_hostId, session) => onSelectSession(wsNode, session)
+                : sessionContextHandlers?.onOpenSession,
+          t,
+        });
+        if (onRequestMoveSession) {
+          sessionItems.push({
+            id: 'session-move-to-task',
+            label: t('workspace.move.menuLabel'),
+            icon: 'folder-open',
+            onSelect: () => onRequestMoveSession({
+              hostId: match.hostId,
+              sessionId: match.session.id,
+              provider: match.session.provider ?? 'codex',
+              cwd: match.session.cwd ?? tw?.worktreePath ?? wsNode?.cwd ?? null,
+              sourceTaskId: tw?.id ?? null,
+              title: match.session.customTitle || match.session.title,
+            }),
+          });
+        }
+        detail.setItems(sessionItems);
         return;
       }
 
@@ -303,6 +321,7 @@ export function useWorkspaceRailContextMenu({
     onToggleArchiveTaskWorkspace,
     onToggleWorkspacePin,
     onVerifyWorkspace,
+    onRequestMoveSession,
     projectNodeByKey,
     selectedHostId,
     selectedSessionId,

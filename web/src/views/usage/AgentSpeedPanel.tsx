@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Activity, AlertTriangle, RefreshCw, Zap } from 'lucide-react';
+import { Activity, RefreshCw, Zap } from 'lucide-react';
 import type { UsageSpeedBucket, UsageSpeedSnapshot, UsageTpsMode } from '../../lib/api';
 import { buildSpeedSparklineGeometry } from '../../components/AgentSpeedPill';
 import { useT } from '../../i18n/store';
@@ -60,7 +60,6 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
   } = view;
   const isActive = concurrency > 0;
   const isDecaying = !isActive && displayTps > 0;
-  const slowdown = Boolean(speed?.slowdownDetected) && isActive;
   const sparkline = speed && speed.sparkline.length > 0 ? speed.sparkline : emptySparkline();
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
   const hasTraffic = isActive || isDecaying || byHost.length > 0 || activeSessions.length > 0;
@@ -76,12 +75,12 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
 
   return (
     <section
-      className={`canvas-card agent-speed-panel${isActive ? ' is-active' : ''}${slowdown ? ' is-slowdown' : ''}`}
+      className={`canvas-card agent-speed-panel${isActive ? ' is-active' : ''}`}
       data-testid="agent-speed-panel"
       data-speed-active={isActive ? 'true' : 'false'}
       data-speed-mode={isActive ? (displayTps > 0 ? 'streaming' : 'thinking') : isDecaying ? 'decaying' : 'idle'}
       data-tps-mode={tpsMode}
-      data-speed-slowdown={slowdown ? 'true' : 'false'}
+      data-speed-slowdown="false"
       aria-label={t('usage.speed.panelTitle')}
     >
       <header className="agent-speed-panel__head">
@@ -89,12 +88,7 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
           <div className="agent-speed-panel__title">
             <Zap size={14} aria-hidden="true" className="agent-speed-panel__icon" />
             <h2 className="canvas-card__title">{t('usage.speed.panelTitle')}</h2>
-            {slowdown ? (
-              <span className="canvas-chip canvas-chip--warn" data-testid="agent-speed-panel-slowdown">
-                <AlertTriangle size={11} aria-hidden="true" />
-                <span>{t('usage.speed.slowdown')}</span>
-              </span>
-            ) : isActive ? (
+            {isActive ? (
               <span className="canvas-chip canvas-chip--ok agent-speed-panel__live-chip" data-testid="agent-speed-panel-status">
                 <span className="agent-speed-pill__dot is-active" aria-hidden="true" />
                 <span>{displayTps > 0 ? t('usage.speed.pillActive', { count: concurrency, tps: formatSpeedTps(displayTps) }) : t('usage.speed.pillThinking', { count: concurrency })}</span>

@@ -9,7 +9,16 @@ import {
   normalizeNamingRule,
   resolveEffectiveNamingRule,
   saveConversationNamingSettings,
+  type ConversationNamingRule,
 } from "../conversationNaming.js";
+import { db as coreDb } from "../db/core.js";
+import { SqliteModelEndpointRepository } from "../db/modelGatewayRepository.js";
+import { ensureModelGatewaySchema } from "../db/modelGatewaySchema.js";
+import { VaultEndpointResolver } from "../modelGateway/chat/endpointResolver.js";
+import { ModelProtocolAdapterRouter } from "../modelGateway/chat/modelProtocolAdapter.js";
+import { NativeProtocolModelAdapter } from "../modelGateway/providers/nativeProtocolAdapter.js";
+import { OpenAICompatibleAdapter } from "../modelGateway/providers/openaiCompatible.js";
+import { sanitizeTitleOrNull } from "../sessions/titleSanitize.js";
 import {
   getConversationState,
   getHost,
@@ -82,6 +91,70 @@ conversationNamingRouter.put("/settings", requireUser, (req: Request, res: Respo
   res.json({ settings });
 });
 
+const NAMING_MODEL_TIMEOUT_MS = 5_000;
+
+async function refineTitleWithOptionalModel(input: {
+  userId: string;
+  prompt: string;
+  fallbackTitle: string;
+  rule: ConversationNamingRule;
+  projectName?: string | null;
+  workspaceName?: string | null;
+  activeSiblingTitles: readonly string[];
+}): Promise<string> {
+  const endpointId = input.rule.modelEndpointId?.trim();
+  const modelId = input.rule.modelId?.trim();
+  if (!endpointId || !modelId) return input.fallbackTitle;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NAMING_MODEL_TIMEOUT_MS);
+  try {
+    ensureModelGatewaySchema(coreDb);
+    const repo = new SqliteModelEndpointRepository(coreDb);
+    const resolver = new VaultEndpointResolver({ repository: repo });
+    const router = new ModelProtocolAdapterRouter(
+      repo,
+      new OpenAICompatibleAdapter({ resolver, now: () => Date.now() }),
+      new NativeProtocolModelAdapter({ resolver, now: () => Date.now() }),
+    );
+    const sysLines = [
+      `Generate a concise conversation title (max ${input.rule.maxLength} chars).`,
+      `Return ONLY the title text without quotes, markdown, or explanation.`,
+      `Template hint: ${input.rule.template || "{topic}"}`,
+      ...(input.projectName ? [`Project: ${input.projectName}`] : []),
+      ...(input.workspaceName ? [`Workspace: ${input.workspaceName}`] : []),
+      ...(input.rule.customPrompt ? [`Extra instructions: ${input.rule.customPrompt}`] : []),
+      ...(input.rule.referenceActiveSessions && input.activeSiblingTitles.length > 0
+        ? [`Avoid duplicating active titles: ${input.activeSiblingTitles.slice(0, 12).join(" | ")}`]
+        : []),
+    ];
+    let text = "";
+    for await (const event of router.streamChat({
+      userId: input.userId,
+      endpointId,
+      modelId,
+      messages: [
+        { role: "system", content: sysLines.join("\n") },
+        { role: "user", content: input.prompt.slice(0, 1500) },
+      ],
+      maxOutputTokens: 96,
+      temperature: 0.2,
+      includeUsage: false,
+      signal: controller.signal,
+    })) {
+      if (event.type === "text_delta" && event.text) text += event.text;
+      if (event.type === "error") return input.fallbackTitle;
+      if (text.length > 240) break;
+    }
+    const stripped = text.trim().replace(/^["'`«「]+|["'`»」]+$/g, "").trim();
+    const cleaned = sanitizeTitleOrNull(stripped, input.rule.maxLength);
+    return cleaned || input.fallbackTitle;
+  } catch {
+    return input.fallbackTitle;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 conversationNamingRouter.post("/preview", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -115,7 +188,16 @@ conversationNamingRouter.post("/preview", requireUser, async (req: Request, res:
     provider,
     activeSiblingTitles,
   });
-  res.json(generated);
+  const refinedTitle = await refineTitleWithOptionalModel({
+    userId: user.id,
+    prompt,
+    fallbackTitle: generated.title,
+    rule,
+    projectName: project?.name ?? null,
+    workspaceName: workspaceBase(cwd),
+    activeSiblingTitles,
+  });
+  res.json({ ...generated, title: refinedTitle });
 });
 
 conversationNamingRouter.post("/apply", requireUser, async (req: Request, res: Response) => {
@@ -188,14 +270,23 @@ conversationNamingRouter.post("/apply", requireUser, async (req: Request, res: R
     provider,
     activeSiblingTitles,
   });
+  const refinedTitle = await refineTitleWithOptionalModel({
+    userId: user.id,
+    prompt,
+    fallbackTitle: generated.title,
+    rule,
+    projectName: project?.name ?? null,
+    workspaceName: workspaceBase(cwd),
+    activeSiblingTitles,
+  });
   saveConversationStateWithArchiveCascade({
     userId: user.id,
     conversationId: identityKey,
     provider,
     hostId,
     nativeId,
-    customTitle: generated.title,
+    customTitle: refinedTitle,
   });
   invalidateSessionIndexSnapshots(user.id);
-  res.json({ applied: true, reason: "applied", ...generated });
+  res.json({ applied: true, reason: "applied", ...generated, title: refinedTitle });
 });

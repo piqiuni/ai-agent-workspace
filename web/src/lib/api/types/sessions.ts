@@ -110,6 +110,8 @@ export interface SessionSummary {
   turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
   swarmSummary?: AgySwarmSummary | null;
+  turnLinkGroupId?: string | null;
+  linkedProviders?: ProviderId[];
   ephemeral?: boolean;
   promotedWorkspaceId?: string | null;
   promotedProjectId?: string | null;
@@ -121,7 +123,7 @@ export interface SessionSummary {
     requestedStorage: 'ephemeral' | 'persistent';
     storageDowngraded: boolean;
     status: 'creating' | 'ready' | 'failed' | 'closed';
-    permission: 'readonly';
+    permission: 'readonly' | 'workspace-write';
   } | null;
 }
 
@@ -197,6 +199,8 @@ export interface ConversationNamingRule {
   referenceActiveSessions: boolean;
   preserveManualTitle: boolean;
   maxLength: number;
+  modelEndpointId?: string | null;
+  modelId?: string | null;
 }
 
 export interface ConversationNamingSettings {

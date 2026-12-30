@@ -1,4 +1,5 @@
 import { AlertTriangle, FolderGit2, GitBranch, RefreshCw } from 'lucide-react';
+import { AiErrorAnalyzeButton } from '../../components/AiErrorAnalyzeButton';
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import {
@@ -122,8 +123,13 @@ export function PlanLoadIssueBanner({
           </code>
         </div>
       </div>
-      {onRetry ? (
-        <div className="plan-load-banner__actions">
+      <div className="plan-load-banner__actions">
+        <AiErrorAnalyzeButton
+          errorMessage={detail}
+          errorCode={error.code}
+          source={`plan:${projectName ?? 'board'}`}
+        />
+        {onRetry ? (
           <button
             type="button"
             className="button button--small button--ghost"
@@ -133,8 +139,8 @@ export function PlanLoadIssueBanner({
             <RefreshCw size={12} aria-hidden="true" />
             <span>{t('pm.error.retry')}</span>
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

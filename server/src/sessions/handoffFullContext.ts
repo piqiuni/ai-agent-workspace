@@ -9,6 +9,7 @@ import type { TurnLinkRecord } from "../db/turnLinks.js";
 import { env } from "../env.js";
 import { runRemoteAsync } from "../rpc/host-remote-exec.js";
 import type { SourceSessionContext } from "./handoffDispatch.js";
+import { stripHandoffEnvelope } from "./titleSanitize.js";
 import type { TranscriptItem, TranscriptTurn } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -59,6 +60,8 @@ export interface CollectGroupTurnSegmentsOptions {
     provider: ProviderId,
   ) => Promise<SourceSessionContext>;
   afterSessionId?: string | null;
+  excludeSessionId?: string | null;
+  afterTimestampMs?: number | null;
 }
 
 export function providerDisplayName(provider: ProviderId): string {
@@ -88,7 +91,10 @@ function extractTurnRoleText(turn: TranscriptTurn, kind: "user" | "assistant"): 
   for (const item of turn.items ?? []) {
     if (item.tool || !item.text?.trim()) continue;
     const type = item.type.toLowerCase();
-    if (kind === "user" && type.includes("user")) parts.push(item.text.trim());
+    if (kind === "user" && type.includes("user")) {
+      const cleaned = stripHandoffEnvelope(item.text).trim();
+      if (cleaned) parts.push(cleaned);
+    }
     if (kind === "assistant" && (type.includes("agent") || type.includes("assistant"))) {
       parts.push(item.text.trim());
     }
@@ -253,13 +259,28 @@ export async function collectGroupTurnSegments(
     primarySourceContext,
     readContext,
     afterSessionId,
+    excludeSessionId,
+    afterTimestampMs,
   } = options;
 
   const sameHostLinks = existingLinks.filter((link) => link.hostId === host.id);
   const rawAfterIdx = afterSessionId
     ? sameHostLinks.map((link) => link.sessionId).lastIndexOf(afterSessionId)
     : -1;
+  const afterLink = rawAfterIdx >= 0 ? sameHostLinks[rawAfterIdx] ?? null : null;
+  const cutoffMs =
+    typeof afterTimestampMs === "number" && Number.isFinite(afterTimestampMs)
+      ? afterTimestampMs
+      : afterLink?.createdAt ?? null;
   const scopedLinks = rawAfterIdx >= 0 ? sameHostLinks.slice(rawAfterIdx + 1) : sameHostLinks;
+  const filterIncrementalTurns = (turns: readonly TranscriptTurn[]): readonly TranscriptTurn[] => {
+    if (cutoffMs == null) return turns;
+    return turns.filter((turn) => {
+      const ts = turn.completedAt ?? turn.startedAt;
+      if (ts == null) return true;
+      return ts >= cutoffMs;
+    });
+  };
 
   const ordered: Array<{
     sessionId: string;
@@ -269,6 +290,7 @@ export async function collectGroupTurnSegments(
   }> = [];
   const seen = new Set<string>();
   for (const link of scopedLinks) {
+    if (excludeSessionId && link.sessionId === excludeSessionId) continue;
     if (seen.has(link.sessionId)) continue;
     seen.add(link.sessionId);
     ordered.push({
@@ -278,7 +300,7 @@ export async function collectGroupTurnSegments(
       handoffSummary: link.handoffSummary,
     });
   }
-  if (!seen.has(sourceSessionId)) {
+  if (!seen.has(sourceSessionId) && (!excludeSessionId || sourceSessionId !== excludeSessionId)) {
     ordered.push({
       sessionId: sourceSessionId,
       provider: currentProvider,
@@ -294,17 +316,18 @@ export async function collectGroupTurnSegments(
         provider: entry.provider,
         sessionId: entry.sessionId,
         title: primarySourceContext.title ?? entry.title,
-        turns: primarySourceContext.turns,
+        turns: filterIncrementalTurns(primarySourceContext.turns),
       });
       continue;
     }
     try {
       const ctx = await readContext(userId, host, entry.sessionId, entry.provider);
+      const turns = ctx.turns.length > 0 ? filterIncrementalTurns(ctx.turns) : syntheticSummaryTurn(entry.handoffSummary);
       segments.push({
         provider: entry.provider,
         sessionId: entry.sessionId,
         title: ctx.title ?? entry.title,
-        turns: ctx.turns.length > 0 ? ctx.turns : syntheticSummaryTurn(entry.handoffSummary),
+        turns,
       });
     } catch {
       segments.push({

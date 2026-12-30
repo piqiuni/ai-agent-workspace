@@ -225,6 +225,35 @@ export function appendTurnLink(
   return { groupId, link, links: [...currentLinks, link] };
 }
 
+export function listTurnLinkGroupsForUser(
+  userId: string,
+  database: DatabaseSync = db,
+): Map<string, { groupId: string; providers: ProviderId[] }> {
+  ensureTurnLinksSchema(database);
+  const rows = database
+    .prepare(
+      `SELECT group_id, host_id, provider, session_id
+       FROM conversation_turn_links
+       WHERE user_id = ?
+       ORDER BY seq ASC, created_at ASC`,
+    )
+    .all(userId) as Array<{ group_id: string; host_id: string; provider: string; session_id: string }>;
+  const providersByGroup = new Map<string, ProviderId[]>();
+  const latestGroupByMember = new Map<string, string>();
+  for (const row of rows) {
+    if (!isHandoffProvider(row.provider)) continue;
+    const list = providersByGroup.get(row.group_id) ?? [];
+    if (!list.includes(row.provider)) list.push(row.provider);
+    providersByGroup.set(row.group_id, list);
+    latestGroupByMember.set(`${row.host_id}\u0000${row.session_id}`, row.group_id);
+  }
+  const result = new Map<string, { groupId: string; providers: ProviderId[] }>();
+  for (const [memberKey, groupId] of latestGroupByMember) {
+    result.set(memberKey, { groupId, providers: providersByGroup.get(groupId) ?? [] });
+  }
+  return result;
+}
+
 export function findReusableProviderLink(
   links: readonly TurnLinkRecord[],
   hostId: string,
@@ -232,7 +261,11 @@ export function findReusableProviderLink(
   cwd?: string | null,
   expectedGroupId?: string | null,
 ): TurnLinkRecord | null {
-  const norm = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const norm = (value: string) => {
+    const collapsed = value.trim().replace(/[\\/]+/g, "/");
+    const stripped = collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+    return stripped.toLowerCase();
+  };
   const normalizedCwd = cwd ? norm(cwd) : null;
   for (let i = links.length - 1; i >= 0; i -= 1) {
     const entry = links[i]!;

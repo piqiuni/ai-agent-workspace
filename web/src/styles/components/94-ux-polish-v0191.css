@@ -1,0 +1,531 @@
+/* v0.1.91 UX polish: collapsible recent section, clean user bubble footer,
+   floating composer card, pure CLI icons, AI fix trigger, speed+usage popover,
+   and workspace import / drag-drop cues. Semantic tokens only (zero hex/rgb). */
+
+/* 1. Collapsible Recent & Running box at top of Rail */
+.rail-recent-box {
+  margin: 2px 8px 6px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.rail-recent-box__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.rail-recent-box__head:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-recent-box__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-recent-box__running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-recent-box__running::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok-solid);
+}
+
+.rail-recent-box__count {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-recent-box__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 4px 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.rail-recent-box__more {
+  margin: 4px 4px 0;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  text-align: center;
+}
+
+.rail-recent-box__more:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* 2. Markdown code fence header & copy button (opaque high-contrast hover) */
+.md-fence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--code-border, var(--line-subtle));
+  background: var(--surface-code-head);
+}
+
+.md-fence-head .md-fence-lang {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+.md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.md-copy-btn:hover,
+.md-copy-btn:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.md-copy-btn.is-copied {
+  border-color: var(--ok-border);
+  background: var(--surface-elevated);
+  color: var(--ok-text);
+}
+
+.md-blockquote-wrap {
+  position: relative;
+}
+
+.md-blockquote-wrap blockquote {
+  padding-right: 78px;
+}
+
+.md-copy-btn--quote {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--surface-elevated);
+}
+
+/* 3. Unmistakable bold / italic emphasis under MiSans VF */
+.md strong {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.md em {
+  font-style: oblique 12deg;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 4. User message bubble without "You" label; time + 3 buttons bottom-right */
+.user-message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 8px;
+}
+
+.user-message__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.user-message__time {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+}
+
+.user-message__actions {
+  grid-area: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0.72;
+}
+
+.user-message:hover .user-message__actions,
+.user-message:focus-within .user-message__actions {
+  opacity: 1;
+}
+
+.user-message__action-btn {
+  width: 24px;
+  height: 24px;
+}
+
+/* Single-line crisp TurnFooterBar */
+.turn-footer-meta__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* 5. Pure-icon CLI brand badges (no heavy text border box) */
+.agent-badge--icon-only {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 1;
+}
+
+.agent-badge__glyph {
+  display: block;
+  flex: none;
+}
+
+.agent-badge--codex.agent-badge--icon-only {
+  color: var(--agent-codex-text);
+}
+
+.agent-badge--agy.agent-badge--icon-only {
+  color: var(--agent-agy-text);
+}
+
+.agent-badge--claude-code.agent-badge--icon-only {
+  color: var(--agent-claude-text);
+}
+
+.agent-badge--paseo.agent-badge--icon-only {
+  color: var(--agent-paseo-text);
+}
+
+.rail-chain-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+/* 6. Floating Composer Card Redesign (Codex App style) */
+.composer-zone {
+  border-top: 0;
+  background: transparent;
+  padding: 6px 0 14px;
+}
+
+.composer-track .composer {
+  padding: 10px 14px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-composer);
+  gap: 6px;
+}
+
+.composer-track .composer:focus-within {
+  border-color: var(--accent-border);
+  background: var(--surface-elevated);
+  box-shadow: 0 0 0 2px var(--accent-ring), var(--shadow-composer);
+}
+
+.composer-track :is(.composer-tools, .draft-session__composer-foot) {
+  border-top: 0;
+  padding-top: 4px;
+  gap: 4px;
+}
+
+.composer-track .composer-input {
+  font-size: var(--fs-sm);
+  line-height: 1.58;
+  padding: 4px 2px 6px;
+}
+
+.composer-track .composer-chip,
+.composer-track .handoff-provider-trigger {
+  min-height: 26px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+}
+
+.composer-track .composer-chip:hover,
+.composer-track .handoff-provider-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-track .composer-chip--model-effort {
+  border-color: var(--line-subtle);
+  background: var(--surface);
+  color: var(--text-soft);
+}
+
+.composer-track .composer-actions .icon-button--accent {
+  border-radius: var(--radius-pill);
+  width: 30px;
+  height: 30px;
+}
+
+/* Draft session pinned to bottom to avoid layout jump on send */
+.draft-session {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.draft-session__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+}
+
+/* Minimal Codex-style thinking indicator (replaces "Sending · Ns" card) */
+.optimistic-thinking-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.optimistic-thinking-inline__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* 7. AI Error Analyze & Fix compact button */
+.ai-error-analyze-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--accent-strong);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-error-analyze-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.side-chat-rw-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--warn-border);
+  background: var(--surface-hover);
+  color: var(--warn-text);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+/* 8. Speed + Today Usage pill & popover */
+.agent-speed-pill__sep {
+  opacity: 0.45;
+  margin-inline: 2px;
+}
+
+.agent-speed-pill__today {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-speed-today-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.agent-speed-today-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.agent-speed-today-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.agent-speed-today-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-speed-today-item__label {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.agent-speed-today-item__val {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-speed-popover__footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+/* 9. Workspace standalone toggle & drag target highlights */
+.ws-card-sessions__toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ws-card-sessions__toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.task-ws-item.is-drop-target {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -1px;
+  background: var(--surface-selected);
+}
+
+.ws-import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.ws-import-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--fs-xs);
+}
+
+.ws-import-row__meta {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ws-repo-worktrees {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-ws-repo-worktrees__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}

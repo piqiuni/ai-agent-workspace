@@ -181,7 +181,7 @@ export function useConsoleSelection({
     ) => Map<string, SessionSummary[]>,
   ) => void;
   onRefreshSessions?: () => void;
-  setHostFilter: (hostId: string) => void;
+  setHostFilter: Dispatch<SetStateAction<string>>;
   setPreview: (preview: MediaRef | null) => void;
   setPanelMode: (mode: InspectorMode) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -301,7 +301,7 @@ export function useConsoleSelection({
       nativeId: created.nativeId ?? created.id.replace(/^(?:agy:|claude:)/, ''),
     };
     setProvider(resolvedProvider);
-    setHostFilter(hostId);
+    setHostFilter((current) => (current === 'all' || current === hostId ? current : 'all'));
     setSelectedHostId(hostId);
     setSelectedSessionId(indexed.id);
     setSession(indexed);
