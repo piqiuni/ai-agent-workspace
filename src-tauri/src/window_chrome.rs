@@ -375,6 +375,17 @@ pub fn ensure_frameless_snap_style(style: isize) -> isize {
 }
 
 #[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        dwattribute: u32,
+        pvattribute: *const std::ffi::c_void,
+        cbattribute: u32,
+    ) -> i32;
+}
+
+#[cfg(target_os = "windows")]
 fn apply_windows_chrome_compat(window: &WebviewWindow) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -385,8 +396,8 @@ fn apply_windows_chrome_compat(window: &WebviewWindow) {
     let Ok(raw_hwnd) = window.hwnd() else { return; };
     let hwnd: HWND = raw_hwnd.0 as HWND;
     // SAFETY: `hwnd` is the live Win32 handle owned by this Tauri window.
-    // Adding missing snap/resize style bits and notifying the frame via
-    // `SWP_FRAMECHANGED` is non-destructive and preserves existing geometry.
+    // Adding missing snap/resize style bits and applying DWM rounded corners
+    // is non-destructive and preserves existing geometry.
     unsafe {
         let current_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let next_style = ensure_frameless_snap_style(current_style);
@@ -396,6 +407,12 @@ fn apply_windows_chrome_compat(window: &WebviewWindow) {
                 hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
+        }
+        let round: u32 = 2; // DWMWCP_ROUND
+        let _ = DwmSetWindowAttribute(hwnd, 33, (&round as *const u32).cast(), 4);
+        if window.label() == QUICK_COMPOSE_WINDOW_LABEL {
+            let no_border: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
+            let _ = DwmSetWindowAttribute(hwnd, 34, (&no_border as *const u32).cast(), 4);
         }
     }
 }

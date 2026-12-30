@@ -80,6 +80,7 @@ export interface WorkspaceRailContextMenuOptions {
   onSelectTaskSession?: (workspace: TaskWorkspace, session: SessionSummary) => void;
   onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => void;
   onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onImportStandaloneToTask?: (workspace: TaskWorkspace) => void;
   onCreateTaskWorkspace?: (input: {
     hostId: string;
     projectCwd: string;
@@ -115,6 +116,7 @@ export function useWorkspaceRailContextMenu({
   onSelectTaskSession,
   onNewSessionForWorkspace,
   onNewSessionForTaskWorkspace,
+  onImportStandaloneToTask,
   onCreateTaskWorkspace,
   onRenameTaskWorkspace,
   onManageTaskWorkspaceTags,
@@ -204,6 +206,9 @@ export function useWorkspaceRailContextMenu({
             handlers: {
               onNewChat: onNewSessionForTaskWorkspace
                 ? () => onNewSessionForTaskWorkspace(tw)
+                : undefined,
+              onImportStandaloneSessions: onImportStandaloneToTask
+                ? () => onImportStandaloneToTask(tw)
                 : undefined,
               onOpenFolder: onOpenTaskWorkspaceFolder
                 ? () => onOpenTaskWorkspaceFolder(tw)
@@ -309,6 +314,7 @@ export function useWorkspaceRailContextMenu({
     onManageTaskWorkspaceTags,
     onManageTaskWorkspaceWorktree,
     onNewSessionForTaskWorkspace,
+    onImportStandaloneToTask,
     onNewSessionForWorkspace,
     onOpenProjectFolder,
     onOpenSettings,

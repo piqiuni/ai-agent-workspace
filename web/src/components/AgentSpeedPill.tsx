@@ -23,6 +23,7 @@ import {
   providerBadgeClass,
   providerDisplayName,
 } from '../views/usage/usageFormat';
+import { AgentSpeedTodayCard } from '../views/usage/AgentSpeedTodayCard';
 import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
 
 const IDLE_POLL_MS = 30_000;
@@ -171,7 +172,7 @@ export function AgentSpeedPill({
   const { t } = useT();
   const gradientId = `speed-spark-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
-  const [todayUsage, setTodayUsage] = useState<UsageOverviewResponse['totals'] | null>(null);
+  const [todayOverview, setTodayOverview] = useState<UsageOverviewResponse | null>(null);
   const todayFetchedAtRef = useRef(0);
   const [sendingActive, setSendingActive] = useState(false);
   const [open, setOpen] = useState(initialOpen);
@@ -210,7 +211,7 @@ export function AgentSpeedPill({
     try {
       const tzOffsetMinutes = -new Date().getTimezoneOffset();
       const res = await api.usageOverview({ range: 'today', tzOffsetMinutes });
-      if (res?.totals) setTodayUsage(res.totals);
+      if (res?.totals) setTodayOverview(res);
     } catch {
       /* silent fallback when unauthenticated or offline */
     }
@@ -361,21 +362,14 @@ export function AgentSpeedPill({
 
   const view = selectSpeedForPrefs(speed, prefs);
   const concurrency = Math.max(view.concurrency, sendingActive ? 1 : 0);
-  const { tpsMode, displayTps, peakTps, tokens60s, byHost, activeSessions, activeHostNames, finishedHostNames } = view;
+  const { tpsMode, displayTps, peakTps, tokens60s, byHost, activeSessions, finishedHostNames } = view;
   const isActive = concurrency > 0;
   const isDecaying = !isActive && displayTps > 0;
   const sparkline = speed?.sparkline ?? [];
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
+  const todayUsage = todayOverview?.totals ?? null;
   const todayTokens = todayUsage?.totalTokens ?? 0;
   const todayCompact = todayUsage ? formatTokensCompact(todayTokens) : null;
-  const todayCachePct =
-    todayUsage && typeof todayUsage.cacheHitRate === 'number' && Number.isFinite(todayUsage.cacheHitRate)
-      ? `${Math.round(todayUsage.cacheHitRate * 100)}%`
-      : null;
-  const todayCostLabel =
-    todayUsage && todayUsage.totalKnownCostUsd > 0
-      ? `$${todayUsage.totalKnownCostUsd.toFixed(todayUsage.totalKnownCostUsd >= 10 ? 2 : 3)}`
-      : null;
 
   if (!pillVisible) {
     return null;
@@ -388,13 +382,6 @@ export function AgentSpeedPill({
     : isDecaying
       ? 'decaying'
       : 'idle';
-  const pillHosts = isActive ? activeHostNames : isDecaying ? finishedHostNames : [];
-  const pillHostBadge =
-    pillHosts.length === 1
-      ? pillHosts[0]!
-      : pillHosts.length > 1
-        ? t('usage.speed.hostCountBadge', { count: pillHosts.length })
-        : null;
   const pillLabel =
     isActive
       ? displayTps > 0
@@ -439,11 +426,6 @@ export function AgentSpeedPill({
               {t('usage.speed.pillTodayTokens', { tokens: todayCompact })}
             </span>
           </>
-        ) : null}
-        {pillHostBadge ? (
-          <span className="canvas-chip" data-testid="agent-speed-pill-host">
-            {pillHostBadge}
-          </span>
         ) : null}
       </button>
 
@@ -606,32 +588,7 @@ export function AgentSpeedPill({
             <p className="agent-speed-empty">{t('usage.speed.idleHint')}</p>
           )}
 
-          {todayUsage ? (
-            <div className="agent-speed-today-card" data-testid="agent-speed-today-card">
-              <div className="agent-speed-today-card__head">
-                <span>{t('usage.speed.todayHeading')}</span>
-                {todayCostLabel ? <span>{todayCostLabel}</span> : null}
-              </div>
-              <div className="agent-speed-today-grid">
-                <div className="agent-speed-today-item">
-                  <span className="agent-speed-today-item__label">{t('usage.speed.todayTotal')}</span>
-                  <span className="agent-speed-today-item__val">{formatTokensCompact(todayUsage.totalTokens)}</span>
-                </div>
-                <div className="agent-speed-today-item">
-                  <span className="agent-speed-today-item__label">{t('usage.speed.todayCache')}</span>
-                  <span className="agent-speed-today-item__val">{todayCachePct ?? '—'}</span>
-                </div>
-                <div className="agent-speed-today-item">
-                  <span className="agent-speed-today-item__label">{t('usage.speed.todayInput')}</span>
-                  <span className="agent-speed-today-item__val">{formatTokensCompact(todayUsage.inputTokens)}</span>
-                </div>
-                <div className="agent-speed-today-item">
-                  <span className="agent-speed-today-item__label">{t('usage.speed.todayOutput')}</span>
-                  <span className="agent-speed-today-item__val">{formatTokensCompact(todayUsage.outputTokens)}</span>
-                </div>
-              </div>
-            </div>
-          ) : null}
+          {todayOverview ? <AgentSpeedTodayCard overview={todayOverview} /> : null}
         </div>
       ) : null}
     </div>

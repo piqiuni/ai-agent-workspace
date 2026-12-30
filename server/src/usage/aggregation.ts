@@ -48,6 +48,7 @@ import type {
   UsageHostsResponse,
   UsageLedgerRecord,
   UsageModelBreakdown,
+  UsageOverviewHostBreakdown,
   UsageOverviewResponse,
   UsageProviderBreakdown,
   UsageProviderId,
@@ -430,6 +431,19 @@ function prepareUsageOverview(
   };
 
   const syncStats = getUserSyncStats(userId);
+  const byHostMap = new Map<string, UsageLedgerRecord[]>();
+  for (const row of rows) {
+    const list = byHostMap.get(row.hostId) ?? [];
+    list.push(row);
+    byHostMap.set(row.hostId, list);
+  }
+  const byHost: UsageOverviewHostBreakdown[] = [...byHostMap.entries()]
+    .map(([hostId, list]) => {
+      const t = computeTotals(list);
+      const hostName = sanitizeUsageText(hostsById.get(hostId)?.config.name ?? list[0]?.hostName ?? hostId, 80);
+      return { hostId, hostName, sessionsCount: t.sessionsCount, totalTokens: t.totalTokens, totalKnownCostUsd: t.totalKnownCostUsd };
+    })
+    .sort((a, b) => b.totalTokens - a.totalTokens);
   const pricingFetchedAt = remotePricingMeta.fetchedAt ?? null;
   const localHost =
     (query.hostId ? hostsById.get(query.hostId) : null) ??
@@ -453,6 +467,7 @@ function prepareUsageOverview(
       daily,
       byModel,
       byProvider,
+      byHost,
       byCost,
       budgets: buildMonthlyBudgets(userId, settings, billingModes, now, timezone.offsetMinutes),
       syncMeta: {

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useT, type Translator } from '../../i18n/store';
+import '../../i18n/uxOverhaulCatalogs';
 import {
   MAX_INPUT_CHARS,
   MAX_INPUT_TITLE_CHARS,
@@ -246,53 +247,42 @@ export function InputReusePopover({
         </span>
       </div>
 
-      <label className="composer-picker-search">
-        <Search size={12} aria-hidden="true" />
-        <input
-          ref={searchRef}
-          type="search"
-          value={query}
-          aria-label={t('composer.inputReuse.searchLabel')}
-          placeholder={t('composer.inputReuse.searchPlaceholder')}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
+      <div className="input-reuse-controls">
+        <label className="composer-picker-search input-reuse-search">
+          <Search size={12} aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            aria-label={t('composer.inputReuse.searchLabel')}
+            placeholder={t('composer.inputReuse.searchPlaceholder')}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
 
-      <div className="input-reuse-tabs" role="group" aria-label={t('composer.inputReuse.tabsLabel')}>
-        <button
-          type="button"
-          className={`collab-filter-pill${tab === 'recent' ? ' is-active' : ''}`}
-          aria-pressed={tab === 'recent'}
-          onClick={() => setTab('recent')}
-        >
-          {t('composer.inputReuse.tabRecent')}
-        </button>
-        <button
-          type="button"
-          className={`collab-filter-pill${tab === 'saved' ? ' is-active' : ''}`}
-          aria-pressed={tab === 'saved'}
-          onClick={() => setTab('saved')}
-        >
-          {t('composer.inputReuse.tabSaved')}
-        </button>
+        <div className="input-reuse-tabs" role="group" aria-label={t('composer.inputReuse.tabsLabel')}>
+          <button
+            type="button"
+            className={`input-reuse-tab${tab === 'recent' ? ' is-active' : ''}`}
+            aria-pressed={tab === 'recent'}
+            onClick={() => setTab('recent')}
+          >
+            {t('composer.inputReuse.tabRecentCount', { count: recent.length })}
+          </button>
+          <button
+            type="button"
+            className={`input-reuse-tab${tab === 'saved' ? ' is-active' : ''}`}
+            aria-pressed={tab === 'saved'}
+            onClick={() => setTab('saved')}
+          >
+            {t('composer.inputReuse.tabSavedCount', { count: saved.length })}
+          </button>
+        </div>
       </div>
 
       {!userId ? (
         <div className="composer-picker-empty">{t('composer.inputReuse.unknownUser')}</div>
       ) : null}
-
-      <div className="input-reuse-history">
-        <label className="input-reuse-history__toggle">
-          <input
-            type="checkbox"
-            checked={state.historyEnabled}
-            disabled={!userId}
-            onChange={toggleHistory}
-          />
-          <span>{t('composer.inputReuse.historyToggle')}</span>
-        </label>
-        <span className="input-reuse-history__hint">{t('composer.inputReuse.historyHint')}</span>
-      </div>
 
       {error ? <div className="field-error" role="alert">{error}</div> : null}
 
@@ -398,32 +388,42 @@ export function InputReusePopover({
         </div>
       )}
 
-      <div className="input-reuse-foot">
-        <button
-          type="button"
-          className="button button--small"
-          disabled={!userId || !currentText.trim()}
-          onClick={() => beginSave(currentText)}
-        >
-          <BookmarkPlus size={12} aria-hidden="true" />
-          {t('composer.inputReuse.saveCurrent')}
-        </button>
-        {tab === 'recent' && recent.length > 0 ? (
+      <div className="input-reuse-foot" title={t('composer.inputReuse.draftOnlyHint')}>
+        <label className="input-reuse-history__toggle" title={t('composer.inputReuse.historyHint')}>
+          <input
+            type="checkbox"
+            checked={state.historyEnabled}
+            disabled={!userId}
+            onChange={toggleHistory}
+          />
+          <span>{t('composer.inputReuse.historyToggle')}</span>
+        </label>
+        <div className="input-reuse-foot__actions">
           <button
             type="button"
-            className={`button button--small${confirmClear ? ' button--danger' : ''}`}
-            onClick={() => {
-              if (!confirmClear) setConfirmClear(true);
-              else clearHistory();
-            }}
+            className="button button--small"
+            disabled={!userId || !currentText.trim()}
+            onClick={() => beginSave(currentText)}
           >
-            <Eraser size={12} aria-hidden="true" />
-            {confirmClear
-              ? t('composer.inputReuse.confirmClear')
-              : t('composer.inputReuse.clearRecent')}
+            <BookmarkPlus size={12} aria-hidden="true" />
+            {t('composer.inputReuse.saveCurrent')}
           </button>
-        ) : null}
-        <span className="input-reuse-foot__hint">{t('composer.inputReuse.draftOnlyHint')}</span>
+          {tab === 'recent' && recent.length > 0 ? (
+            <button
+              type="button"
+              className={`button button--small${confirmClear ? ' button--danger' : ''}`}
+              onClick={() => {
+                if (!confirmClear) setConfirmClear(true);
+                else clearHistory();
+              }}
+            >
+              <Eraser size={12} aria-hidden="true" />
+              {confirmClear
+                ? t('composer.inputReuse.confirmClear')
+                : t('composer.inputReuse.clearRecent')}
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

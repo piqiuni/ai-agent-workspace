@@ -96,7 +96,7 @@ export function useDraftComposerExtras({
     provider,
     cwd: cwd ?? null,
     workspaceId: workspaceId ?? null,
-    disableSlash: true,
+    disableSlash: false,
     capability: null,
     text,
     persistText: setText,

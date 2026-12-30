@@ -361,11 +361,10 @@ test('#653: WorkspaceHeader removes fixed title block, tab overflow math keeps a
   assert.match(cardHtml, /子任务：ZGCA - nav_agent - Eval Subtask/);
   assert.match(cardHtml, /普通子任务（未绑定 worktree，共享项目目录，层叠图标）/);
 
-  // Clicking a subtask surfaces bound session first AND sibling active sessions (not archived)
+  // v0.1.92: Clicking a subtask surfaces only its own active bound sessions (not unrelated siblings or archived)
   const resolvedTabs = resolveTaskWorkspaceTabEntries(twUnbound, hostNodes, sessionsByHost);
   assert.deepEqual(resolvedTabs, [
     { hostId: 'h1', sessionId: 's1' },
-    { hostId: 'h1', sessionId: 's2' },
   ]);
 
   // useRailActiveReveal must not auto-expand subtasks

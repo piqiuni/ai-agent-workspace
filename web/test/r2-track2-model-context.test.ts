@@ -249,7 +249,7 @@ test('2-column Paseo-style popover renders CLI rail, persistent search across CL
   );
   assert.doesNotMatch(singleColPopover, /data-testid="composer-model-filter"/);
 
-  // Unified model trigger omits inline effort; effort renders separately via ComposerEffortChip.
+  // v0.1.92: Unified model trigger merges reasoning effort inside one clickable capsule.
   const triggerHtml = renderToStaticMarkup(
     createElement(ComposerModelEffortTrigger, {
       provider: 'claude-code',
@@ -262,7 +262,8 @@ test('2-column Paseo-style popover renders CLI rail, persistent search across CL
   );
   assert.match(triggerHtml, /agent-badge--claude-code/);
   assert.match(triggerHtml, /claude-sonnet-4-6/);
-  assert.doesNotMatch(triggerHtml, /composer-model-effort__sep/);
+  assert.match(triggerHtml, /composer-model-effort__sep/);
+  assert.match(triggerHtml, /data-testid="composer-model-effort-level">High/);
 });
 
 test('Draft & Active composers unify CLI + model trigger and NEVER show Provider 默认 or bare 模型', () => {

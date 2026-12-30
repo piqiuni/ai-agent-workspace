@@ -5,12 +5,15 @@
 @import './components/03-foundations.css';
 @import './components/05-transcript.css';
 @import './components/10-markdown.css';
+@import './components/20-composer-picker.css';
 @import './components/45-agent-badges.css';
 @import './components/52-handoff-composer.css';
 @import './components/54-composer-popover.css';
 @import './components/54-input-reuse.css';
+@import './components/66-w19-slash-mentions.css';
 @import './components/88-quick-window-redesign.css';
 @import './components/89-quick-window-r9.css';
+@import './components/95-ux-polish-v0192.css';
 
 .composer-chip {
   display: inline-flex;

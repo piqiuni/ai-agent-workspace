@@ -98,7 +98,7 @@ export function buildAutomationMentionCandidates({
       detail: t('composer.automation.activeWindowSummary'),
     },
     {
-      key: 'automation:screen:primary',
+      key: 'automation:screen:default',
       automationKind: 'screen',
       token: '@screen',
       label: '@screen',
@@ -141,12 +141,13 @@ export function buildAutomationMentionCandidates({
   }
 
   for (const screen of screens.slice(0, 4)) {
+    if (screen.id === 'primary' && screen.width === 0 && screen.height === 0) continue;
     const token = `@screen:${screen.id}`;
     const dims = screen.width > 0 && screen.height > 0 ? ` (${screen.width}x${screen.height})` : '';
     const detail = `${screen.label}${dims}`;
     if (!matches(`${token} ${detail}`)) continue;
     candidates.push({
-      key: `automation:screen:${screen.id}`,
+      key: `automation:screen:id:${screen.id}`,
       automationKind: 'screen',
       token,
       targetId: screen.id,

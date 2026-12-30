@@ -141,7 +141,7 @@ test('AgentSpeedPanel and AgentSpeedPill show Recently finished + host badge ins
   const multiPillHtml = renderToStaticMarkup(
     createElement(AgentSpeedPill, { initialSpeed: multiHostSnapshot, initialOpen: true, autoLoad: false }),
   );
-  assert.match(multiPillHtml, /data-testid="agent-speed-pill-host">2 主机/);
+  assert.doesNotMatch(multiPillHtml, /data-testid="agent-speed-pill-host"/);
   assert.match(multiPillHtml, /data-testid="agent-speed-popover-session-host">win/);
   assert.match(multiPillHtml, /data-testid="agent-speed-popover-session-host">zgca/);
 
@@ -165,7 +165,7 @@ test('AgentSpeedPanel and AgentSpeedPill show Recently finished + host badge ins
     createElement(AgentSpeedPill, { initialSpeed: finishedSnap, autoLoad: false }),
   );
   assert.match(finishedPillHtml, /刚完成 · 余波 · 27\.5 tok\/s/);
-  assert.match(finishedPillHtml, /data-testid="agent-speed-pill-host">win/);
+  assert.doesNotMatch(finishedPillHtml, /data-testid="agent-speed-pill-host"/);
 
   // English locale & settings select check
   setLocale('en-US');

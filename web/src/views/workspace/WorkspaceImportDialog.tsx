@@ -1,28 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GitBranch, MessageSquare, X } from 'lucide-react';
-import { api, type Host, type SessionSummary, type TaskWorkspace, type Workspace } from '../../lib/api';
-import type { GitWorktreeEntry } from '../../lib/api/git';
+import { Search, X } from 'lucide-react';
+import { api, type Host, type SessionSummary, type TaskWorkspace } from '../../lib/api';
 import { IconButton } from '../../components/ui';
 import { AgentProviderBadge } from '../../components/AgentProviderBadge';
+import { formatRelative } from '../../lib/format';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { normalizeWorkspacePath } from '../../lib/workspaceTabs';
 import { useT } from '../../i18n/store';
 import '../../i18n/uxOverhaulCatalogs';
 
-interface UnboundWorktreeItem {
-  hostId: string;
-  hostName: string;
-  projectCwd: string;
-  entry: GitWorktreeEntry;
-}
-
 export interface WorkspaceImportDialogProps {
+  targetTask: TaskWorkspace;
   hosts: readonly Host[];
-  workspaces: readonly Workspace[];
   taskWorkspaces: readonly TaskWorkspace[];
   sessionsByHost: ReadonlyMap<string, readonly SessionSummary[]>;
-  hostFilter: string;
   onClose: () => void;
 }
 
@@ -30,29 +22,39 @@ function norm(raw: string | null | undefined): string {
   return normalizeWorkspacePath(raw).toLowerCase();
 }
 
+function matchesTaskProjectDir(
+  sessionCwd: string | null | undefined,
+  task: TaskWorkspace,
+): boolean {
+  const sc = norm(sessionCwd);
+  if (!sc) return false;
+  const proj = norm(task.projectCwd);
+  const wt = norm(task.worktreePath);
+  return Boolean(
+    (proj && (sc === proj || sc.startsWith(`${proj}/`))) ||
+      (wt && (sc === wt || sc.startsWith(`${wt}/`))),
+  );
+}
+
 export function WorkspaceImportDialog({
+  targetTask,
   hosts,
-  workspaces,
   taskWorkspaces,
   sessionsByHost,
-  hostFilter,
   onClose,
 }: WorkspaceImportDialogProps) {
   const { t } = useT();
-  const [tab, setTab] = useState<'worktrees' | 'sessions'>('worktrees');
-  const [worktrees, setWorktrees] = useState<UnboundWorktreeItem[]>([]);
-  const [loadingWt, setLoadingWt] = useState(true);
-  const [selectedWt, setSelectedWt] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState('');
+  const [sameProjectOnly, setSameProjectOnly] = useState(true);
   const [selectedSessions, setSelectedSessions] = useState<Set<string>>(() => new Set());
-  const [targetTaskId, setTargetTaskId] = useState<string>('__new__');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const hostById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
-  const activeTasks = useMemo(
-    () => taskWorkspaces.filter((tw) => !tw.archived && (hostFilter === 'all' || tw.hostId === hostFilter)),
-    [taskWorkspaces, hostFilter],
+  const hostName = useMemo(
+    () => hosts.find((h) => h.id === targetTask.hostId)?.name ?? targetTask.hostId,
+    [hosts, targetTask.hostId],
   );
+
   const boundSessionKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const tw of taskWorkspaces) {
@@ -61,119 +63,48 @@ export function WorkspaceImportDialog({
     return keys;
   }, [taskWorkspaces]);
 
-  const standaloneSessions = useMemo(() => {
-    const items: Array<{ hostId: string; hostName: string; session: SessionSummary }> = [];
-    for (const host of hosts) {
-      if (hostFilter !== 'all' && host.id !== hostFilter) continue;
-      for (const session of sessionsByHost.get(host.id) ?? []) {
-        if (session.archived === true) continue;
-        if (boundSessionKeys.has(`${host.id}:${session.id}`)) continue;
-        items.push({ hostId: host.id, hostName: host.name, session });
+  const candidates = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const list: SessionSummary[] = [];
+    for (const session of sessionsByHost.get(targetTask.hostId) ?? []) {
+      if (session.archived === true) continue;
+      if (boundSessionKeys.has(`${targetTask.hostId}:${session.id}`)) continue;
+      if (sameProjectOnly && !matchesTaskProjectDir(session.cwd, targetTask)) continue;
+      if (needle) {
+        const hay = `${session.customTitle ?? ''} ${session.title ?? ''} ${session.preview ?? ''} ${session.cwd ?? ''}`.toLowerCase();
+        if (!hay.includes(needle)) continue;
       }
+      list.push(session);
     }
-    return items.sort((a, b) => (b.session.updatedAt ?? 0) - (a.session.updatedAt ?? 0)).slice(0, 80);
-  }, [boundSessionKeys, hostFilter, hosts, sessionsByHost]);
+    return list.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 100);
+  }, [boundSessionKeys, query, sameProjectOnly, sessionsByHost, targetTask]);
 
-  useEffect(() => {
-    let active = true;
-    const boundWtKeys = new Set(
-      taskWorkspaces
-        .filter((tw) => tw.worktreePath)
-        .map((tw) => `${tw.hostId}::${norm(tw.worktreePath)}`),
-    );
-    const seen = new Set<string>();
-    const roots = workspaces.filter((ws) => hostFilter === 'all' || ws.hostId === hostFilter);
-    void (async () => {
-      setLoadingWt(true);
-      const found: UnboundWorktreeItem[] = [];
-      for (const ws of roots) {
-        if (!ws.cwd) continue;
-        const rootKey = `${ws.hostId}::${norm(ws.cwd)}`;
-        if (seen.has(rootKey)) continue;
-        seen.add(rootKey);
-        try {
-          const res = await api.gitWorktrees(ws.hostId, ws.cwd);
-          for (const entry of res.worktrees) {
-            if (entry.isMain || entry.bare || entry.prunable || entry.locked) continue;
-            const wtKey = `${ws.hostId}::${norm(entry.path)}`;
-            if (boundWtKeys.has(wtKey) || seen.has(wtKey)) continue;
-            seen.add(wtKey);
-            found.push({
-              hostId: ws.hostId,
-              hostName: hostById.get(ws.hostId)?.name ?? ws.hostId,
-              projectCwd: res.repoRoot ?? ws.cwd,
-              entry,
-            });
-          }
-        } catch {
-          /* skip unreachable or non-git workspaces */
-        }
-      }
-      if (active) {
-        setWorktrees(found);
-        setLoadingWt(false);
-      }
-    })();
-    return () => { active = false; };
-  }, [hostById, hostFilter, taskWorkspaces, workspaces]);
-
-  const toggleKey = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) => {
-    setter((prev) => {
+  const toggleSession = (sessionId: string) => {
+    setSelectedSessions((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
       return next;
     });
   };
 
   const handleImport = async () => {
+    if (selectedSessions.size === 0) return;
     setBusy(true);
     setError('');
     try {
-      let count = 0;
-      if (tab === 'worktrees') {
-        for (const item of worktrees) {
-          const key = `${item.hostId}::${item.entry.path}`;
-          if (!selectedWt.has(key)) continue;
-          const label = item.entry.branch || item.entry.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || 'Worktree';
-          await api.createTaskWorkspace({
-            hostId: item.hostId,
-            projectCwd: item.projectCwd,
-            title: label,
-            worktreePath: item.entry.path,
-            branchName: item.entry.branch,
-          });
-          count += 1;
-        }
-      } else {
-        const picked = standaloneSessions.filter((entry) =>
-          selectedSessions.has(`${entry.hostId}:${entry.session.id}`),
-        );
-        for (const entry of picked) {
-          const provider = entry.session.provider ?? 'codex';
-          if (targetTaskId === '__new__') {
-            const title = sanitizeSessionDisplayTitle(entry.session.customTitle || entry.session.title, {
-              cwd: entry.session.cwd,
-              untitledLabel: t('common.label.untitledSession'),
-            });
-            await api.createTaskWorkspace({
-              hostId: entry.hostId,
-              projectCwd: entry.session.cwd || '/',
-              title,
-              initialSessions: [{ hostId: entry.hostId, sessionId: entry.session.id, provider }],
-            });
-          } else {
-            await api.updateTaskWorkspaceSession(targetTaskId, {
-              action: 'bind',
-              hostId: entry.hostId,
-              sessionId: entry.session.id,
-              provider,
-            });
-          }
-          count += 1;
-        }
+      const chosen = candidates.filter((s) => selectedSessions.has(s.id));
+      for (const session of chosen) {
+        await api.updateTaskWorkspaceSession(targetTask.id, {
+          action: 'bind',
+          hostId: targetTask.hostId,
+          sessionId: session.id,
+          provider: session.provider ?? 'codex',
+        });
       }
-      if (count > 0) window.dispatchEvent(new Event('task-workspace-binding-changed'));
+      if (chosen.length > 0) {
+        window.dispatchEvent(new Event('task-workspace-binding-changed'));
+      }
       onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -182,84 +113,85 @@ export function WorkspaceImportDialog({
     }
   };
 
-  const selectionCount = tab === 'worktrees' ? selectedWt.size : selectedSessions.size;
-
   return createPortal(
     <div className="dialog-layer" role="presentation">
-      <div className="dialog task-ws-dialog" role="dialog" aria-modal="true" aria-label={t('workspace.import.title')} data-testid="workspace-import-dialog">
+      <div
+        className="dialog task-ws-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('workspace.import.toTaskTitle', { title: targetTask.title })}
+        data-testid="workspace-import-dialog"
+      >
         <header className="dialog-head">
-          <h2>{t('workspace.import.title')}</h2>
+          <h2>{t('workspace.import.toTaskTitle', { title: targetTask.title })}</h2>
           <IconButton icon={X} disabled={busy} label={t('common.action.close')} onClick={onClose} />
         </header>
         <div className="dialog-body">
-          <div className="dialog-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={tab === 'worktrees'} className={`button button--small${tab === 'worktrees' ? ' button--accent' : ''}`} onClick={() => setTab('worktrees')}>
-              <GitBranch size={12} aria-hidden="true" />
-              <span>{t('workspace.import.worktreesTab')}</span>
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'sessions'} className={`button button--small${tab === 'sessions' ? ' button--accent' : ''}`} onClick={() => setTab('sessions')}>
-              <MessageSquare size={12} aria-hidden="true" />
-              <span>{t('workspace.import.sessionsTab')}</span>
-            </button>
+          <div className="ws-import-controls">
+            <label className="ws-import-search">
+              <Search size={12} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                placeholder={t('workspace.import.searchPlaceholder')}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <label className="ws-import-filter-row">
+              <input
+                type="checkbox"
+                checked={sameProjectOnly}
+                onChange={(e) => setSameProjectOnly(e.target.checked)}
+              />
+              <span>{t('workspace.import.sameProjectOnly')}</span>
+            </label>
           </div>
 
           {error ? <p role="alert">{error}</p> : null}
 
-          {tab === 'worktrees' ? (
-            <div className="ws-import-list">
-              {loadingWt ? <p className="muted">{t('rail.empty.loadingSessions')}</p> : worktrees.length === 0 ? (
-                <p className="muted">{t('workspace.import.emptyWorktrees')}</p>
-              ) : worktrees.map((item) => {
-                const key = `${item.hostId}::${item.entry.path}`;
+          <div className="ws-import-list">
+            {candidates.length === 0 ? (
+              <p className="muted">
+                {query.trim()
+                  ? t('workspace.import.noMatchingSessions')
+                  : t('workspace.import.emptySessions')}
+              </p>
+            ) : (
+              candidates.map((session) => {
+                const title = sanitizeSessionDisplayTitle(session.customTitle || session.title, {
+                  fallbackText: session.preview,
+                  cwd: session.cwd,
+                  untitledLabel: t('common.label.untitledSession'),
+                });
                 return (
-                  <label key={key} className="ws-import-row">
-                    <input type="checkbox" checked={selectedWt.has(key)} onChange={() => toggleKey(setSelectedWt, key)} />
-                    <span>{item.entry.branch ?? item.entry.head?.slice(0, 8) ?? 'HEAD'}</span>
-                    <span className="ws-import-row__meta" title={item.entry.path}>{item.hostName} · {item.entry.path}</span>
+                  <label key={session.id} className="ws-import-row">
+                    <input
+                      type="checkbox"
+                      checked={selectedSessions.has(session.id)}
+                      onChange={() => toggleSession(session.id)}
+                    />
+                    <AgentProviderBadge session={session} compact />
+                    <span>{title}</span>
+                    <span className="ws-import-row__meta" title={session.cwd ?? undefined}>
+                      {session.updatedAt ? formatRelative(session.updatedAt) : hostName}
+                    </span>
                   </label>
                 );
-              })}
-            </div>
-          ) : (
-            <>
-              <label className="field">
-                <span>{t('workspace.import.targetTask')}</span>
-                <select value={targetTaskId} onChange={(e) => setTargetTaskId(e.target.value)}>
-                  <option value="__new__">{t('workspace.import.newTaskOption')}</option>
-                  {activeTasks.map((tw) => (
-                    <option key={tw.id} value={tw.id}>{tw.title}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="ws-import-list">
-                {standaloneSessions.length === 0 ? (
-                  <p className="muted">{t('workspace.import.emptySessions')}</p>
-                ) : standaloneSessions.map(({ hostId, hostName, session }) => {
-                  const key = `${hostId}:${session.id}`;
-                  const title = sanitizeSessionDisplayTitle(session.customTitle || session.title, {
-                    fallbackText: session.preview,
-                    cwd: session.cwd,
-                    untitledLabel: t('common.label.untitledSession'),
-                  });
-                  return (
-                    <label key={key} className="ws-import-row">
-                      <input type="checkbox" checked={selectedSessions.has(key)} onChange={() => toggleKey(setSelectedSessions, key)} />
-                      <AgentProviderBadge session={session} compact />
-                      <span>{title}</span>
-                      <span className="ws-import-row__meta">{hostName}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </>
-          )}
+              })
+            )}
+          </div>
 
           <div className="dialog-foot">
             <button type="button" className="button button--small" disabled={busy} onClick={onClose}>
               {t('common.action.cancel')}
             </button>
-            <button type="button" className="button button--small button--accent" disabled={busy || selectionCount === 0} onClick={() => void handleImport()}>
-              {t('workspace.import.importSelected')} ({selectionCount})
+            <button
+              type="button"
+              className="button button--small button--accent"
+              disabled={busy || selectedSessions.size === 0}
+              onClick={() => void handleImport()}
+            >
+              {`${t('workspace.import.importSelected')} (${selectedSessions.size})`}
             </button>
           </div>
         </div>

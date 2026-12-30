@@ -253,7 +253,8 @@ test('#657: standalone effort chip, dynamic --chat-track-max-width, 2-line task-
     }),
   );
   assert.match(modelHtml, /Orchestrator \(Neon\)/);
-  assert.doesNotMatch(modelHtml, /composer-model-effort__sep/);
+  assert.match(modelHtml, /composer-model-effort__sep/);
+  assert.match(modelHtml, /data-testid="composer-model-effort-level"[^>]*>High/);
 
   const defaultEffortHtml = renderToStaticMarkup(
     createElement(ComposerEffortChip, {

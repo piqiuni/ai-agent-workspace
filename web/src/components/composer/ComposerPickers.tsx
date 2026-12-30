@@ -170,7 +170,7 @@ export function useComposerPickers({
   }, [hostId, sessionId]);
 
   useEffect(() => {
-    if (!hostId || disableSlash) {
+    if (!hostId) {
       setSlashCatalog(null);
       return;
     }
@@ -182,7 +182,7 @@ export function useComposerPickers({
       .catch(() => { if (active) setSlashCatalog(null); })
       .finally(() => { if (active) setSlashLoading(false); });
     return () => { active = false; };
-  }, [hostId, activeProvider, sessionId, cwd, disableSlash]);
+  }, [hostId, activeProvider, sessionId, cwd]);
 
   const slashItems =
     picker?.kind === 'slash'

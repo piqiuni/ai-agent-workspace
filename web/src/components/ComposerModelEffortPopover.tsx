@@ -88,6 +88,10 @@ export function ComposerModelEffortTrigger({
     .filter(Boolean)
     .join(' ');
 
+  const effortLabel = displayEffort.trim()
+    ? formatEffortPillLabel(displayEffort.trim())
+    : t('composer.display.effortDefault');
+
   return (
     <button
       type="button"
@@ -107,6 +111,10 @@ export function ComposerModelEffortTrigger({
     >
       {provider ? <AgentProviderBadge provider={provider} compact /> : null}
       <span className="composer-chip-label">{displayModel}</span>
+      <span className="composer-model-effort__sep" aria-hidden="true">·</span>
+      <span className="composer-chip-effort" data-testid="composer-model-effort-level">
+        {effortLabel}
+      </span>
       {open ? (
         <ChevronUp size={12} aria-hidden="true" />
       ) : (

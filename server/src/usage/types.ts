@@ -380,6 +380,14 @@ export interface UsageSyncMeta {
   pricingStale: boolean;
 }
 
+export interface UsageOverviewHostBreakdown {
+  hostId: string;
+  hostName: string;
+  sessionsCount: number;
+  totalTokens: number;
+  totalKnownCostUsd: number;
+}
+
 export interface UsageOverviewResponse {
   range: UsageRange;
   generatedAt: number;
@@ -388,6 +396,7 @@ export interface UsageOverviewResponse {
   daily: UsageDailyPoint[];
   byModel: UsageModelBreakdown[];
   byProvider: UsageProviderBreakdown[];
+  byHost?: UsageOverviewHostBreakdown[];
   byCost: UsageCostBreakdown;
   quotas: UsageQuotaItem[];
   subscriptionWindows?: UsageSubscriptionWindowSummary[];

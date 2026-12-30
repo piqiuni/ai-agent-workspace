@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Shield, SlidersHorizontal } from 'lucide-react';
 import type {
   AgyMode,
   ClaudeResumeMode,
@@ -22,13 +21,12 @@ import {
 } from '../../lib/providerSelection';
 import type { DraftSessionState } from '../../lib/draftSession';
 import {
-  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   DEFAULT_EFFORT_LEVELS,
   type ComposerModelProviderGroup,
 } from '../ComposerModelEffortPopover';
-import { AGY_MODE_ITEMS, PERMISSION_ITEMS } from './ComposerMenus';
+import { AGY_MODE_ITEMS, AgyModeIcon, PERMISSION_ITEMS, PermissionIcon } from './ComposerMenus';
 import { useT, type Translator } from '../../i18n/store';
 
 function reasonLabel(
@@ -159,19 +157,14 @@ export function DraftComposerOptions({
         disabled={!host || disabled}
         onToggle={() => setOpen(open === 'modelEffort' ? null : 'modelEffort')}
       />
-      <ComposerEffortChip
-        effort={draft.effort}
-        open={open === 'effort'}
-        disabled={!host || disabled}
-        controlsId="draft-effort-menu"
-        onToggle={() => setOpen(open === 'effort' ? null : 'effort')}
-      />
       {draft.provider === 'agy' ? (
         <button
           type="button"
           className={`composer-chip composer-chip--permission${
-            open === 'agyMode' ? ' is-active' : ''
-          }`}
+            (draft.agyMode ?? '') === 'auto' ? ' composer-chip--danger' : ''
+          }${open === 'agyMode' ? ' is-active' : ''}`}
+          data-composer-agy-mode={draft.agyMode || 'default'}
+          data-permission-danger={(draft.agyMode ?? '') === 'auto' ? 'true' : undefined}
           aria-haspopup="menu"
           aria-expanded={open === 'agyMode'}
           aria-controls="draft-agy-mode-menu"
@@ -180,8 +173,9 @@ export function DraftComposerOptions({
           aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           onClick={() => setOpen(open === 'agyMode' ? null : 'agyMode')}
         >
-          <SlidersHorizontal size={12} aria-hidden="true" />
+          <AgyModeIcon value={draft.agyMode ?? ''} size={12} />
           <span className="composer-chip-label">{agyModeLabel}</span>
+          {(draft.agyMode ?? '') === 'auto' ? <span className="composer-chip__danger-dot" aria-hidden="true" /> : null}
         </button>
       ) : (
         <button
@@ -189,6 +183,8 @@ export function DraftComposerOptions({
           className={`composer-chip composer-chip--permission${
             draft.permission === 'full' ? ' composer-chip--danger' : ''
           }${open === 'permission' ? ' is-active' : ''}`}
+          data-permission-level={draft.permission}
+          data-permission-danger={draft.permission === 'full' ? 'true' : undefined}
           aria-haspopup="menu"
           aria-expanded={open === 'permission'}
           aria-controls="draft-permission-menu"
@@ -197,8 +193,9 @@ export function DraftComposerOptions({
           aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           onClick={() => setOpen(open === 'permission' ? null : 'permission')}
         >
-          <Shield size={12} aria-hidden="true" />
+          <PermissionIcon value={draft.permission} size={12} />
           <span className="composer-chip-label">{permissionLabel}</span>
+          {draft.permission === 'full' ? <span className="composer-chip__danger-dot" aria-hidden="true" /> : null}
         </button>
       )}
 
@@ -208,13 +205,18 @@ export function DraftComposerOptions({
             <button
               type="button"
               key={value}
-              className={`composer-menu-item${draft.permission === value ? ' is-active' : ''}`}
+              className={`composer-menu-item${draft.permission === value ? ' is-active' : ''}${
+                value === 'full' ? ' composer-menu-item--danger' : ''
+              }`}
               onClick={() => {
                 onChangeDraft({ ...draft, permission: value as NewSessionPermission });
                 setOpen(null);
               }}
             >
-              <span>{t(label)}</span>
+              <span className="composer-menu-item__head">
+                <PermissionIcon value={value} size={12} />
+                <span>{t(label)}</span>
+              </span>
               <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}
@@ -229,13 +231,16 @@ export function DraftComposerOptions({
               key={value || 'default'}
               className={`composer-menu-item${
                 (draft.agyMode ?? '') === value ? ' is-active' : ''
-              }`}
+              }${value === 'auto' ? ' composer-menu-item--danger' : ''}`}
               onClick={() => {
                 onChangeDraft({ ...draft, agyMode: value as AgyMode | '' });
                 setOpen(null);
               }}
             >
-              <span>{t(label)}</span>
+              <span className="composer-menu-item__head">
+                <AgyModeIcon value={value} size={12} />
+                <span>{t(label)}</span>
+              </span>
               <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Shield } from 'lucide-react';
+import { Compass, FileCheck2, FilePenLine, Lock, Shield, ShieldAlert } from 'lucide-react';
 import { api, type AgyMode, type ModelInfo, type ProviderId } from '../../lib/api';
 import {
   CLI_PROVIDER_LABELS,
@@ -65,7 +65,6 @@ export function buildComposerProviderGroups({
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
-  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   type ComposerModelProviderGroup,
@@ -73,6 +72,20 @@ import {
 
 export type Permission = 'default' | 'readonly' | 'workspace' | 'full';
 export type ComposerMenuKind = 'none' | 'permission' | 'agyMode' | 'model' | 'effort' | 'modelEffort';
+
+export function PermissionIcon({ value, size = 12 }: { value: Permission | string; size?: number }) {
+  if (value === 'readonly') return <Lock size={size} aria-hidden="true" />;
+  if (value === 'workspace') return <FilePenLine size={size} aria-hidden="true" />;
+  if (value === 'full') return <ShieldAlert size={size} aria-hidden="true" />;
+  return <Shield size={size} aria-hidden="true" />;
+}
+
+export function AgyModeIcon({ value, size = 12 }: { value: AgyMode | ''; size?: number }) {
+  if (value === 'accept-edits') return <FileCheck2 size={size} aria-hidden="true" />;
+  if (value === 'auto') return <ShieldAlert size={size} aria-hidden="true" />;
+  if (value === 'plan') return <Compass size={size} aria-hidden="true" />;
+  return <Shield size={size} aria-hidden="true" />;
+}
 
 export const PERMISSION_ITEMS: Array<[Permission, MessageKey, MessageKey]> = [
   ['default', 'composer.permission.default', 'composer.permission.defaultHint'],
@@ -345,17 +358,14 @@ export function ComposerMenuChips({
         disabled={disabled}
         onToggle={() => toggleMenu('modelEffort')}
       />
-      <ComposerEffortChip
-        effort={displayEffort}
-        open={menu === 'effort'}
-        disabled={disabled}
-        onToggle={() => toggleMenu('effort')}
-      />
       {isAgy ? (
         <button
           type="button"
-          className="composer-chip composer-chip--permission"
+          className={`composer-chip composer-chip--permission${
+            agyMode === 'auto' ? ' composer-chip--danger' : ''
+          }`}
           data-composer-agy-mode={agyMode || 'default'}
+          data-permission-danger={agyMode === 'auto' ? 'true' : undefined}
           title={t('composer.aria.agyMode', { value: agyModeLabel })}
           aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
           aria-haspopup="menu"
@@ -364,8 +374,9 @@ export function ComposerMenuChips({
           disabled={disabled}
           onClick={() => toggleMenu('agyMode')}
         >
-          <Shield size={12} aria-hidden="true" />
+          <AgyModeIcon value={agyMode} size={12} />
           <span className="composer-chip-label">{agyModeLabel}</span>
+          {agyMode === 'auto' ? <span className="composer-chip__danger-dot" aria-hidden="true" /> : null}
         </button>
       ) : (
         <button
@@ -373,6 +384,8 @@ export function ComposerMenuChips({
           className={`composer-chip composer-chip--permission${
             permission === 'full' ? ' composer-chip--danger' : ''
           }`}
+          data-permission-level={permission}
+          data-permission-danger={permission === 'full' ? 'true' : undefined}
           title={t('composer.aria.permissions', { value: permissionLabel })}
           aria-label={t('composer.aria.permissions', { value: permissionLabel })}
           aria-haspopup="menu"
@@ -381,8 +394,9 @@ export function ComposerMenuChips({
           disabled={disabled}
           onClick={() => toggleMenu('permission')}
         >
-          <Shield size={12} aria-hidden="true" />
+          <PermissionIcon value={permission} size={12} />
           <span className="composer-chip-label">{permissionLabel}</span>
+          {permission === 'full' ? <span className="composer-chip__danger-dot" aria-hidden="true" /> : null}
         </button>
       )}
     </>
@@ -451,10 +465,15 @@ export function ComposerMenus({
             <button
               type="button"
               key={value || 'default'}
-              className={`composer-menu-item${agyMode === value ? ' is-active' : ''}`}
+              className={`composer-menu-item${agyMode === value ? ' is-active' : ''}${
+                value === 'auto' ? ' composer-menu-item--danger' : ''
+              }`}
               onClick={() => selectAgyMode(value)}
             >
-              <span>{t(label)}</span>
+              <span className="composer-menu-item__head">
+                <AgyModeIcon value={value} size={12} />
+                <span>{t(label)}</span>
+              </span>
               <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}
@@ -470,10 +489,15 @@ export function ComposerMenus({
             <button
               type="button"
               key={value}
-              className={`composer-menu-item${permission === value ? ' is-active' : ''}`}
+              className={`composer-menu-item${permission === value ? ' is-active' : ''}${
+                value === 'full' ? ' composer-menu-item--danger' : ''
+              }`}
               onClick={() => selectPermission(value)}
             >
-              <span>{t(label)}</span>
+              <span className="composer-menu-item__head">
+                <PermissionIcon value={value} size={12} />
+                <span>{t(label)}</span>
+              </span>
               <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}

@@ -14,7 +14,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/uxOverhaulCatalogs';
 
 const COLLAPSED_STORAGE_KEY = 'sovrel.rail.recentCollapsed.v1';
-const DEFAULT_VISIBLE = 6;
+const DEFAULT_VISIBLE = 5;
 
 export interface CollapsibleRecentSectionProps {
   hosts: readonly Host[];
@@ -24,6 +24,7 @@ export interface CollapsibleRecentSectionProps {
   selectedHostId: string | null;
   selectedSessionId: string | null;
   archiveFilter?: 'active' | 'archived' | 'all';
+  storageKey?: string;
   unread: ReadonlySet<string>;
   onSelectSession: (hostId: string, sessionId: string) => void;
   onOpenSessionInNewTab?: (hostId: string, sessionId: string, workspaceKey: string) => void;
@@ -39,9 +40,9 @@ interface RecentEntry {
   linkedCount: number;
 }
 
-function readInitialCollapsed(): boolean {
+function readInitialCollapsed(storageKey: string): boolean {
   try {
-    return desktopBridge.storage.getItem(COLLAPSED_STORAGE_KEY) === '1';
+    return desktopBridge.storage.getItem(storageKey) === '1';
   } catch {
     return false;
   }
@@ -65,12 +66,13 @@ export function CollapsibleRecentSection({
   selectedHostId,
   selectedSessionId,
   archiveFilter = 'active',
+  storageKey = COLLAPSED_STORAGE_KEY,
   unread,
   onSelectSession,
   onOpenSessionInNewTab,
 }: CollapsibleRecentSectionProps) {
   const { t } = useT();
-  const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
+  const [collapsed, setCollapsed] = useState<boolean>(() => readInitialCollapsed(storageKey));
   const [expandedAll, setExpandedAll] = useState(false);
 
   const projectNames = useMemo(
@@ -144,7 +146,7 @@ export function CollapsibleRecentSection({
     setCollapsed((prev) => {
       const next = !prev;
       try {
-        desktopBridge.storage.setItem(COLLAPSED_STORAGE_KEY, next ? '1' : '0');
+        desktopBridge.storage.setItem(storageKey, next ? '1' : '0');
       } catch {
         /* ignore storage errors */
       }
@@ -152,7 +154,7 @@ export function CollapsibleRecentSection({
     });
   };
 
-  const visibleCount = expandedAll ? Math.min(entries.length, 40) : Math.max(DEFAULT_VISIBLE, runningCount);
+  const visibleCount = expandedAll ? Math.min(entries.length, 40) : DEFAULT_VISIBLE;
   const visible = entries.slice(0, visibleCount);
   const remaining = Math.max(0, entries.length - visible.length);
 

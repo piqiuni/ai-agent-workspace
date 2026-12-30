@@ -52,23 +52,39 @@ export function shouldAutoExpandWorkspace(
  */
 export function useRailReveal(input: RailRevealInput): void {
   const lastRevealRef = useRef('');
-  const lastSelectedWorkspaceRef = useRef<string | null>(null);
+  const lastSelectionRef = useRef<string | null>(
+    input.selectedHostId && input.selectedSessionId
+      ? `${input.selectedHostId}:${input.selectedSessionId}`
+      : null,
+  );
+  const lastSelectedWorkspaceRef = useRef<string | null>(input.selectedWorkspaceKey);
 
   useEffect(() => {
     const aside = input.asideRef.current;
     if (!aside || !input.selectedWorkspaceKey) return;
 
-    // Auto-expand only when the active selection changes. Re-running this on
-    // every dependency change made a manual collapse of the selected workspace
-    // spring back open immediately.
-    if (
+    const currentSelectionKey =
+      input.selectedHostId && input.selectedSessionId
+        ? `${input.selectedHostId}:${input.selectedSessionId}`
+        : null;
+    const selectionChanged =
+      Boolean(currentSelectionKey && currentSelectionKey !== lastSelectionRef.current);
+    const workspaceOnlyChanged =
+      !currentSelectionKey &&
       shouldAutoExpandWorkspace(
         lastSelectedWorkspaceRef.current,
         input.selectedWorkspaceKey,
-      )
-    ) {
+      );
+
+    if (selectionChanged) {
+      lastSelectionRef.current = currentSelectionKey;
       lastSelectedWorkspaceRef.current = input.selectedWorkspaceKey;
       input.ensureExpanded(input.selectedWorkspaceKey);
+    } else if (workspaceOnlyChanged) {
+      lastSelectedWorkspaceRef.current = input.selectedWorkspaceKey;
+      input.ensureExpanded(input.selectedWorkspaceKey);
+    } else {
+      return;
     }
     const sessionLoaded =
       input.selectedHostId !== null &&

@@ -268,10 +268,14 @@ test('R4 Item #4: View 2 (WorkspaceOnlyRail & WorkspaceRailCard) displays standa
 
   // Total active session count = 11 (1 bound + 10 standalone), NOT 1 subtask
   assert.match(wsRailHtml, /ws-rail-card__total-count[^>]*aria-label="11 个会话"[^>]*>11</);
-  // Both subtasks AND collapsed standalone toggle render uniformly with "独立对话 · 10" label
-  assert.match(wsRailHtml, /子任务 A/);
-  assert.match(wsRailHtml, /aria-expanded="false" data-ws-standalone-label=[^>]*>.*独立对话 · 10/);
-  assert.doesNotMatch(wsRailHtml, /Standalone Alpha Chat/);
+  // Both subtasks AND collapsed standalone toggle render uniformly with "独立对话 · 10" label (Recent box lives above cards)
+  assert.match(wsRailHtml, /data-testid="rail-recent-collapsible"/);
+  const recentIdx = wsRailHtml.indexOf('data-testid="rail-recent-collapsible"');
+  const recentEnd = wsRailHtml.indexOf('</section>', recentIdx);
+  const wsCardsHtml = recentEnd >= 0 ? wsRailHtml.slice(recentEnd + '</section>'.length) : wsRailHtml;
+  assert.match(wsCardsHtml, /子任务 A/);
+  assert.match(wsCardsHtml, /aria-expanded="false" data-ws-standalone-label=[^>]*>.*独立对话 · 10/);
+  assert.doesNotMatch(wsCardsHtml, /Standalone Alpha Chat/);
   // Separate + (standalone session) and FolderPlus (new subtask) buttons
   assert.match(wsRailHtml, /ws-rail-card__new-task[^>]*aria-label="在 AI创作 下新建子任务"/);
   assert.match(wsRailHtml, /ws-rail-card__new"[^>]*aria-label="在 AI创作 中新建会话"/);

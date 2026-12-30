@@ -27,7 +27,6 @@ import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
 import { ComposerInputHandoff } from '../../components/ComposerInputHandoff';
 import {
-  ComposerEffortChip,
   ComposerModelEffortPopover,
   ComposerModelEffortTrigger,
   type ComposerModelProviderGroup,
@@ -187,17 +186,19 @@ export function QuickWindowComposerBar({
   const containerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (openPopover === 'none') return;
+    if (openPopover === 'none' && !pickers?.hasOpenPicker) return;
     const onPointerDown = (event: Event) => {
       if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
         onOpenPopoverChange('none');
+        pickers?.closePickers();
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [openPopover, onOpenPopoverChange]);
+  }, [openPopover, onOpenPopoverChange, pickers]);
 
   const togglePopover = (kind: Exclude<QuickWindowPopoverKind, 'none'>) => {
+    pickers?.closePickers();
     onOpenPopoverChange(openPopover === kind ? 'none' : kind);
   };
 
@@ -342,13 +343,12 @@ export function QuickWindowComposerBar({
             messageRef.current?.focus();
           }}
         />
+        {pickers ? (
+          <ComposerPickers pickers={pickers} cwd={selectedProject?.cwd ?? null} />
+        ) : null}
       </div>
 
       <QuickWindowAttachmentStrip attachments={attachments} onRemove={onRemoveAttachment} />
-
-      {pickers ? (
-        <ComposerPickers pickers={pickers} cwd={selectedProject?.cwd ?? null} />
-      ) : null}
 
       {pickers ? (
         <ComposerMentionChipBar
@@ -430,13 +430,6 @@ export function QuickWindowComposerBar({
             displayEffort={selectedEffort}
             open={openPopover === 'model'}
             disabled={sending}
-            onToggle={() => togglePopover('model')}
-          />
-          <ComposerEffortChip
-            effort={selectedEffort}
-            open={openPopover === 'model'}
-            disabled={sending}
-            controlsId="composer-menu-model-effort"
             onToggle={() => togglePopover('model')}
           />
           </div>
