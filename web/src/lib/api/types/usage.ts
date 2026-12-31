@@ -547,6 +547,7 @@ export interface UsageOverviewQuery {
   model?: string;
   tzOffsetMinutes?: number;
   tzName?: string;
+  includeQuotas?: boolean;
 }
 
 export interface UsageHostsQuery {

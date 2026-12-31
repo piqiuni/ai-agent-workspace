@@ -26,12 +26,8 @@ import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
 import { UsageSettingsPanel } from './UsageSettingsPanel';
 import {
-  getLocalTimeZoneQuery,
-  hasDirtyUsageHint,
-  maybeAutoSyncUsage,
-  shouldAutoSyncUsage,
-  useActiveAgyEmail,
-  useUsageDirtyAutoSync,
+  emitUsageSynced, getLocalTimeZoneQuery, hasDirtyUsageHint, maybeAutoSyncUsage,
+  shouldAutoSyncUsage, useActiveAgyEmail, useUsageDirtyAutoSync,
 } from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 const RANGES: readonly UsageRange[] = ['today', '7d', '30d', 'all'];
@@ -190,7 +186,7 @@ function UsageAnalyticsViewInner({
     void maybeAutoSyncUsage(
       overview.syncMeta,
       () => { if (active) void loadData(); },
-      { firstOpen: isFirstOpen, force: dirty },
+      { firstOpen: isFirstOpen, bypassCooldown: dirty },
     ).finally(() => { if (active) setAutoSyncing(false); });
     return () => { active = false; };
   }, [autoLoad, loadData, overview?.syncMeta]);
@@ -202,6 +198,7 @@ function UsageAnalyticsViewInner({
     try {
       const result = await api.usageSync(hostId ? { hostIds: [hostId], force: true } : { force: true });
       setSyncResult(result);
+      emitUsageSynced();
       await loadData();
     } catch (cause) {
       const detail = errorMessage(cause, tRef.current('usage.error.sync'));

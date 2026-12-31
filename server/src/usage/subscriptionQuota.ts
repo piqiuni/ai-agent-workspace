@@ -646,7 +646,14 @@ export async function enrichQuotasWithLocalSubscriptionsAsync(
   return buildEnrichedQuotas(params, sniffed);
 }
 
-function buildEnrichedQuotas(
+export {
+  clearLocalQuotaSniffCache,
+  readCachedSniff,
+  readCachedSniffAsync,
+  type SniffCacheEntry,
+};
+
+export function buildEnrichedQuotas(
   params: EnrichQuotasParams,
   sniffed: SniffCacheEntry | null,
 ): { quotas: UsageQuotaItem[]; subscriptionWindows: UsageSubscriptionWindowSummary[] } {

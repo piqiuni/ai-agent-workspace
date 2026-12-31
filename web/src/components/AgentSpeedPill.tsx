@@ -5,28 +5,30 @@ import '../i18n/uxOverhaulCatalogs';
 import { hasAnyActiveOptimisticSend, SEND_ACTIVITY_EVENT } from '../lib/optimisticSend';
 import type { StreamPhase } from '../lib/sse';
 import {
-  publishSharedSpeedSnapshot,
-  subscribeSharedSpeedStream,
+  publishSharedSpeedSnapshot, subscribeSharedSpeedStream,
 } from '../lib/usageSpeedStream';
 import { useT } from '../i18n/store';
 import {
-  formatSpeedTps,
-  loadUsageSpeedPrefs,
-  pickModeTps,
-  saveUsageSpeedPrefs,
-  selectSpeedForPrefs,
-  subscribeUsageSpeedPrefs,
+  formatSpeedTps, loadUsageSpeedPrefs, pickModeTps,
+  saveUsageSpeedPrefs, selectSpeedForPrefs, subscribeUsageSpeedPrefs,
 } from '../lib/usageSpeedPrefs';
 import '../i18n/usageCatalogs';
 import {
-  formatTokensCompact,
-  providerBadgeClass,
-  providerDisplayName,
+  formatTokensCompact, providerBadgeClass, providerDisplayName,
 } from '../views/usage/usageFormat';
 import { AgentSpeedTodayCard } from '../views/usage/AgentSpeedTodayCard';
-import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
+import {
+  getLocalTimeZoneQuery, maybeAutoSyncUsage, scheduleStartupUsageSync,
+  USAGE_DIRTY_EVENT, USAGE_SYNCED_EVENT,
+} from '../views/usage/usageAutoSync';
 
 const IDLE_POLL_MS = 30_000;
+const TODAY_REFRESH_MS = 30_000;
+const TODAY_THROTTLE_MS = 10_000;
+
+export function localUsageDayKey(nowMs: number, tzOffsetMinutes: number): string {
+  return new Date(nowMs + tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
+}
 const SPARK_W = 280;
 const SPARK_H = 32;
 const SPARK_PAD_X = 6;
@@ -174,6 +176,8 @@ export function AgentSpeedPill({
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
   const [todayOverview, setTodayOverview] = useState<UsageOverviewResponse | null>(null);
   const todayFetchedAtRef = useRef(0);
+  const todayDayRef = useRef('');
+  const prevConcurrencyRef = useRef(initialSpeed?.activeConcurrency ?? 0);
   const [sendingActive, setSendingActive] = useState(false);
   const [open, setOpen] = useState(initialOpen);
   const [prefs, setPrefs] = useState(() => loadUsageSpeedPrefs());
@@ -206,26 +210,39 @@ export function AgentSpeedPill({
 
   const fetchTodayUsage = useCallback(async (force = false) => {
     const now = Date.now();
-    if (!force && now - todayFetchedAtRef.current < 60_000) return;
+    const tz = getLocalTimeZoneQuery();
+    const dayKey = localUsageDayKey(now, tz.tzOffsetMinutes);
+    const dayChanged = todayDayRef.current !== '' && todayDayRef.current !== dayKey;
+    if (!force && !dayChanged && now - todayFetchedAtRef.current < TODAY_THROTTLE_MS) return;
     todayFetchedAtRef.current = now;
+    todayDayRef.current = dayKey;
     try {
-      const tzOffsetMinutes = -new Date().getTimezoneOffset();
-      const res = await api.usageOverview({ range: 'today', tzOffsetMinutes });
+      const res = await api.usageOverview({ range: 'today', includeQuotas: false, ...tz });
       if (res?.totals) setTodayOverview(res);
+      if (typeof document !== 'undefined' && !document.hidden && res?.syncMeta?.stale) {
+        void maybeAutoSyncUsage(res.syncMeta);
+      }
     } catch {
       /* silent fallback when unauthenticated or offline */
     }
   }, []);
 
+  const applySpeedSnapshot = useCallback((next: UsageSpeedSnapshot) => {
+    const prevConcurrency = prevConcurrencyRef.current;
+    prevConcurrencyRef.current = next.activeConcurrency;
+    setSpeed(next);
+    if (prevConcurrency > 0 && next.activeConcurrency === 0) void fetchTodayUsage(true);
+  }, [fetchTodayUsage]);
+
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
       const next = await api.usageSpeed(signal ? { signal } : undefined);
-      setSpeed(next);
+      applySpeedSnapshot(next);
       publishSharedSpeedSnapshot(next);
     } catch {
       /* silent fallback when unauthenticated or offline */
     }
-  }, []);
+  }, [applySpeedSnapshot]);
 
   const pillVisible = prefs.enabled && prefs.position !== 'hidden' && prefs.position !== 'usage';
 
@@ -234,18 +251,19 @@ export function AgentSpeedPill({
     const cancelStartup = scheduleStartupUsageSync();
     let cancelled = false;
     let timer: number | null = null;
+    let todayTimer: number | null = null;
     let controller: AbortController | null = null;
     let unsubscribeStream: (() => void) | null = null;
     let streamPhase: StreamPhase = 'stopped';
 
     const shouldHoldStream = () => !cancelled && !document.hidden;
 
-    const stopPoll = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
+    const stopTodayTimer = () => { if (todayTimer !== null) { window.clearInterval(todayTimer); todayTimer = null; } };
+    const startTodayTimer = () => {
+      if (todayTimer !== null || !shouldHoldStream()) return;
+      todayTimer = window.setInterval(() => { if (!cancelled && !document.hidden) void fetchTodayUsage(false); }, TODAY_REFRESH_MS);
     };
+    const stopPoll = () => { if (timer !== null) { window.clearTimeout(timer); timer = null; } };
 
     const schedule = () => {
       stopPoll();
@@ -272,7 +290,7 @@ export function AgentSpeedPill({
       unsubscribeStream = subscribeSharedSpeedStream({
         onSnapshot: (next) => {
           if (cancelled) return;
-          setSpeed(next);
+          applySpeedSnapshot(next);
           if (next.activeConcurrency > 0) setSendingActive(hasAnyActiveOptimisticSend());
         },
         onPhase: (phase) => {
@@ -301,31 +319,44 @@ export function AgentSpeedPill({
       void run();
     };
 
+    const onUsageUpdated = () => {
+      if (cancelled) return;
+      void fetchTodayUsage(true);
+    };
+
     const onFocus = () => {
       if (document.hidden) return;
       connectStream();
+      startTodayTimer();
       // Always fetch fresh snapshot immediately on focus so active thinking/streaming
       // sessions never lag behind stale UI state.
       void run();
+      void fetchTodayUsage(false);
     };
 
     const onVisibility = () => {
       if (document.hidden) {
         disconnectStream();
         stopPoll();
+        stopTodayTimer();
         return;
       }
       connectStream();
+      startTodayTimer();
       void run();
+      void fetchTodayUsage(false);
     };
 
     setSendingActive(hasAnyActiveOptimisticSend());
     if (shouldHoldStream()) {
       connectStream();
+      startTodayTimer();
       void run();
       void fetchTodayUsage(true);
     }
     window.addEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
+    window.addEventListener(USAGE_DIRTY_EVENT, onUsageUpdated);
+    window.addEventListener(USAGE_SYNCED_EVENT, onUsageUpdated);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -333,12 +364,15 @@ export function AgentSpeedPill({
       cancelStartup();
       disconnectStream();
       stopPoll();
+      stopTodayTimer();
       controller?.abort();
       window.removeEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
+      window.removeEventListener(USAGE_DIRTY_EVENT, onUsageUpdated);
+      window.removeEventListener(USAGE_SYNCED_EVENT, onUsageUpdated);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [autoLoad, fetchSpeed, pillVisible, prefs.refreshSec]);
+  }, [applySpeedSnapshot, autoLoad, fetchSpeed, fetchTodayUsage, pillVisible, prefs.refreshSec]);
 
   useEffect(() => {
     if (!open || !autoLoad) return;
@@ -358,7 +392,7 @@ export function AgentSpeedPill({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [autoLoad, fetchSpeed, open]);
+  }, [autoLoad, fetchSpeed, fetchTodayUsage, open]);
 
   const view = selectSpeedForPrefs(speed, prefs);
   const concurrency = Math.max(view.concurrency, sendingActive ? 1 : 0);
