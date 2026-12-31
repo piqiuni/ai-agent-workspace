@@ -9,6 +9,7 @@ import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
 import { resolveWorkspaceKeyForSession } from '../../lib/workspaceTabs';
 import { AgentProviderBadge, type AgentBadgeProviderId } from '../AgentProviderBadge';
+import { SessionPinBadge, SessionTagPills } from '../SessionMarks';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import { useT } from '../../i18n/store';
 import '../../i18n/uxOverhaulCatalogs';
@@ -111,6 +112,9 @@ export function CollapsibleRecentSection({
     const deduped: RecentEntry[] = [];
     raw.sort((a, b) => {
       if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+      const aPin = a.session.pinned === true;
+      const bPin = b.session.pinned === true;
+      if (aPin !== bPin) return aPin ? -1 : 1;
       return (b.session.updatedAt ?? 0) - (a.session.updatedAt ?? 0);
     });
     for (const entry of raw) {
@@ -227,6 +231,7 @@ export function CollapsibleRecentSection({
                       role="img"
                     />
                   ) : null}
+                  <SessionPinBadge pinned={session.pinned} compact />
                   <span className="paseo-session-row__title">{title}</span>
                   {session.archived ? (
                     <span className="recent-archived-pill" title={t('rail.filter.archivedBadge')}>
@@ -262,6 +267,7 @@ export function CollapsibleRecentSection({
                     <span className="paseo-session-row__time">{formatRelative(session.updatedAt)}</span>
                   </span>
                 </span>
+                <SessionTagPills tags={session.tags} maxVisible={2} compact />
               </button>
             );
           })}

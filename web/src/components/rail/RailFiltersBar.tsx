@@ -12,12 +12,14 @@ export interface RailFiltersBarProps {
   statusFilter: SessionStatus | 'all';
   projectFilter: string;
   archiveFilter: ArchiveFilterMode;
+  markedOnly?: boolean;
   onCloseFilters: () => void;
   onHostFilter: (value: string) => void;
   onProviderFilter: (value: ProviderId | 'all') => void;
   onStatusFilter: (value: SessionStatus | 'all') => void;
   onProjectFilter: (value: string) => void;
   onArchiveFilter: (value: ArchiveFilterMode) => void;
+  onToggleMarkedOnly?: (next: boolean) => void;
 }
 
 export function RailFiltersBar({
@@ -30,12 +32,14 @@ export function RailFiltersBar({
   statusFilter,
   projectFilter,
   archiveFilter,
+  markedOnly = false,
   onCloseFilters,
   onHostFilter,
   onProviderFilter,
   onStatusFilter,
   onProjectFilter,
   onArchiveFilter,
+  onToggleMarkedOnly,
 }: RailFiltersBarProps) {
   const { t } = useT();
   return (
@@ -114,6 +118,17 @@ export function RailFiltersBar({
             <option value="archived">{t('rail.filter.archiveArchived')}</option>
             <option value="all">{t('rail.filter.archiveAll')}</option>
           </select>
+          {onToggleMarkedOnly ? (
+            <button
+              type="button"
+              className={`rail-filter-chip${markedOnly ? ' is-active' : ''}`}
+              data-testid="rail-marked-filter"
+              aria-pressed={markedOnly}
+              onClick={() => onToggleMarkedOnly(!markedOnly)}
+            >
+              {t('session.marks.filterMarked')}
+            </button>
+          ) : null}
           {filterCount > 0 ? (
             <button
               type="button"
@@ -124,6 +139,7 @@ export function RailFiltersBar({
                 onStatusFilter('all');
                 onProjectFilter('all');
                 onArchiveFilter('active');
+                onToggleMarkedOnly?.(false);
               }}
             >
               {t('rail.filter.clearAll')}

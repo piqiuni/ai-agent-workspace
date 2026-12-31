@@ -5,6 +5,7 @@ export interface ParsedConversationStatePatch {
   lastReadAt?: number;
   customTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
 }
 
@@ -63,6 +64,14 @@ export function parseConversationStatePatch(
       return { ok: false, error: "markedUnread must be a boolean" };
     }
     patch.markedUnread = body.markedUnread;
+    hasAny = true;
+  }
+
+  if (body.pinned !== undefined) {
+    if (typeof body.pinned !== "boolean") {
+      return { ok: false, error: "pinned must be a boolean" };
+    }
+    patch.pinned = body.pinned;
     hasAny = true;
   }
 
@@ -129,6 +138,7 @@ export function resolveConversationMetadata(
   title: string;
   customTitle: string | null;
   markedUnread: boolean;
+  pinned: boolean;
   tags: string[];
   unread: boolean;
   ephemeral: boolean;
@@ -137,12 +147,14 @@ export function resolveConversationMetadata(
 } {
   const customTitle = saved?.customTitle ?? null;
   const markedUnread = saved?.markedUnread ?? false;
+  const pinned = saved?.pinned ?? false;
   const tags = saved?.tags ?? [];
   const unread = markedUnread || (updatedAt !== null && updatedAt > (saved?.lastReadAt ?? 0));
   return {
     title: customTitle || rawTitle,
     customTitle,
     markedUnread,
+    pinned,
     tags,
     unread,
     ephemeral: saved?.ephemeral ?? false,

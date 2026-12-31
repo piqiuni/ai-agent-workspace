@@ -23,7 +23,8 @@ import type { SessionIndexHostWarning } from '../../lib/sessionIndexWarnings';
 import { IconButton } from '../ui';
 import { HostStatusDot } from '../HostStatusDot';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
-import { AgentProviderBadge, resolveAgentProvider, tagToneIndex, type AgentBadgeProviderId } from '../AgentProviderBadge';
+import { AgentProviderBadge, resolveAgentProvider, type AgentBadgeProviderId } from '../AgentProviderBadge';
+import { SessionPinBadge, SessionTagPills, sortSessionsPinnedFirst } from '../SessionMarks';
 import { useT } from '../../i18n/store';
 import { localizedWorkspaceError } from '../../lib/workspaceVerification';
 import {
@@ -181,9 +182,10 @@ function WorkspaceSessionsList({
     );
   }
 
+  const orderedSessions = sortSessionsPinnedFirst(sessions);
   const effectiveLimit = visibleLimit;
-  const shown = sessions.slice(0, effectiveLimit);
-  const remaining = Math.max(0, sessions.length - shown.length);
+  const shown = orderedSessions.slice(0, effectiveLimit);
+  const remaining = Math.max(0, orderedSessions.length - shown.length);
 
   return (
     <div
@@ -215,8 +217,6 @@ function WorkspaceSessionsList({
         const isUnread =
           session.markedUnread === true || (unread.has(key) && !isSelected);
         const tags = session.tags ?? [];
-        const visibleTags = tags.slice(0, 2);
-        const hiddenTagCount = Math.max(0, tags.length - visibleTags.length);
         const openInNewTab = () => {
           if (onOpenSessionInNewTab) {
             onOpenSessionInNewTab(node.hostId, session.id, node.workspaceKey);
@@ -276,6 +276,7 @@ function WorkspaceSessionsList({
                   role="img"
                 />
               ) : null}
+              <SessionPinBadge pinned={session.pinned} compact />
               <span className="paseo-session-row__title">{title}</span>
               {isUnread ? (
                 <span
@@ -333,24 +334,7 @@ function WorkspaceSessionsList({
                 {formatRelative(session.updatedAt)}
               </span>
             </span>
-            {visibleTags.length > 0 ? (
-              <span className="session-tags" aria-label={tags.join(', ')}>
-                {visibleTags.map((tag) => (
-                  <span
-                    key={tag}
-                    className={`session-tag session-tag--tone-${tagToneIndex(tag)}`}
-                    title={tag}
-                  >
-                    {tag}
-                  </span>
-                ))}
-                {hiddenTagCount > 0 ? (
-                  <span className="session-tag session-tag--more">
-                    +{hiddenTagCount}
-                  </span>
-                ) : null}
-              </span>
-            ) : null}
+            <SessionTagPills tags={tags} maxVisible={2} />
           </button>
         );
       })}

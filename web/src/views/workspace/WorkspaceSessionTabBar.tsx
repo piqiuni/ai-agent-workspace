@@ -30,6 +30,7 @@ import {
   AgentProviderBadge,
   resolveAgentProvider,
 } from '../../components/AgentProviderBadge';
+import { SessionPinBadge, SessionTagPills } from '../../components/SessionMarks';
 import {
   filterGhostWorkspaceTabs,
   type WorkspaceTabItem,
@@ -681,7 +682,9 @@ export function WorkspaceSessionTabBar({
                   ) : (
                     <KindGlyph kind={item.kind} />
                   )}
+                  <SessionPinBadge pinned={item.session?.pinned} compact />
                   <span className="workspace-tab__title">{displayTitle}</span>
+                  <SessionTagPills tags={item.session?.tags} maxVisible={1} compact className="workspace-tab__tags" />
                   {liveSwarmCount(item.swarmActiveCount ?? 0, item.session?.status) > 0 ? (
                     <span
                       className="workspace-tab__swarm"

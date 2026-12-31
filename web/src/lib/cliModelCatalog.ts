@@ -307,8 +307,21 @@ export const BUILT_IN_CLI_MODELS: Record<ProviderId, readonly ModelInfo[]> = {
   ],
 };
 
+const PLACEHOLDER_DISPLAY_MODEL_RE = /^<[^>]+>$/;
+
+/**
+ * Strip CLI-internal placeholder model strings such as `<synthetic>` so the
+ * composer falls back to a concrete/default model label.
+ */
+export function sanitizeDisplayModelName(value: string | null | undefined): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || PLACEHOLDER_DISPLAY_MODEL_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
 function cleanModelId(value: string | null | undefined): string {
-  return typeof value === 'string' ? value.trim() : '';
+  return sanitizeDisplayModelName(value);
 }
 
 function findModelEntry(models: readonly ModelInfo[], candidate: string): ModelInfo | null {

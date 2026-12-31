@@ -574,7 +574,7 @@ export function ConsoleView({
     onChangeDraft: draft.setDraftSession, onDraftSessionCreated: draft.handleDraftCreated,
     onOpenHostTerminal: (host: Host) => { draft.clearDraftSession(); openHostTerminal(host); },
     onForkConversation: handleForkCurrentSession,
-    onTriggerBtw: btw.trigger,
+    onTriggerBtw: btw.trigger, onToggleSessionPin: sessionMeta.handlers.onTogglePin, onManageSessionTags: sessionMeta.handlers.onManageTags,
     notificationTarget,
     onSessionRechecked: (hostId: string, refreshed: NonNullable<typeof session>) => {
       setSession((current) => (current?.id === refreshed.id ? { ...current, ...refreshed } : current));

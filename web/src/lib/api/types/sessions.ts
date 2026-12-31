@@ -82,6 +82,7 @@ export interface SessionSummary {
   customTitle?: string | null;
   originalTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
   archived?: boolean;
   /**
@@ -252,6 +253,7 @@ export interface SessionStateInput {
   customTitle?: string | null;
   originalTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
 }
 

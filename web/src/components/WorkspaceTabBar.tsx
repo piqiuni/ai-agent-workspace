@@ -28,6 +28,7 @@ import { isDraftTabId } from '../lib/draftSession';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
+import { SessionPinBadge, SessionTagPills } from './SessionMarks';
 import { useRevealWorkspaceTab } from './useRevealWorkspaceTab';
 import { WorkspaceTabOverflowMenu, useTabStripOverflow } from './WorkspaceTabOverflow';
 
@@ -471,7 +472,9 @@ export function WorkspaceTabBar({
                   }}
                 >
                   <TabGlyph item={item} />
+                  <SessionPinBadge pinned={item.session?.pinned} compact />
                   <span className="workspace-tab__title">{item.title}</span>
+                  <SessionTagPills tags={item.session?.tags} maxVisible={1} compact className="workspace-tab__tags" />
                   {liveSwarmBadgeCount(item) > 0 ? (
                     <span
                       className="workspace-tab__swarm"

@@ -15,6 +15,7 @@ import {
   MAX_SCAN_ENTRIES,
   MAX_SESSIONS,
   projectsPath,
+  sanitizeObservedModelName,
   TAIL_BYTES,
   textOf,
   timestampOf,
@@ -60,8 +61,9 @@ export function parseClaudeSessionTail(
     const message = entry.message && typeof entry.message === "object"
       ? (entry.message as Record<string, unknown>)
       : null;
-    if (typeof message?.model === "string" && message.model.trim()) {
-      model = message.model.trim();
+    const observedModel = sanitizeObservedModelName(message?.model);
+    if (observedModel) {
+      model = observedModel;
     }
     const role = String(message?.role ?? entry.type ?? "").toLowerCase();
     if (role !== "user") continue;

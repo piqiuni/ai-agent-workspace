@@ -1,6 +1,6 @@
 import type { SessionUsage } from "../sessions.js";
 import type { UsageModelUsageSlice } from "../usage/types.js";
-import { clipped, textOf, timestampOf } from "./shared.js";
+import { clipped, sanitizeObservedModelName, textOf, timestampOf } from "./shared.js";
 
 export interface ClaudeSessionUsageSummary {
   usage: SessionUsage | null;
@@ -142,7 +142,7 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
 
     if (role !== "assistant") continue;
 
-    const entryModel = nonEmptyString(message?.model ?? entry.model);
+    const entryModel = sanitizeObservedModelName(message?.model ?? entry.model);
     if (entryModel) model = entryModel;
 
     const rawUsage = recordOf(message?.usage ?? entry.usage);

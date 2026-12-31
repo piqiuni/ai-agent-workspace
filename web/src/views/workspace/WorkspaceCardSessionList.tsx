@@ -7,6 +7,7 @@ import { formatRelative } from '../../lib/format';
 import { sanitizeSessionDisplayTitle } from '../../lib/sessionTitle';
 import { isSessionRowActive } from '../../lib/workspaceTabsReconcile';
 import { AgentProviderBadge } from '../../components/AgentProviderBadge';
+import { SessionPinBadge, SessionTagPills, sortSessionsPinnedFirst } from '../../components/SessionMarks';
 import { useT } from '../../i18n/store';
 import '../../i18n/uxOverhaulCatalogs';
 
@@ -43,9 +44,9 @@ export function WorkspaceCardSessionList({
   if (sessions.length === 0) return null;
 
   const activeHostId = selectedHostId === undefined ? ws.hostId : selectedHostId;
-  const sorted = sessions
-    .slice()
-    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+  const sorted = sortSessionsPinnedFirst(
+    sessions.slice().sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0)),
+  );
   const activeIdx = sorted.findIndex((session) =>
     isSessionRowActive(session.hostId ?? ws.hostId, session, activeHostId, selectedSessionId),
   );
@@ -125,9 +126,11 @@ export function WorkspaceCardSessionList({
             onClick={() => onSelectSession?.(ws, session)}
           >
             <span className={`ws-card-session-row__dot${statusClass}`} aria-hidden="true" />
+            <SessionPinBadge pinned={session.pinned} compact />
             <span className="ws-card-session-row__title">{title}</span>
             <AgentProviderBadge session={session} compact />
             {when ? <span className="ws-card-session-row__time">{when}</span> : null}
+            <SessionTagPills tags={session.tags} maxVisible={2} compact className="ws-card-session-row__tags" />
           </button>
         );
       }) : null}

@@ -117,6 +117,13 @@ function copyProductionDependencies() {
   }
 }
 
+const SKIPPED_BUNDLE_EXTENSIONS = new Set([".pdb", ".map"]);
+
+export function shouldSkipBundledFile(fileName) {
+  const ext = path.extname(String(fileName ?? "")).toLowerCase();
+  return SKIPPED_BUNDLE_EXTENSIONS.has(ext);
+}
+
 function copyDirectory(source, destination) {
   if (!fs.existsSync(source)) {
     throw new Error(`Build output is missing: ${source}`);
@@ -128,6 +135,7 @@ function copyDirectory(source, destination) {
     if (entry.isDirectory()) {
       copyDirectory(from, to);
     } else if (entry.isFile()) {
+      if (shouldSkipBundledFile(entry.name)) continue;
       fs.copyFileSync(from, to);
     }
   }

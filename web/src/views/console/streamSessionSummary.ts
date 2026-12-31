@@ -86,6 +86,7 @@ export function mergeStreamSessionSummary(
     paseoProvider:
       incoming.paseoProvider !== undefined ? incoming.paseoProvider : current.paseoProvider,
     tags: incoming.tags !== undefined ? incoming.tags : current.tags,
+    pinned: incoming.pinned !== undefined ? incoming.pinned : current.pinned,
     markedUnread:
       incoming.markedUnread !== undefined ? incoming.markedUnread : current.markedUnread,
     externalBusy:

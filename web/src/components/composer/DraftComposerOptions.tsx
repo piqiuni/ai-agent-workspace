@@ -27,6 +27,11 @@ import {
   type ComposerModelProviderGroup,
 } from '../ComposerModelEffortPopover';
 import { AGY_MODE_ITEMS, AgyModeIcon, PERMISSION_ITEMS, PermissionIcon } from './ComposerMenus';
+import {
+  buildHostProviderAuthMap,
+  resolveCliModelPickerStatus,
+  useProviderAuthMatrix,
+} from '../../lib/useProviderAuthMatrix';
 import { useT, type Translator } from '../../i18n/store';
 
 function reasonLabel(
@@ -106,13 +111,24 @@ export function DraftComposerOptions({
       })),
     [capabilities, claudeResumeMode, host],
   );
-  const groups: ComposerModelProviderGroup[] = selections.map(({ provider, selection }) => ({
-    provider,
-    label: CLI_PROVIDER_LABELS[provider],
-    enabled: selection.selectable,
-    reason: selection.selectable ? null : reasonLabel(selection.reason, t),
-    models: selection.selectable ? modelsForProvider(provider, hostModels, modelsByProvider) : [],
-  }));
+  const { matrix: authMatrix, refreshingKey: authRefreshingKey, refreshProvider } =
+    useProviderAuthMatrix(Boolean(host?.id));
+  const hostAuthMap = useMemo(
+    () => buildHostProviderAuthMap(authMatrix, host?.id),
+    [authMatrix, host?.id],
+  );
+  const groups: ComposerModelProviderGroup[] = selections.map(({ provider, selection }) => {
+    const cap = capabilities.find((c) => c.provider === provider) ?? null;
+    return {
+      provider,
+      label: CLI_PROVIDER_LABELS[provider],
+      enabled: selection.selectable,
+      reason: selection.selectable ? null : reasonLabel(selection.reason, t),
+      authStatus: resolveCliModelPickerStatus(provider, hostAuthMap?.[provider], cap),
+      models: selection.selectable ? modelsForProvider(provider, hostModels, modelsByProvider) : [],
+    };
+  });
+  const activeCliStatus = groups.find((g) => g.provider === draft.provider)?.authStatus ?? null;
   const providerModels = useMemo(
     () => modelsForProvider(draft.provider, hostModels, modelsByProvider),
     [draft.provider, hostModels, modelsByProvider],
@@ -153,6 +169,7 @@ export function DraftComposerOptions({
         provider={draft.provider}
         displayModel={displayModel}
         displayEffort={draft.effort}
+        cliStatus={activeCliStatus}
         open={open === 'modelEffort'}
         disabled={!host || disabled}
         onToggle={() => setOpen(open === 'modelEffort' ? null : 'modelEffort')}
@@ -302,6 +319,8 @@ export function DraftComposerOptions({
         onResetModel={() => onChangeDraft({ ...draft, model: '', effort: '' })}
         onChangeEffort={(value) => onChangeDraft({ ...draft, effort: value })}
         onResetEffort={() => onChangeDraft({ ...draft, effort: '' })}
+        onRefreshCliStatus={host?.id ? (p) => { void refreshProvider(host.id, p); } : undefined}
+        refreshingCliStatus={Boolean(host?.id && authRefreshingKey?.startsWith(`${host.id}:`))}
         onClose={() => setOpen(null)}
       />
     </div>

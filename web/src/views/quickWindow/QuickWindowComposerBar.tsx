@@ -22,6 +22,11 @@ import {
   resolveConcreteModel,
 } from '../../lib/cliModelCatalog';
 import { providerSelection } from '../../lib/providerSelection';
+import {
+  buildHostProviderAuthMap,
+  resolveCliModelPickerStatus,
+  useProviderAuthMatrix,
+} from '../../lib/useProviderAuthMatrix';
 import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
 import '../../i18n/quickWindowCatalogs';
@@ -229,21 +234,32 @@ export function QuickWindowComposerBar({
     () => hosts.find((h) => h.id === targetHostId) ?? null,
     [hosts, targetHostId],
   );
+  const { matrix: authMatrix, refreshingKey: authRefreshingKey, refreshProvider } =
+    useProviderAuthMatrix(Boolean(targetHostId));
+  const hostAuthMap = useMemo(
+    () => buildHostProviderAuthMap(authMatrix, targetHostId),
+    [authMatrix, targetHostId],
+  );
   const providerGroups = useMemo<ComposerModelProviderGroup[]>(
     () =>
       CLI_PROVIDER_ORDER.map((id) => {
         const selection = providerSelection(targetHost, id, capabilities);
+        const cap = capabilities.find((c) => c.provider === id) ?? null;
         const disabledForHost = targetHost ? !selection.selectable : false;
         return {
           provider: id,
           label: CLI_PROVIDER_LABELS[id],
           enabled: !disabledForHost,
           reason: disabledForHost ? t('quickWindow.picker.providerDisabled') : null,
+          authStatus: resolveCliModelPickerStatus(id, hostAuthMap?.[id], cap),
           models: modelsForProvider(id, hostModels ?? (id === 'codex' ? models : []), modelsByProvider),
         };
       }),
-    [targetHost, capabilities, hostModels, modelsByProvider, models, t],
+    [targetHost, capabilities, hostAuthMap, hostModels, modelsByProvider, models, t],
   );
+  const activeCliStatus =
+    providerGroups.find((g) => g.provider === (effectiveProvider ?? activeProviderForCatalog))
+      ?.authStatus ?? null;
   const resolvedModel = useMemo(
     () =>
       resolveConcreteModel({
@@ -321,6 +337,8 @@ export function QuickWindowComposerBar({
           onResetModel={onResetModel}
           onChangeEffort={onChangeEffort}
           onResetEffort={onResetEffort}
+          onRefreshCliStatus={targetHostId ? (p) => { void refreshProvider(targetHostId, p); } : undefined}
+          refreshingCliStatus={Boolean(targetHostId && authRefreshingKey?.startsWith(`${targetHostId}:`))}
           onClose={() => onOpenPopoverChange('none')}
         />
         <InputReusePopover
@@ -428,6 +446,7 @@ export function QuickWindowComposerBar({
             provider={effectiveProvider ?? activeProviderForCatalog}
             displayModel={displayModel}
             displayEffort={selectedEffort}
+            cliStatus={activeCliStatus}
             open={openPopover === 'model'}
             disabled={sending}
             onToggle={() => togglePopover('model')}

@@ -38,6 +38,11 @@ export interface SessionContextMenuHandlers {
     session: SessionSummary,
     nextUnread: boolean,
   ) => void;
+  onTogglePin?: (
+    hostId: string,
+    session: SessionSummary,
+    nextPinned: boolean,
+  ) => void;
   onManageTags?: (hostId: string, session: SessionSummary) => void;
   onForkSession?: (hostId: string, session: SessionSummary) => void;
   onToggleArchive?: (
@@ -53,6 +58,7 @@ export type SessionKeyboardAction =
   | 'copy-link'
   | 'rename'
   | 'toggle-unread'
+  | 'toggle-pin'
   | 'manage-tags'
   | 'fork'
   | 'toggle-archive';
@@ -159,6 +165,16 @@ export function buildSessionContextMenuItems({
       shortcut: getEffectiveShortcutCombo('toggle-unread', custom),
       icon: isUnread ? 'mail-open' : 'mail-unread',
       onSelect: () => handlers.onToggleUnread?.(hostId, session, !isUnread),
+    });
+  }
+
+  if (handlers.onTogglePin) {
+    const pinned = session.pinned === true;
+    items.push({
+      id: 'session-toggle-pin',
+      label: pinned ? t('session.marks.unpin') : t('session.marks.pin'),
+      icon: pinned ? 'pin-off' : 'pin',
+      onSelect: () => handlers.onTogglePin?.(hostId, session, !pinned),
     });
   }
 
@@ -295,6 +311,10 @@ export function dispatchSessionKeyboardAction(
     case 'toggle-unread':
       if (!handlers.onToggleUnread) return false;
       handlers.onToggleUnread(hostId, session, !isUnread);
+      return true;
+    case 'toggle-pin':
+      if (!handlers.onTogglePin) return false;
+      handlers.onTogglePin(hostId, session, session.pinned !== true);
       return true;
     case 'manage-tags':
       if (!handlers.onManageTags) return false;

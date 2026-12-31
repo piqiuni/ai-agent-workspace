@@ -1,0 +1,281 @@
+/* v0.1.93 UX polish: vivid session tags & pin marks in left rail and top bar,
+   stacked Today Usage breakdown with USD cost, and CLI auth status indicators
+   in model pickers. Semantic tokens only (zero literal colors, zero backdrop-filter). */
+
+/* 1. Vivid session pin badge & colored tags across rail, Recent, cards, and tabs */
+.session-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn);
+}
+
+.session-pin-badge.is-compact {
+  width: 15px;
+  height: 15px;
+}
+
+.session-tags--vivid {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.session-tags--vivid.is-compact {
+  flex-wrap: nowrap;
+  gap: 3px;
+}
+
+.session-tag.session-tag--vivid {
+  font-weight: var(--fw-ui-strong);
+  border-width: 1px;
+  border-style: solid;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  line-height: 1.3;
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tag.session-tag--vivid.is-compact {
+  font-size: var(--fs-2xs);
+  padding: 0 5px;
+  max-width: 72px;
+}
+
+.workspace-tab .workspace-tab__tags {
+  flex: none;
+  margin-left: 2px;
+}
+
+.ws-card-session-row__tags {
+  margin-left: 4px;
+  flex: none;
+}
+
+.recent-conv-row .session-tags--vivid {
+  margin-top: 3px;
+}
+
+/* Top meta strip inside active conversation */
+.session-top-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+.session-top-meta-strip__tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.session-top-meta-strip__tag-icon {
+  color: var(--muted);
+  flex: none;
+}
+
+.session-top-meta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-ui-strong);
+  cursor: pointer;
+}
+
+.session-top-meta-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.session-top-meta-btn.is-pinned {
+  border-color: var(--warn-border-strong);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.rail-filter-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+.rail-filter-chip.is-active {
+  border-color: var(--warn-border-strong);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-weight: var(--fw-ui-strong);
+}
+
+/* 2. Stacked Today Usage breakdowns with USD cost */
+.agent-speed-today-breakdowns.agent-speed-today-breakdowns--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.agent-speed-today-row__cost {
+  color: var(--warn-text);
+  font-weight: var(--fw-ui-strong);
+}
+
+/* 3. CLI auth / availability status inside model selectors */
+.composer-chip-cli-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-ui-strong);
+  white-space: nowrap;
+  flex: none;
+}
+
+.composer-chip-cli-warn.is-warn {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.composer-chip-cli-warn.is-error {
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-track .composer-chip--model-effort.is-cli-warn,
+.quick-compose .composer-chip--model-effort.is-cli-warn {
+  border-color: var(--warn-border);
+}
+
+.composer-track .composer-chip--model-effort.is-cli-error,
+.quick-compose .composer-chip--model-effort.is-cli-error {
+  border-color: var(--danger-border);
+}
+
+.composer-model-effort__cli-status {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-ui-strong);
+  white-space: nowrap;
+  flex: none;
+}
+
+.composer-model-effort__cli-status.is-warn {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.composer-model-effort__cli-status.is-error {
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-cli-status-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-size: var(--fs-xs);
+}
+
+.composer-cli-status-banner.is-error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-cli-status-banner__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.composer-cli-status-banner__main > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.composer-cli-status-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.composer-cli-status-banner__cmd {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-2xs);
+}
+
+.composer-cli-status-banner__refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.composer-cli-status-banner__refresh:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.composer-cli-status-banner__refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
