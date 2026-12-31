@@ -38,6 +38,7 @@ import {
   saveUsageSettingsAndRecalculate,
 } from "../usage/store.js";
 import {
+  onUsageLedgerChanged,
   settlePendingUsageNotifications,
   syncUsageForUser,
   type UsageSyncDeps,
@@ -160,6 +161,9 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     staleTtlMs: 60_000,
     now: clock,
   });
+  onUsageLedgerChanged((userId) => {
+    usageReadCache.invalidatePrefix(`${userId}:`);
+  });
 
   router.get("/speed", requireUser, (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
@@ -237,11 +241,12 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const provider = parseOptionalProvider(req.query.provider);
       const model = parseOptionalFilterText(req.query.model);
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
+      const includeQuotas = req.query.includeQuotas !== "0" && req.query.includeQuotas !== "false";
       const bypass = req.query.fresh === "1" || req.query.fresh === "true";
-      const key = `${user.id}:overview:${range}:${hostId ?? ""}:${provider ?? ""}:${model ?? ""}:${timezone.offsetMinutes}:${timezone.tzName ?? ""}`;
+      const key = `${user.id}:overview:${range}:${hostId ?? ""}:${provider ?? ""}:${model ?? ""}:${timezone.offsetMinutes}:${timezone.tzName ?? ""}:${includeQuotas ? 1 : 0}`;
       const overview = await usageReadCache.read(
         key,
-        () => buildUsageOverviewAsync(user.id, { range, hostId, provider, model, timezone }, clock()),
+        () => buildUsageOverviewAsync(user.id, { range, hostId, provider, model, timezone, includeQuotas }, clock()),
         { bypass },
       );
       res.json(overview);

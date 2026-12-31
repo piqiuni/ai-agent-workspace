@@ -56,6 +56,24 @@ export interface UsageSyncDeps {
 const inFlightByUser = new Map<string, SharedAbortableTask<UsageSyncResponse>>();
 const dirtyUsers = new Set<string>();
 const pendingNotifications = new Map<string, Set<Promise<void>>>();
+const ledgerChangedListeners = new Set<(userId: string) => void>();
+
+export function onUsageLedgerChanged(listener: (userId: string) => void): () => void {
+  ledgerChangedListeners.add(listener);
+  return () => {
+    ledgerChangedListeners.delete(listener);
+  };
+}
+
+function emitUsageLedgerChanged(userId: string): void {
+  for (const listener of ledgerChangedListeners) {
+    try {
+      listener(userId);
+    } catch {
+      /* cache invalidation listeners must never break usage sync */
+    }
+  }
+}
 
 export function hasPendingDirtyUsage(userId: string): boolean {
   return dirtyUsers.has(userId);
@@ -92,6 +110,7 @@ export function notifySessionUsageChanged(input: {
       upsertUsageLedgerAndQuotas(input.userId, [detail.upsert], quotas, now);
       repriceUnpricedLedgerForUser(input.userId, now);
       dirtyUsers.delete(input.userId);
+      emitUsageLedgerChanged(input.userId);
     } catch {
       /* best-effort immediate upsert; sync fallback covers retry */
     }
@@ -402,10 +421,12 @@ export async function syncUsageForUser(
   await waitForSharedTask(settlePendingUsageNotifications(userId), options.signal);
   const userHosts = listHosts(userId);
   const targetHosts = validateHostIds(userHosts, options.hostIds);
-  const forceLocalRescan = Boolean(options.force) || dirtyUsers.delete(userId);
+  const wasDirty = dirtyUsers.delete(userId);
+  const forceLocalRescan = Boolean(options.force);
+  const bypassInFlight = forceLocalRescan || wasDirty;
 
   const existing = inFlightByUser.get(userId);
-  if (existing && !forceLocalRescan) {
+  if (existing && !bypassInFlight) {
     return observeSharedAbortableTask(existing, "usage sync", options.signal);
   }
   if (existing) {

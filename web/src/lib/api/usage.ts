@@ -37,6 +37,7 @@ function buildOverviewPath(query: UsageOverviewQuery = {}): string {
   if (query.hostId) params.set('hostId', query.hostId);
   if (query.provider) params.set('provider', query.provider);
   if (query.model) params.set('model', query.model);
+  if (query.includeQuotas === false) params.set('includeQuotas', '0');
   appendTimeZoneParams(params, query);
   const qs = params.toString();
   return qs ? `/usage/overview?${qs}` : '/usage/overview';

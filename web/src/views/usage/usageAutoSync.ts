@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react';
 import { api, type UsageSyncMeta } from '../../lib/api';
 
 export const USAGE_DIRTY_EVENT = 'sovrel:usage-dirty';
+export const USAGE_SYNCED_EVENT = 'sovrel:usage-synced';
 export const AUTO_SYNC_STALE_MS = 2 * 60_000;
+
+export function emitUsageSynced(): void {
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(USAGE_SYNCED_EVENT));
+  }
+}
 const AUTO_SYNC_COOLDOWN_MS = 2 * 60_000;
 const AUTO_PRICING_COOLDOWN_MS = 60 * 60_000;
 const STARTUP_CHECK_DELAY_MS = 4_000;
@@ -58,25 +65,27 @@ export function shouldAutoSyncUsage(
 export async function maybeAutoSyncUsage(
   syncMeta: UsageSyncMeta | null | undefined,
   onUpdated?: () => void,
-  options: { firstOpen?: boolean; force?: boolean; now?: number } = {},
+  options: { firstOpen?: boolean; force?: boolean; bypassCooldown?: boolean; now?: number } = {},
 ): Promise<{ synced: boolean; pricingRefreshed: boolean }> {
-  if (!syncMeta && !options.force && !usageDirtyHint) return { synced: false, pricingRefreshed: false };
+  if (!syncMeta && !options.force && !options.bypassCooldown && !usageDirtyHint) {
+    return { synced: false, pricingRefreshed: false };
+  }
   const now = options.now ?? Date.now();
   let synced = false;
   let pricingRefreshed = false;
 
   const tasks: Promise<void>[] = [];
-  const forced = Boolean(options.force || usageDirtyHint);
+  const fullRescan = Boolean(options.force);
+  const bypassCooldown = Boolean(options.force || options.bypassCooldown || usageDirtyHint);
   const wantsSync =
-    forced || (syncMeta ? shouldAutoSyncUsage(syncMeta, now, { firstOpen: options.firstOpen }) : false);
+    bypassCooldown || (syncMeta ? shouldAutoSyncUsage(syncMeta, now, { firstOpen: options.firstOpen }) : false);
   const cooldownElapsed = now - lastSyncAttemptAt >= AUTO_SYNC_COOLDOWN_MS;
 
-  if (wantsSync && !syncInFlight && (forced || options.firstOpen || cooldownElapsed)) {
-    const useForceFlag = forced;
+  if (wantsSync && !syncInFlight && (bypassCooldown || options.firstOpen || cooldownElapsed)) {
     usageDirtyHint = false;
     lastSyncAttemptAt = now;
     syncInFlight = api
-      .usageSync(useForceFlag ? { force: true } : {})
+      .usageSync(fullRescan ? { force: true } : {})
       .then((res) => res.updatedSessions > 0 || res.syncedHosts > 0)
       .catch(() => false)
       .finally(() => {
@@ -112,6 +121,7 @@ export async function maybeAutoSyncUsage(
   if (tasks.length === 0) return { synced: false, pricingRefreshed: false };
   await Promise.all(tasks);
   if (synced || pricingRefreshed) {
+    emitUsageSynced();
     onUpdated?.();
   }
   return { synced, pricingRefreshed };
@@ -126,7 +136,7 @@ export function scheduleStartupUsageSync(): () => void {
   startupScheduled = true;
   const timer = window.setTimeout(() => {
     void api
-      .usageOverview({ range: 'today', ...getLocalTimeZoneQuery() })
+      .usageOverview({ range: 'today', includeQuotas: false, ...getLocalTimeZoneQuery() })
       .then((overview) => maybeAutoSyncUsage(overview.syncMeta))
       .catch(() => {
         /* offline / unauthenticated silent fallback */
@@ -145,7 +155,7 @@ export function useUsageDirtyAutoSync(
     if (!autoLoad || typeof window === 'undefined') return;
     const onDirty = () => {
       onSyncingChange(true);
-      void maybeAutoSyncUsage(syncMeta ?? null, onReload, { force: true }).finally(() =>
+      void maybeAutoSyncUsage(syncMeta ?? null, onReload, { bypassCooldown: true }).finally(() =>
         onSyncingChange(false),
       );
     };

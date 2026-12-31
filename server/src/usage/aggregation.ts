@@ -32,9 +32,10 @@ import {
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
 import {
-  enrichQuotasWithLocalSubscriptionsAsync,
+  buildEnrichedQuotas,
   enrichQuotasWithLocalSubscriptions,
   probeAgyCliSubscriptionQuota,
+  readCachedSniffAsync,
   type AgyCliQuotaGroup,
   type EnrichQuotasParams,
 } from "./subscriptionQuota.js";
@@ -358,6 +359,7 @@ interface UsageOverviewQuery {
   provider?: UsageProviderId | null;
   model?: string | null;
   timezone?: UsageTimeZone;
+  includeQuotas?: boolean;
 }
 
 interface PreparedUsageOverview {
@@ -382,11 +384,14 @@ function prepareUsageOverview(
     query.model && query.model !== "unknown"
       ? rawRows.map((row) => projectRowToModel(row, query.model!))
       : rawRows;
-  const allQuotas = listQuotaSnapshotsForUser(userId);
-  const filteredQuotas = listQuotaSnapshotsForUser(userId, {
-    hostId: query.hostId,
-    provider: query.provider,
-  });
+  const includeQuotas = query.includeQuotas !== false;
+  const allQuotas = includeQuotas ? listQuotaSnapshotsForUser(userId) : [];
+  const filteredQuotas = includeQuotas
+    ? listQuotaSnapshotsForUser(userId, {
+        hostId: query.hostId,
+        provider: query.provider,
+      })
+    : [];
   const { settings } = getUsageSettings(userId);
   const { meta: remotePricingMeta } = getRemotePricingCache(userId, settings.remotePricingUrl);
   const billingModes = resolveAllProviderModes(settings, allQuotas);
@@ -461,8 +466,9 @@ function prepareUsageOverview(
     hosts.find((h) => h.config.kind === "local" && h.config.enabled !== false) ??
     null;
   const sevenDaysAgo = now - 7 * 24 * 60 * 60_000;
-  const windowRows =
-    sinceMs === null || sinceMs <= sevenDaysAgo
+  const windowRows = !includeQuotas
+    ? []
+    : sinceMs === null || sinceMs <= sevenDaysAgo
       ? rows
       : listLedgerRowsForUser(userId, {
           sinceMs: sevenDaysAgo,
@@ -534,28 +540,23 @@ export async function buildUsageOverviewAsync(
   now = Date.now(),
 ): Promise<UsageOverviewResponse> {
   const prepared = prepareUsageOverview(userId, query, now);
-  let agyCliGroups: AgyCliQuotaGroup[] | undefined;
+  if (query.includeQuotas === false) {
+    return assembleUsageOverview(prepared.base, { quotas: [], subscriptionWindows: [] });
+  }
   const localHost = prepared.enrichment.localHost;
-  if (
+  const shouldProbeAgy =
     (!query.provider || query.provider === "agy") &&
     localHost &&
-    localHost.config.enabled !== false
-  ) {
-    agyCliGroups = await probeAgyCliSubscriptionQuota({
-      hostConfig: localHost.config,
-      now,
-      staleWhileRevalidate: true,
-      waitMs: 1200,
-    });
-  }
-  const enriched = await enrichQuotasWithLocalSubscriptionsAsync({
-    ...prepared.enrichment,
-    agyCliGroups,
-    options: {
-      allowStale: true,
-      waitMs: 800,
-    },
-  });
+    localHost.config.enabled !== false;
+  const [agyCliGroups, sniffed] = await Promise.all([
+    shouldProbeAgy
+      ? probeAgyCliSubscriptionQuota({ hostConfig: localHost.config, now, staleWhileRevalidate: true, waitMs: 1200 })
+      : Promise.resolve(undefined),
+    localHost
+      ? readCachedSniffAsync(localHost, now, { allowStale: true, waitMs: 800 })
+      : Promise.resolve(null),
+  ]);
+  const enriched = buildEnrichedQuotas({ ...prepared.enrichment, agyCliGroups }, sniffed);
   return assembleUsageOverview(prepared.base, enriched);
 }
 
