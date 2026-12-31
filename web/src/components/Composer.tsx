@@ -32,6 +32,10 @@ import { ComposerProjectContext } from './composer/ComposerProjectContext';
 import { noteGoalSent } from '../lib/goalMode';
 import { applyMarkdownListAutoIndent } from '../lib/composerMarkdownEdit';
 import { AiErrorAnalyzeButton } from './AiErrorAnalyzeButton';
+import {
+  buildHostProviderAuthMap,
+  useProviderAuthMatrix,
+} from '../lib/useProviderAuthMatrix';
 import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
@@ -153,11 +157,17 @@ function ScopedComposer({
     sessionModel: isCrossAgentHandoff ? null : sessionModel,
     sessionEffort: isCrossAgentHandoff ? null : sessionEffort, t,
   });
+  const { matrix: authMatrix, refreshingKey: authRefreshingKey, refreshProvider } =
+    useProviderAuthMatrix(Boolean(hostId));
+  const hostProviderAuthMap = buildHostProviderAuthMap(authMatrix, hostId);
   const providerGroups = buildComposerProviderGroups({
     hostId, currentProvider, capabilitiesByProvider,
+    providerAuthByProvider: hostProviderAuthMap,
     codexHostModels: menus.codexHostModels, modelsByProvider: menus.modelsByProvider,
     disabledReason: t('composer.draftOptions.missingCli'),
   });
+  const activeCliStatus =
+    providerGroups.find((g) => g.provider === targetProvider)?.authStatus ?? null;
 
   const pickers = useComposerPickers({
     hostId, sessionId, isAgy: targetIsAgy, provider: targetProvider, cwd, capability, text, persistText,
@@ -584,7 +594,7 @@ function ScopedComposer({
           <div className="composer-options" onClickCapture={() => {
             pickers.closePickers(); setTemplatesOpen(false); setReuseOpen(false);
           }}>
-            <ComposerMenuChips disabled={disabled} menus={menus} isCrossAgent={isCrossAgentHandoff} />
+            <ComposerMenuChips disabled={disabled} menus={menus} isCrossAgent={isCrossAgentHandoff} cliStatus={activeCliStatus} />
           </div>
           <div className="composer-utilities">
           <ComposerImageAttachButton label={imageInputBlockReason ?? t('composer.aria.attachImages')} disabled={!hasSession || !imageInputAllowed || disabled || sendingBlocked} onClick={() => fileInputRef.current?.click()} uploading={uploading} />
@@ -611,7 +621,7 @@ function ScopedComposer({
               <IconButton icon={Send} label={t('composer.aria.sendMessage')} variant="accent" disabled={isBtwDraft && onTriggerBtw ? !hasSession : (disabled || sendingBlocked || !text.trim() || Boolean(attachmentsBlockReason))} onClick={() => void send()} />
             )}
           </span>
-          <ComposerMenus menus={menus} sessionModel={isCrossAgentHandoff ? null : sessionModel} sessionEffort={isCrossAgentHandoff ? null : sessionEffort} providerGroups={providerGroups} activeProvider={targetProvider} onSelectProviderModel={(nextProvider, entry) => { menus.applyProviderSelection(nextProvider, entry); if (nextProvider !== targetProvider) setTargetProvider(nextProvider); }} />
+          <ComposerMenus menus={menus} sessionModel={isCrossAgentHandoff ? null : sessionModel} sessionEffort={isCrossAgentHandoff ? null : sessionEffort} providerGroups={providerGroups} activeProvider={targetProvider} onSelectProviderModel={(nextProvider, entry) => { menus.applyProviderSelection(nextProvider, entry); if (nextProvider !== targetProvider) setTargetProvider(nextProvider); }} onRefreshCliStatus={hostId ? (p) => { void refreshProvider(hostId, p); } : undefined} refreshingCliStatus={Boolean(hostId && authRefreshingKey?.startsWith(`${hostId}:`))} />
         </div>
       </div>
       </div>

@@ -42,6 +42,7 @@ export interface IndexedSession extends Record<string, unknown> {
   unread: boolean;
   customTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
   ephemeral?: boolean;
   promotedWorkspaceId?: string | null;

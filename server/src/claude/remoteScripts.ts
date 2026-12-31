@@ -82,8 +82,11 @@ for mtime, filename, native_id in rows[:250]:
                 created = stamp if created is None else min(created, stamp)
                 updated = stamp if updated is None else max(updated, stamp)
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
-            if isinstance(message.get("model"), str) and message["model"].strip():
-                model = message["model"].strip()
+            raw_model = message.get("model")
+            if isinstance(raw_model, str):
+                cand_model = raw_model.strip()
+                if cand_model and not (cand_model.startswith("<") and cand_model.endswith(">")):
+                    model = cand_model
             if str(message.get("role", entry.get("type", ""))).lower() != "user":
                 continue
             body = " ".join(text(message.get("content", entry.get("content"))).split())[:240]

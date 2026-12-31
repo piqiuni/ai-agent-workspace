@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import type { ModelInfo, ProviderId } from '../lib/api';
 import { CLI_PROVIDER_LABELS, formatEffortPillLabel } from '../lib/cliModelCatalog';
+import type { CliModelPickerStatus } from '../lib/useProviderAuthMatrix';
 import { useT } from '../i18n/store';
+import '../i18n/uxOverhaulCatalogs';
 import { AgentProviderBadge } from './AgentProviderBadge';
 
 export const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'max'] as const;
@@ -58,6 +60,7 @@ export interface ComposerModelEffortTriggerProps {
   isCrossAgent?: boolean;
   displayModel: string;
   displayEffort: string;
+  cliStatus?: CliModelPickerStatus | null;
   open: boolean;
   disabled: boolean;
   onToggle: () => void;
@@ -72,17 +75,20 @@ export function ComposerModelEffortTrigger({
   isCrossAgent = false,
   displayModel,
   displayEffort,
+  cliStatus = null,
   open,
   disabled,
   onToggle,
 }: ComposerModelEffortTriggerProps) {
   const { t } = useT();
   const ariaEffort = displayEffort || t('composer.display.effortDefault');
+  const cliWarning = cliStatus?.blocksUsage && cliStatus.badgeKey ? t(cliStatus.badgeKey) : null;
   const classes = [
     'composer-chip',
     'composer-chip--model',
     'composer-chip--model-effort',
     isCrossAgent ? 'is-handoff-armed' : '',
+    cliWarning ? `is-cli-${cliStatus?.tone ?? 'warn'}` : '',
     open ? 'is-active' : '',
   ]
     .filter(Boolean)
@@ -115,6 +121,16 @@ export function ComposerModelEffortTrigger({
       <span className="composer-chip-effort" data-testid="composer-model-effort-level">
         {effortLabel}
       </span>
+      {cliWarning ? (
+        <span
+          className={`composer-chip-cli-warn is-${cliStatus?.tone ?? 'warn'}`}
+          data-testid="composer-model-cli-warning"
+          title={cliWarning}
+        >
+          <AlertTriangle size={11} aria-hidden="true" />
+          <span>{cliWarning}</span>
+        </span>
+      ) : null}
       {open ? (
         <ChevronUp size={12} aria-hidden="true" />
       ) : (
@@ -183,6 +199,7 @@ export interface ComposerModelProviderGroup {
   label: string;
   enabled: boolean;
   reason?: string | null;
+  authStatus?: CliModelPickerStatus | null;
   models: readonly ModelInfo[];
 }
 
@@ -201,6 +218,8 @@ export interface ComposerModelEffortPopoverProps {
   onResetModel: () => void;
   onChangeEffort: (value: string) => void;
   onResetEffort: () => void;
+  onRefreshCliStatus?: (provider: ProviderId) => void;
+  refreshingCliStatus?: boolean;
   onClose: () => void;
 }
 
@@ -236,6 +255,8 @@ export function ComposerModelEffortPopover({
   onResetModel,
   onChangeEffort,
   onResetEffort,
+  onRefreshCliStatus,
+  refreshingCliStatus = false,
   onClose,
 }: ComposerModelEffortPopoverProps) {
   const { t } = useT();
@@ -463,6 +484,10 @@ export function ComposerModelEffortPopover({
             {providerGroups.map((group) => {
               const isPreviewed = activeGroup?.provider === group.provider;
               const isCurrent = activeProvider === group.provider;
+              const statusBadge =
+                group.authStatus?.blocksUsage && group.authStatus.badgeKey
+                  ? t(group.authStatus.badgeKey)
+                  : null;
               return (
                 <button
                   key={group.provider}
@@ -471,14 +496,27 @@ export function ComposerModelEffortPopover({
                   aria-selected={isPreviewed}
                   data-cli-preview={group.provider}
                   data-model-provider-group={group.provider}
-                  title={group.reason ? `${group.label} · ${group.reason}` : group.label}
+                  title={
+                    statusBadge
+                      ? `${group.label} · ${statusBadge}`
+                      : group.reason
+                        ? `${group.label} · ${group.reason}`
+                        : group.label
+                  }
                   className={`composer-model-effort__cli-item${isPreviewed ? ' is-selected' : ''}${
                     isCurrent ? ' is-current' : ''
-                  }`}
+                  }${statusBadge ? ` has-cli-status is-${group.authStatus?.tone ?? 'warn'}` : ''}`}
                   onClick={() => handleSelectCli(group.provider)}
                 >
                   <span className="composer-model-effort__cli-name">{group.label}</span>
-                  {isCurrent ? (
+                  {statusBadge ? (
+                    <span
+                      className={`composer-model-effort__cli-status is-${group.authStatus?.tone ?? 'warn'}`}
+                      data-cli-auth-status={group.authStatus?.kind}
+                    >
+                      {statusBadge}
+                    </span>
+                  ) : isCurrent ? (
                     <span className="composer-model-effort__cli-dot" aria-hidden="true" />
                   ) : null}
                 </button>
@@ -504,6 +542,41 @@ export function ComposerModelEffortPopover({
               </button>
             ) : null}
           </div>
+
+          {activeGroup?.authStatus?.blocksUsage && activeGroup.authStatus.badgeKey ? (
+            <div
+              className={`composer-cli-status-banner is-${activeGroup.authStatus.tone}`}
+              data-testid="composer-cli-status-banner"
+              data-cli-status-kind={activeGroup.authStatus.kind}
+            >
+              <div className="composer-cli-status-banner__main">
+                <AlertTriangle size={13} aria-hidden="true" />
+                <div className="composer-cli-status-banner__copy">
+                  <strong>{`${activeGroup.label} · ${t(activeGroup.authStatus.badgeKey)}`}</strong>
+                  {activeGroup.authStatus.detailKey ? (
+                    <span>{t(activeGroup.authStatus.detailKey)}</span>
+                  ) : null}
+                  {activeGroup.authStatus.loginCommand ? (
+                    <code className="composer-cli-status-banner__cmd">
+                      {activeGroup.authStatus.loginCommand}
+                    </code>
+                  ) : null}
+                </div>
+              </div>
+              {onRefreshCliStatus ? (
+                <button
+                  type="button"
+                  className="composer-cli-status-banner__refresh"
+                  data-testid="composer-cli-status-refresh"
+                  disabled={refreshingCliStatus}
+                  onClick={() => onRefreshCliStatus(activeGroup.provider)}
+                >
+                  <RefreshCw size={11} aria-hidden="true" />
+                  <span>{t('composer.cliStatus.recheck')}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {showSearch ? (
             <div className="composer-model-effort__search">

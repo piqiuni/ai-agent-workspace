@@ -32,6 +32,7 @@ import { TurnLinkChainBar, useTurnLinkChain } from '../../components/HandoffProv
 import { LazyPanel } from '../../components/LazyPanel';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { GoalStatusBanner } from '../../components/GoalStatusBanner';
+import { SessionTopMetaStrip } from '../../components/SessionMarks';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
@@ -137,6 +138,8 @@ export interface ConsoleMainProps {
   onDismissMissingTab?: (tabId: string) => void;
   onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
   onTriggerBtw?: (initialQuestion: string) => void;
+  onToggleSessionPin?: (hostId: string, session: SessionSummary, nextPinned: boolean) => void;
+  onManageSessionTags?: (hostId: string, session: SessionSummary) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -162,7 +165,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onContinueReadonlyInSovrel, draftSession = null, workspaces = [],
     onChangeDraft, onDraftSessionCreated, onOpenHostTerminal,
     onSessionRechecked, onForkConversation, missingTabNotice = null,
-    onDismissMissingTab, onHandoffComplete, onTriggerBtw,
+    onDismissMissingTab, onHandoffComplete, onTriggerBtw, onToggleSessionPin, onManageSessionTags,
   } = props;
 
   const handleApprovalDecision = useCallback(
@@ -555,6 +558,14 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </div>
       ) : (
         <>
+          {selectedHostId && normalizedSession ? (
+            <SessionTopMetaStrip
+              hostId={selectedHostId}
+              session={normalizedSession}
+              onTogglePin={onToggleSessionPin}
+              onManageTags={onManageSessionTags}
+            />
+          ) : null}
           {interactionMode ? (
             <ReadonlySessionBanner sessionId={selectedSessionId} session={normalizedSession} />
           ) : null}

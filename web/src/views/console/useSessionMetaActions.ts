@@ -369,6 +369,26 @@ export function useSessionMetaActions({
     [markReadSession, patchLocalSessionMeta, setError, showToast, t],
   );
 
+  const onTogglePin = useCallback(
+    (hostId: string, target: SessionSummary, nextPinned: boolean) => {
+      const identity = sessionStateIdentity(hostId, target);
+      patchLocalSessionMeta(hostId, target.id, (entry) => ({ ...entry, pinned: nextPinned }));
+      void api
+        .updateSessionState({ ...identity, pinned: nextPinned })
+        .then((result) => {
+          invalidateSessionIndexCache();
+          const savedPin = result.pinned ?? nextPinned;
+          patchLocalSessionMeta(hostId, target.id, (entry) => ({ ...entry, pinned: savedPin }));
+          showToast(savedPin ? t('session.marks.pinnedToast') : t('session.marks.unpinnedToast'));
+        })
+        .catch((cause: unknown) => {
+          patchLocalSessionMeta(hostId, target.id, (entry) => ({ ...entry, pinned: !nextPinned }));
+          setError(messageOf(cause, t('console.sessionMeta.updateError')));
+        });
+    },
+    [patchLocalSessionMeta, setError, showToast, t],
+  );
+
   const onManageTags = useCallback(
     (hostId: string, target: SessionSummary) => {
       setRenameTarget(null);
@@ -454,6 +474,7 @@ export function useSessionMetaActions({
     onRenameSession,
     onAutoNameSession,
     onToggleUnread,
+    onTogglePin,
     onManageTags,
     onForkSession,
     onToggleArchive,

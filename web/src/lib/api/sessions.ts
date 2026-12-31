@@ -151,6 +151,7 @@ export const sessionsApi = {
     lastReadAt: number;
     customTitle: string | null;
     markedUnread: boolean;
+    pinned?: boolean;
     tags: string[];
     identityKey: string;
   }> {

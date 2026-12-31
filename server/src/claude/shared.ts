@@ -13,6 +13,18 @@ export const MAX_TRANSCRIPT_ITEMS_PER_TURN = 50;
 export const MAX_TRANSCRIPT_ITEM_TEXT = 8000;
 export const MAX_TRANSCRIPT_RECORDS = 20_000;
 const CLAUDE_NATIVE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PLACEHOLDER_MODEL_RE = /^<[^>]+>$/;
+
+/**
+ * Filter CLI-internal placeholder model names such as `<synthetic>` that
+ * Claude Code writes into JSONL transcripts when no upstream model was called.
+ */
+export function sanitizeObservedModelName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || PLACEHOLDER_MODEL_RE.test(trimmed)) return null;
+  return trimmed;
+}
 
 export function logClaudeDiagnostic(
   context: string,

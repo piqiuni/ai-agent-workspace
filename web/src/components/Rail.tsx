@@ -172,12 +172,21 @@ export function Rail({
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
+  const [markedOnly, setMarkedOnly] = useState(false);
+  const filteredSessionsByHost = useMemo(() => {
+    if (!markedOnly) return sessionsByHost;
+    const next = new Map<string, SessionSummary[]>();
+    for (const [hId, rows] of sessionsByHost.entries()) {
+      next.set(hId, rows.filter((s) => s.pinned === true || (s.tags?.length ?? 0) > 0));
+    }
+    return next;
+  }, [markedOnly, sessionsByHost]);
 
   const hostNodes = useMemo(
     () =>
       groupHostWorkspaces(
         visibleHosts,
-        sessionsByHost,
+        filteredSessionsByHost,
         projectsByHost,
         logicalProjects,
         {
@@ -189,7 +198,7 @@ export function Rail({
       ),
     [
       visibleHosts,
-      sessionsByHost,
+      filteredSessionsByHost,
       projectsByHost,
       logicalProjects,
       workspaces,
@@ -205,7 +214,7 @@ export function Rail({
       searching
         ? searchGlobalSessions(
             visibleHosts,
-            sessionsByHost,
+            filteredSessionsByHost,
             search,
             workspaces,
             projectsByHost,
@@ -216,7 +225,7 @@ export function Rail({
     [
       searching,
       visibleHosts,
-      sessionsByHost,
+      filteredSessionsByHost,
       search,
       workspaces,
       projectsByHost,
@@ -230,10 +239,10 @@ export function Rail({
       visibleHosts.reduce(
         (sum, host) =>
           sum +
-          visibleNativeHostSessions(sessionsByHost.get(host.id) ?? [], archivedView).length,
+          visibleNativeHostSessions(filteredSessionsByHost.get(host.id) ?? [], archivedView).length,
         0,
       ),
-    [visibleHosts, sessionsByHost, archivedView],
+    [visibleHosts, filteredSessionsByHost, archivedView],
   );
 
   const hostWarnings = useMemo(() => (loadingSessions ? [] : resolveSessionIndexHostWarnings(indexWarning)), [indexWarning, loadingSessions]);
@@ -295,7 +304,8 @@ export function Rail({
     Number(providerFilter !== 'all') +
     Number(statusFilter !== 'all') +
     Number(projectFilter !== 'all') +
-    Number(effectiveArchiveFilter !== 'active');
+    Number(effectiveArchiveFilter !== 'active') +
+    Number(markedOnly);
 
   const resolvedContextHandlers: SessionContextMenuHandlers = useMemo(
     () => ({
@@ -448,6 +458,7 @@ export function Rail({
         statusFilter={statusFilter}
         projectFilter={projectFilter}
         archiveFilter={effectiveArchiveFilter}
+        markedOnly={markedOnly}
         onCloseFilters={() => setFiltersOpen(false)}
         onHostFilter={onHostFilter}
         onProviderFilter={onProviderFilter}
@@ -457,6 +468,7 @@ export function Rail({
           if (onArchiveFilter) onArchiveFilter(next);
           else onArchivedView?.(next === 'archived');
         }}
+        onToggleMarkedOnly={setMarkedOnly}
       />
 
       <div
@@ -576,7 +588,7 @@ export function Rail({
           <>
           <CollapsibleRecentSection
             hosts={visibleHosts}
-            sessionsByHost={sessionsByHost}
+            sessionsByHost={filteredSessionsByHost}
             workspaces={workspaces}
             logicalProjects={logicalProjects}
             selectedHostId={selectedHostId}

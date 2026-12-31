@@ -10,6 +10,7 @@ import {
   detectHostLibc,
   normalizeBundleVersion,
   shouldBundleProductionPackage,
+  shouldSkipBundledFile,
 } from "./prepare-tauri-gateway.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -140,4 +141,15 @@ test("cleanStaleTargetGatewayDirs removes stale hashed assets under target gatew
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("shouldSkipBundledFile drops unused .pdb and .map files while keeping offline fonts and runtime binaries", () => {
+  assert.equal(shouldSkipBundledFile("conpty.pdb"), true);
+  assert.equal(shouldSkipBundledFile("PTY.PDB"), true);
+  assert.equal(shouldSkipBundledFile("index.js.map"), true);
+  assert.equal(shouldSkipBundledFile("app.css.MAP"), true);
+  assert.equal(shouldSkipBundledFile("MiSans.1.woff2"), false);
+  assert.equal(shouldSkipBundledFile("pty.node"), false);
+  assert.equal(shouldSkipBundledFile("index.js"), false);
+  assert.equal(shouldSkipBundledFile("windowsPinnedImageReader.cs"), false);
 });

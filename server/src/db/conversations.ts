@@ -17,6 +17,7 @@ export interface ConversationStateRow {
   lastReadAt: number;
   customTitle: string | null;
   markedUnread: boolean;
+  pinned: boolean;
   tags: string[];
   unarchivedAt: number | null;
   ephemeral: boolean;
@@ -25,6 +26,8 @@ export interface ConversationStateRow {
   promotedProjectId: string | null;
   updatedAt: number;
 }
+
+const ensuredPinnedDbs = new WeakSet<DatabaseSync>();
 
 export function ensureConversationQuickWindowColumns(database: DatabaseSync = db): void {
   const columns = new Set(
@@ -45,6 +48,22 @@ export function ensureConversationQuickWindowColumns(database: DatabaseSync = db
   if (!columns.has("promoted_project_id")) {
     database.exec("ALTER TABLE conversation_state ADD COLUMN promoted_project_id TEXT");
   }
+  if (!columns.has("pinned")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+  }
+  ensuredPinnedDbs.add(database);
+}
+
+function ensureConversationStatePinnedColumn(database: DatabaseSync = db): void {
+  if (ensuredPinnedDbs.has(database)) return;
+  const columns = new Set(
+    (database.prepare("PRAGMA table_info(conversation_state)").all() as Array<{ name: string }>)
+      .map((column) => column.name),
+  );
+  if (!columns.has("pinned")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+  }
+  ensuredPinnedDbs.add(database);
 }
 
 export interface ConversationForkRow extends ConversationFork {
@@ -377,6 +396,7 @@ function rowToConversationState(row: Record<string, unknown>): ConversationState
     lastReadAt: Number(row.last_read_at),
     customTitle: rawCustomTitle || null,
     markedUnread: Number(row.marked_unread ?? 0) === 1,
+    pinned: Number(row.pinned ?? 0) === 1,
     tags: normalizeConversationTags(row.tags),
     unarchivedAt: row.unarchived_at == null ? null : Number(row.unarchived_at),
     ephemeral: Number(row.ephemeral ?? 0) === 1,
@@ -393,6 +413,7 @@ export function getConversationState(
   userId: string,
   conversationId: string,
 ): ConversationStateRow | null {
+  ensureConversationStatePinnedColumn();
   const row = db
     .prepare("SELECT * FROM conversation_state WHERE user_id = ? AND conversation_id = ?")
     .get(userId, conversationId) as Record<string, unknown> | undefined;
@@ -409,12 +430,14 @@ export function saveConversationState(input: {
   lastReadAt?: number;
   customTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
   ephemeral?: boolean;
   promotedAt?: number | null;
   promotedWorkspaceId?: string | null;
   promotedProjectId?: string | null;
 }): ConversationStateRow {
+  ensureConversationStatePinnedColumn();
   const current = getConversationState(input.userId, input.conversationId);
   const archived = input.archived ?? current?.archived ?? false;
   const lastReadAt = Math.max(input.lastReadAt ?? 0, current?.lastReadAt ?? 0);
@@ -428,6 +451,8 @@ export function saveConversationState(input: {
       : input.lastReadAt !== undefined
         ? false
         : (current?.markedUnread ?? false);
+  const pinned =
+    input.pinned !== undefined ? input.pinned : (current?.pinned ?? false);
   const tags =
     input.tags !== undefined
       ? normalizeConversationTags(input.tags)
@@ -452,8 +477,8 @@ export function saveConversationState(input: {
       : (current?.promotedProjectId ?? null);
   db.prepare(
     `INSERT INTO conversation_state
-      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, unarchived_at, ephemeral, promoted_at, promoted_workspace_id, promoted_project_id, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, pinned, tags, unarchived_at, ephemeral, promoted_at, promoted_workspace_id, promoted_project_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, conversation_id) DO UPDATE SET
        provider = excluded.provider,
        host_id = excluded.host_id,
@@ -462,6 +487,7 @@ export function saveConversationState(input: {
        last_read_at = excluded.last_read_at,
        custom_title = excluded.custom_title,
        marked_unread = excluded.marked_unread,
+       pinned = excluded.pinned,
        tags = excluded.tags,
        unarchived_at = excluded.unarchived_at,
        ephemeral = excluded.ephemeral,
@@ -479,6 +505,7 @@ export function saveConversationState(input: {
     lastReadAt,
     customTitle,
     markedUnread ? 1 : 0,
+    pinned ? 1 : 0,
     JSON.stringify(tags),
     unarchivedAt,
     ephemeral ? 1 : 0,
@@ -497,6 +524,7 @@ export function saveConversationState(input: {
     lastReadAt,
     customTitle,
     markedUnread,
+    pinned,
     tags,
     unarchivedAt,
     ephemeral,
@@ -603,6 +631,7 @@ export function saveConversationStateWithArchiveCascade(input: {
   lastReadAt?: number;
   customTitle?: string | null;
   markedUnread?: boolean;
+  pinned?: boolean;
   tags?: string[];
 }): ConversationStateRow {
   db.exec("BEGIN IMMEDIATE");

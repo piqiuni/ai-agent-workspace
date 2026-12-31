@@ -219,15 +219,16 @@ function buildDailySeries(rows: UsageLedgerRecord[], offsetMinutes = 0): UsageDa
         const sNat = row.costSource === "native" && sumTok > 0 ? (row.nativeCostUsd ?? 0) * (s.totalTokens / sumTok) : 0;
         const sEst = row.costSource !== "native" && s.costSource === "estimated" ? (s.estimatedCostUsd ?? 0) : 0;
         point.nativeCostUsd += sNat; point.estimatedCostUsd += sEst;
-        const mKey = `${row.provider}\0${s.model}`;
-        const bucket = models.get(mKey) ?? { model: s.model, provider: row.provider, tokens: 0, costUsd: 0 };
+        const modelName = normalizeAggregatedModel(s.model);
+        const mKey = `${row.provider}\0${modelName}`;
+        const bucket = models.get(mKey) ?? { model: modelName, provider: row.provider, tokens: 0, costUsd: 0 };
         bucket.tokens += s.totalTokens; bucket.costUsd += row.costSource === "native" ? sNat : sEst; models.set(mKey, bucket);
       }
     } else {
       const rowCost = row.costSource === "native" ? (row.nativeCostUsd ?? 0) : row.costSource === "estimated" ? (row.estimatedCostUsd ?? 0) : 0;
       if (row.costSource === "native") point.nativeCostUsd += row.nativeCostUsd ?? 0;
       if (row.costSource === "estimated") point.estimatedCostUsd += row.estimatedCostUsd ?? 0;
-      const modelName = row.model?.trim() || "unknown";
+      const modelName = normalizeAggregatedModel(row.model);
       const mKey = `${row.provider}\0${modelName}`;
       const slice = models.get(mKey) ?? { model: modelName, provider: row.provider, tokens: 0, costUsd: 0 };
       slice.tokens += row.totalTokens; slice.costUsd += rowCost; models.set(mKey, slice);
@@ -252,6 +253,14 @@ function buildDailySeries(rows: UsageLedgerRecord[], offsetMinutes = 0): UsageDa
     });
 }
 
+const SYNTHETIC_MODEL_RE = /^\s*<[^>]+>\s*$/;
+
+function normalizeAggregatedModel(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed || SYNTHETIC_MODEL_RE.test(trimmed)) return "unknown";
+  return trimmed;
+}
+
 function buildModelBreakdown(rows: UsageLedgerRecord[]): UsageModelBreakdown[] {
   type ModelAcc = { provider: UsageProviderId; model: string; sessions: Set<string>; totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteTokens: number; outputTokens: number; reasoningTokens: number; uncachedBasis: number; cachedBasis: number; nativeCostUsd: number; estimatedCostUsd: number; hasNative: boolean; hasEstimated: boolean; };
   const groups = new Map<string, ModelAcc>();
@@ -273,21 +282,23 @@ function buildModelBreakdown(rows: UsageLedgerRecord[]): UsageModelBreakdown[] {
       for (const s of slices) {
         const sNat = row.costSource === "native" && sumTok > 0 ? (row.nativeCostUsd ?? 0) * (s.totalTokens / sumTok) : 0;
         const sCs: UsageCostSource = row.costSource === "native" ? "native" : (s.costSource ?? "unpriced");
-        add(row, s.model, s.inputTokens, s.cachedInputTokens, s.cacheWriteTokens, s.outputTokens, s.reasoningTokens, s.totalTokens, sCs, sNat, sCs === "estimated" ? (s.estimatedCostUsd ?? 0) : 0);
+        add(row, normalizeAggregatedModel(s.model), s.inputTokens, s.cachedInputTokens, s.cacheWriteTokens, s.outputTokens, s.reasoningTokens, s.totalTokens, sCs, sNat, sCs === "estimated" ? (s.estimatedCostUsd ?? 0) : 0);
       }
     } else {
-      add(row, row.model?.trim() || "unknown", row.inputTokens, row.cachedInputTokens, row.cacheWriteTokens, row.outputTokens, row.reasoningTokens, row.totalTokens, row.costSource, row.nativeCostUsd ?? 0, row.estimatedCostUsd ?? 0);
+      add(row, normalizeAggregatedModel(row.model), row.inputTokens, row.cachedInputTokens, row.cacheWriteTokens, row.outputTokens, row.reasoningTokens, row.totalTokens, row.costSource, row.nativeCostUsd ?? 0, row.estimatedCostUsd ?? 0);
     }
   }
   const out: UsageModelBreakdown[] = [];
   for (const acc of groups.values()) {
     const nativeCostUsd = roundUsd(acc.nativeCostUsd), estimatedCostUsd = roundUsd(acc.estimatedCostUsd);
+    const totalKnownCostUsd = roundUsd(nativeCostUsd + estimatedCostUsd);
+    if (acc.model === "unknown" && acc.totalTokens <= 0 && totalKnownCostUsd <= 0) continue;
     out.push({
       model: acc.model, provider: acc.provider, sessionsCount: acc.sessions.size,
       totalTokens: acc.totalTokens, inputTokens: acc.inputTokens, cachedInputTokens: acc.cachedInputTokens,
       cacheWriteTokens: acc.cacheWriteTokens, outputTokens: acc.outputTokens, reasoningTokens: acc.reasoningTokens,
       cacheHitRate: acc.uncachedBasis > 0 ? Math.min(1, Math.max(0, acc.cachedBasis / acc.uncachedBasis)) : null,
-      nativeCostUsd, estimatedCostUsd, totalKnownCostUsd: roundUsd(nativeCostUsd + estimatedCostUsd),
+      nativeCostUsd, estimatedCostUsd, totalKnownCostUsd,
       costSource: acc.hasNative ? "native" : acc.hasEstimated ? "estimated" : "unpriced",
     });
   }

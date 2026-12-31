@@ -676,6 +676,7 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     lastReadAt: state.lastReadAt,
     customTitle: state.customTitle,
     markedUnread: state.markedUnread,
+    pinned: state.pinned,
     tags: state.tags,
     identityKey,
   });

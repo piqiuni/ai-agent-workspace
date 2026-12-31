@@ -9,7 +9,11 @@ import {
   resolveConcreteEffort,
   resolveConcreteModel,
 } from '../../lib/cliModelCatalog';
-import type { HostProviderCapability } from '../../lib/api';
+import type { HostProviderAuthProvider, HostProviderCapability } from '../../lib/api';
+import {
+  resolveCliModelPickerStatus,
+  type CliModelPickerStatus,
+} from '../../lib/useProviderAuthMatrix';
 
 export function useHostModelCatalog(hostId: string | null) {
   const [modelsByHost, setModelsByHost] = useState<Record<string, ModelInfo[]>>({});
@@ -38,6 +42,7 @@ export function buildComposerProviderGroups({
   hostId,
   currentProvider,
   capabilitiesByProvider,
+  providerAuthByProvider,
   codexHostModels,
   modelsByProvider,
   disabledReason,
@@ -45,6 +50,7 @@ export function buildComposerProviderGroups({
   hostId: string | null;
   currentProvider: ProviderId;
   capabilitiesByProvider: Record<string, HostProviderCapability>;
+  providerAuthByProvider?: Partial<Record<ProviderId, HostProviderAuthProvider>>;
   codexHostModels: readonly ModelInfo[];
   modelsByProvider?: Partial<Record<ProviderId, readonly ModelInfo[]>>;
   disabledReason: string;
@@ -58,6 +64,7 @@ export function buildComposerProviderGroups({
       label: CLI_PROVIDER_LABELS[id],
       enabled: !unavailable,
       reason: unavailable ? disabledReason : null,
+      authStatus: resolveCliModelPickerStatus(id, providerAuthByProvider?.[id], cap),
       models: modelsForProvider(id, codexHostModels, modelsByProvider),
     };
   });
@@ -329,10 +336,12 @@ export function ComposerMenuChips({
   disabled,
   menus,
   isCrossAgent = false,
+  cliStatus = null,
 }: {
   disabled: boolean;
   menus: ComposerMenusHandle;
   isCrossAgent?: boolean;
+  cliStatus?: CliModelPickerStatus | null;
 }) {
   const { t } = useT();
   const {
@@ -354,6 +363,7 @@ export function ComposerMenuChips({
         isCrossAgent={isCrossAgent}
         displayModel={displayModel}
         displayEffort={displayEffort}
+        cliStatus={cliStatus}
         open={menu === 'modelEffort'}
         disabled={disabled}
         onToggle={() => toggleMenu('modelEffort')}
@@ -410,6 +420,8 @@ export function ComposerMenus({
   providerGroups,
   activeProvider,
   onSelectProviderModel,
+  onRefreshCliStatus,
+  refreshingCliStatus = false,
 }: {
   menus: ComposerMenusHandle;
   sessionModel?: string | null;
@@ -417,6 +429,8 @@ export function ComposerMenus({
   providerGroups?: readonly ComposerModelProviderGroup[];
   activeProvider?: ProviderId;
   onSelectProviderModel?: (provider: ProviderId, entry: ModelInfo) => void;
+  onRefreshCliStatus?: (provider: ProviderId) => void;
+  refreshingCliStatus?: boolean;
 }) {
   const { t } = useT();
   const {
@@ -602,6 +616,8 @@ export function ComposerMenus({
         }}
         onChangeEffort={(value) => setEffortOverride(value)}
         onResetEffort={() => setEffortOverride('')}
+        onRefreshCliStatus={onRefreshCliStatus}
+        refreshingCliStatus={refreshingCliStatus}
         onClose={closeMenu}
       />
     </>
