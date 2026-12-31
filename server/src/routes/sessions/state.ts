@@ -65,7 +65,8 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
   result: T,
 ): T {
   const identityKey = conversationIdentityKey({ providerId: provider, hostId: host.id, nativeId });
-  const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
+  const savedState = getConversationState(userId, identityKey);
+  const savedCustomTitle = savedState?.customTitle ?? null;
   const paseoMatch =
     host.config.kind === "local" ? findLocalPaseoAgentForUnderlying(provider, nativeId) : null;
   let localCodexOverlay: Record<string, unknown> = {};
@@ -116,9 +117,11 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
   );
   return {
     ...result,
-    session: normalizeExternalActivity(
-      savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
-    ),
+    session: normalizeExternalActivity({
+      ...(savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched),
+      pinned: savedState?.pinned ?? false,
+      tags: savedState?.tags ?? [],
+    }),
   };
 }
 

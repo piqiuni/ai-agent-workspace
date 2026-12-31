@@ -437,7 +437,7 @@ test('AgentProviderBadge renders filled pill boxes and PaseoHostTree removes red
   // Session tags + overflow pill render cleanly
   assert.match(html, /session-tag--tone-0[^>]*>重要</);
   assert.match(html, /session-tag--tone-0[^>]*>Bug</);
-  assert.match(html, /session-tag--more">\+1</);
+  assert.match(html, /session-tag--more"[^>]*>\+1</);
   // Manually markedUnread session displays unread dot
   assert.match(html, /paseo-session-row__unread/);
 });
