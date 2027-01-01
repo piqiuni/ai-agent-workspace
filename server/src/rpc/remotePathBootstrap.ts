@@ -1,4 +1,5 @@
 import path from "node:path";
+import { quote } from "./ssh.js";
 
 /**
  * Standard POSIX user-space binary directories omitted by non-login SSH shells
@@ -86,6 +87,31 @@ export function wrapRemoteShellCommand(command: string): string {
     return command;
   }
   return `${REMOTE_PATH_BOOTSTRAP_PREFIX} ${trimmed}`;
+}
+
+/**
+ * Enforce the finite-command deadline on the POSIX worker as well as the local
+ * OpenSSH child. Disconnecting the local client is not enough to terminate a
+ * command that detached itself from the SSH channel. `timeout` starts the
+ * wrapped shell in a separate process group and sends KILL to the whole group.
+ */
+export function wrapRemoteDeadlineCommand(
+  command: string,
+  timeoutMs: number,
+): string {
+  const trimmed = command.trim();
+  if (!trimmed || trimmed.includes("\u0000")) {
+    throw new Error("remote shell command is empty or contains a null byte");
+  }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
+    throw new RangeError("timeoutMs must be a non-negative safe integer");
+  }
+  const seconds = Math.max(0.001, timeoutMs / 1_000).toFixed(3);
+  return (
+    "if command -v timeout >/dev/null 2>&1; then " +
+    `exec timeout -s KILL ${seconds}s sh -c ${quote(trimmed)}; ` +
+    `else ${trimmed}; fi`
+  );
 }
 
 export function isSshCommandExecutable(command: string): boolean {
