@@ -11,6 +11,9 @@ WorkItem archive overlay are documented in [Project execution history](project-r
 Project review preview, explicit confirmation and source conflict behavior are
 documented in [Review drafts](pm-review-drafts.md).
 
+Provider, Display, and End-to-end speed fields and their ordered-event adapter
+contract are documented in [Trusted TPS metrics](trusted-tps-metrics.md).
+
 ## Product health
 
 `GET /api/health` is unauthenticated and returns

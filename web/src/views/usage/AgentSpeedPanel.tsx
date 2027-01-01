@@ -12,6 +12,7 @@ import {
   subscribeUsageSpeedPrefs,
 } from '../../lib/usageSpeedPrefs';
 import { AgentSpeedSessionList } from './AgentSpeedSessionList';
+import { TrustedTpsMetrics } from './TrustedTpsMetrics';
 import { useAgentSpeedStream } from './useAgentSpeedStream';
 import { formatTokensCompact } from './usageFormat';
 
@@ -57,6 +58,7 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
     activeSessions,
     finishedHostNames,
     hostBreakdownLabel,
+    trustedTps,
   } = view;
   const isActive = concurrency > 0;
   const isDecaying = !isActive && displayTps > 0;
@@ -261,6 +263,8 @@ export function AgentSpeedPanel({ initialSpeed = null, autoLoad = true }: AgentS
           </svg>
         </div>
       </div>
+
+      {prefs.metrics.tps ? <TrustedTpsMetrics metrics={trustedTps} /> : null}
 
       {hasTraffic ? (
         <AgentSpeedSessionList byHost={byHost} activeSessions={activeSessions} tpsMode={tpsMode} />

@@ -1,9 +1,11 @@
 import { desktopBridge } from './desktop';
+import { aggregateTrustedTpsMetrics } from './trustedTps';
 import type {
   UsageSpeedHostItem,
   UsageSpeedPanelConfig,
   UsageSpeedSessionItem,
   UsageSpeedSnapshot,
+  UsageTrustedTpsMetrics,
   UsageTpsMode,
 } from './api';
 
@@ -183,6 +185,7 @@ export interface DerivedSpeedView {
   activeHostNames: string[];
   finishedHostNames: string[];
   hostBreakdownLabel: string;
+  trustedTps: UsageTrustedTpsMetrics;
 }
 
 function uniqueNames(items: readonly string[]): string[] {
@@ -215,6 +218,9 @@ export function selectSpeedForPrefs(
   const activeSessions = (speed?.activeSessions ?? []).filter(
     (s) => !filtered || prefs.hostIds.includes(s.hostId),
   );
+  const trustedTps = filtered
+    ? aggregateTrustedTpsMetrics(byHost.map((host) => host.trustedTps))
+    : aggregateTrustedTpsMetrics([speed?.trustedTps]);
 
   let concurrency = 0;
   let currentTps = 0;
@@ -313,5 +319,6 @@ export function selectSpeedForPrefs(
     activeHostNames,
     finishedHostNames,
     hostBreakdownLabel,
+    trustedTps,
   };
 }

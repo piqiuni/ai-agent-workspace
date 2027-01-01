@@ -824,6 +824,118 @@ test("Wave 10A: GET /api/usage/speed tracks cross-host concurrency, TPS, 12-buck
   }
 });
 
+test("GET /api/usage/speed exposes separate trusted Provider, Display, and End-to-end TPS fields", async () => {
+  const {
+    createTrustedTpsMetricsAdapter,
+    resetTrustedTpsMetrics,
+  } = await import("../src/usage/trustedTpsStore.js");
+  const {
+    recordSpeedEvent,
+    resetSpeedTracker,
+  } = await import("../src/usage/speedTracker.js");
+  resetSpeedTracker();
+  resetTrustedTpsMetrics();
+  let monotonicMs = 1_000;
+  const tpsClock = {
+    clockDomain: "client:usage-api-test",
+    nowMonotonicMs: () => monotonicMs,
+  };
+  const adapter = createTrustedTpsMetricsAdapter(userA.id, tpsClock);
+  const identity = {
+    hostId: hostA.id,
+    providerId: "codex",
+    sessionId: "trusted-tps-session",
+    turnId: "trusted-tps-turn",
+    agentGeneration: "generation-1",
+    connectionEpoch: "epoch-1",
+  };
+  adapter.accept({
+    ...identity,
+    eventId: "trusted-tps-event-1",
+    sequence: 1,
+    type: "dispatch_accepted",
+  });
+  monotonicMs = 2_000;
+  adapter.accept({
+    ...identity,
+    eventId: "trusted-tps-event-2",
+    sequence: 2,
+    type: "verified_display_tokens",
+    cumulativeOutputTokens: 10,
+  });
+  monotonicMs = 3_000;
+  adapter.accept({
+    ...identity,
+    eventId: "trusted-tps-event-3",
+    sequence: 3,
+    type: "verified_display_tokens",
+    cumulativeOutputTokens: 20,
+  });
+  monotonicMs = 4_000;
+  adapter.accept({
+    ...identity,
+    eventId: "trusted-tps-event-4",
+    sequence: 4,
+    type: "verified_provider_usage",
+    outputTokens: 20,
+    providerClockDomain: "provider:remote-a",
+    generationStartedAtProviderMs: 9_000_000,
+    generationEndedAtProviderMs: 9_002_000,
+  });
+  monotonicMs = 5_000;
+  adapter.accept({
+    ...identity,
+    eventId: "trusted-tps-event-5",
+    sequence: 5,
+    type: "terminal_projection",
+    status: "completed",
+  });
+  recordSpeedEvent({
+    userId: userA.id,
+    hostId: hostA.id,
+    hostName: hostA.config.name,
+    provider: "codex",
+    sessionId: identity.sessionId,
+    model: "gpt-test",
+    deltaOutputTokens: 20,
+    active: true,
+    timestamp: fixedNow,
+  });
+
+  const { server, base } = await openTestServer({ tpsClock });
+  try {
+    const response = await fetch(`${base}/api/usage/speed`, {
+      headers: headersFor(tokenA, base),
+    });
+    assert.equal(response.status, 200);
+    const snapshot = (await response.json()) as {
+      trustedTps?: {
+        provider: { value: number | null; source: string };
+        display: { value: number | null; source: string };
+        endToEnd: { value: number | null; source: string };
+      };
+      activeSessions: Array<{
+        sessionId: string;
+        trustedTps?: { provider: { value: number | null } };
+      }>;
+    };
+    assert.equal(snapshot.trustedTps?.provider.value, 10);
+    assert.equal(snapshot.trustedTps?.provider.source, "provider_usage");
+    assert.equal(snapshot.trustedTps?.display.value, 10);
+    assert.equal(snapshot.trustedTps?.display.source, "client_stream");
+    assert.equal(snapshot.trustedTps?.endToEnd.value, 5);
+    assert.equal(
+      snapshot.activeSessions.find((item) => item.sessionId === identity.sessionId)
+        ?.trustedTps?.provider.value,
+      10,
+    );
+  } finally {
+    resetTrustedTpsMetrics();
+    resetSpeedTracker();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test.after(() => {
   dbMod.db.close();
   fs.rmSync(tempRoot, { recursive: true, force: true });

@@ -11,6 +11,7 @@ import {
   pickModeTps,
 } from '../../lib/usageSpeedPrefs';
 import { providerBadgeClass, providerDisplayName } from './usageFormat';
+import { TrustedTpsRow } from './TrustedTpsMetrics';
 
 export interface AgentSpeedSessionListProps {
   byHost: readonly UsageSpeedHostItem[];
@@ -54,6 +55,12 @@ export function AgentSpeedSessionList({
                   <span className="agent-speed-row__meta">
                     {`${t('usage.speed.hostConcurrency', { count: host.activeConcurrency })} · ${formatSpeedTps(hostTps)} tok/s`}
                   </span>
+                  {host.trustedTps ? (
+                    <TrustedTpsRow
+                      metrics={host.trustedTps}
+                      testId={`trusted-tps-host-${host.hostId}`}
+                    />
+                  ) : null}
                 </li>
               );
             })}
@@ -91,6 +98,12 @@ export function AgentSpeedSessionList({
                       ? t('usage.speed.sessionThinking')
                       : `${formatSpeedTps(sessTps)} tok/s${ttft ? ` · ${t('usage.speed.ttftLabel', { ms: ttft })}` : ''}`}
                   </span>
+                  {sess.trustedTps ? (
+                    <TrustedTpsRow
+                      metrics={sess.trustedTps}
+                      testId={`trusted-tps-session-${sess.hostId}-${sess.provider}-${sess.sessionId}`}
+                    />
+                  ) : null}
                 </li>
               );
             })}

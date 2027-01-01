@@ -422,6 +422,16 @@
 .agent-speed-panel__body { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
 .agent-speed-panel__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); gap: 8px; }
 .agent-speed-panel__stat { display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 9px 10px; border-left: 2px solid var(--line-subtle); min-width: 0; }
+.trusted-tps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line-subtle); padding-top: 10px; }
+.trusted-tps__metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 2px 10px; border-left: 1px solid var(--line-subtle); }
+.trusted-tps__metric:first-child { border-left: 0; padding-left: 0; }
+.trusted-tps__label { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: var(--fs-2xs); }
+.trusted-tps__value { color: var(--text); font-family: var(--mono-font); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.trusted-tps__metric.is-stale .trusted-tps__value { color: var(--warn-text); }
+.trusted-tps__metric.is-unavailable .trusted-tps__value { color: var(--muted); }
+.trusted-tps__state { color: var(--warn-text); font-size: var(--fs-2xs); }
+.agent-speed-row__trusted { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 3px 10px; color: var(--faint); font-family: var(--mono-font); font-size: var(--fs-2xs); }
+.agent-speed-row__trusted > span { overflow-wrap: anywhere; }
 .agent-speed-panel__val { color: var(--text); font-family: var(--mono-font); font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -0.02em; }
 .agent-speed-panel__sub { color: var(--faint); font-family: var(--mono-font); font-size: var(--fs-2xs); font-weight: 400; }
 .agent-speed-panel .agent-speed-metric__label { color: var(--faint); font-size: var(--fs-2xs); font-weight: 400; }
@@ -451,6 +461,9 @@
   .usage-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .usage-kpi-card[data-kpi="cost"] { grid-row: 1; }
   .usage-charts-grid, .agent-speed-panel__lists { grid-template-columns: minmax(0, 1fr); }
+  .trusted-tps { grid-template-columns: minmax(0, 1fr); }
+  .trusted-tps__metric { border-left: 0; border-top: 1px solid var(--line-subtle); padding: 8px 0 0; }
+  .trusted-tps__metric:first-child { border-top: 0; padding-top: 2px; }
   .usage-toolbar__filters { order: 3; flex-basis: 100%; }
   .usage-shell .canvas-card__title-group { flex-wrap: wrap; }
   .usage-shell .usage-quota-card--agy-unified { grid-column: 1 / -1; }
