@@ -439,7 +439,7 @@ export async function checkStaticUi(baseUrl) {
   return { htmlBytes: html.length, assets: assets.length, assetFailures: failures };
 }
 
-async function renderUi(baseUrl) {
+async function renderUi(baseUrl, { localOwnerMode = false } = {}) {
   const browser = await chromium.launch({
     channel: process.env.PLAYWRIGHT_CHANNEL || "msedge",
   });
@@ -449,16 +449,27 @@ async function renderUi(baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 15_000 });
-    await page.locator(".login-card").waitFor({ timeout: 15_000 });
-    const label = await page.locator(".login-mark span").innerText();
+    const expectedSurface = localOwnerMode ? ".console" : ".login-card";
+    await page.locator(expectedSurface).waitFor({ timeout: 15_000 });
+    const loginVisible = await page.locator(".login-card").isVisible().catch(() => false);
+    const consoleVisible = await page.locator(".console").isVisible().catch(() => false);
     const passwordInputs = await page.locator("input[type=password]").count();
     const title = await page.title();
     const bodyText = (await page.locator("body").innerText()).trim();
+    const authMode = localOwnerMode ? "local-owner" : "session";
+    const surfaceMatches = localOwnerMode
+      ? consoleVisible && !loginVisible
+      : loginVisible && passwordInputs > 0;
     return {
-      ok: passwordInputs > 0 && pageErrors.length === 0 && bodyText.length > 0,
+      ok: surfaceMatches && pageErrors.length === 0 && bodyText.length > 0,
+      authMode,
       title,
-      label,
+      label: localOwnerMode
+        ? null
+        : await page.locator(".login-mark span").innerText().catch(() => null),
       passwordInputs,
+      loginVisible,
+      consoleVisible,
       bodyTextLength: bodyText.length,
       pageErrors,
     };
@@ -493,6 +504,13 @@ export function processIdentity(processId) {
 }
 
 export function acceptanceGates(report) {
+  const setupStatus = report.gateway?.setupStatus?.body;
+  const localOwnerMode = setupStatus?.localOwnerMode === true;
+  const setupRequired = setupStatus?.required === true;
+  const browserAuthMode = report.ui?.browser?.authMode;
+  const authEntryValid = localOwnerMode
+    ? setupRequired === false && browserAuthMode === "local-owner"
+    : setupRequired === true && browserAuthMode === "session";
   const gates = {
     sha256Matches: report.package?.sha256MatchesExpected === true,
     payloadComplete: report.extraction?.layout?.ok === true,
@@ -508,7 +526,7 @@ export function acceptanceGates(report) {
     gatewayVersionMatchesPackage:
       typeof report.package?.versionFromName === "string" &&
       report.gateway?.health?.version === report.package?.versionFromName,
-    setupRequired: report.gateway?.setupStatus?.body?.required === true,
+    authEntryValid,
     staticAssets: report.ui?.static?.assets > 0 && report.ui?.static?.assetFailures?.length === 0,
     browserUi: report.ui?.browser?.ok === true,
     gracefulShutdown: report.gateway?.termination?.graceful === true,
@@ -638,7 +656,9 @@ export async function runWindowsInstallAcceptance(options) {
       const staticUi = await checkStaticUi(`http://127.0.0.1:${port}`);
       let browserUi;
       try {
-        browserUi = await renderUi(`http://127.0.0.1:${port}`);
+        browserUi = await renderUi(`http://127.0.0.1:${port}`, {
+          localOwnerMode: report.gateway.setupStatus?.body?.localOwnerMode === true,
+        });
       } catch (error) {
         browserUi = { ok: false, error: error.message };
         report.issues.push({ code: "browser-unavailable", message: error.message });

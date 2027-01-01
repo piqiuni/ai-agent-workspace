@@ -146,21 +146,37 @@ test("acceptance gates only pass when every declared check passed", () => {
     },
     gateway: {
       health: { ok: true, product: "ai-agent-workspace", version: "0.1.12" },
-      setupStatus: { body: { required: true } },
+      setupStatus: { body: { required: false, localOwnerMode: true } },
       termination: { graceful: true },
       portReleased: true,
     },
     ui: {
       static: { assets: 2, assetFailures: [] },
-      browser: { ok: true },
+      browser: { ok: true, authMode: "local-owner" },
     },
     cleanup: { removed: true },
   };
   const pass = acceptanceGates(passing);
   assert.equal(pass.ok, true);
   assert.equal(Object.values(pass.gates).every(Boolean), true);
+  const sessionPass = acceptanceGates({
+    ...passing,
+    gateway: {
+      ...passing.gateway,
+      setupStatus: { body: { required: true, localOwnerMode: false } },
+    },
+    ui: {
+      ...passing.ui,
+      browser: { ok: true, authMode: "session" },
+    },
+  });
+  assert.equal(sessionPass.ok, true);
 
   const failures = {
+    authEntryValid: {
+      ...passing,
+      ui: { ...passing.ui, browser: { ok: true, authMode: "session" } },
+    },
     gracefulShutdown: {
       ...passing,
       gateway: { ...passing.gateway, termination: { graceful: false } },

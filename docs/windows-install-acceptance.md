@@ -77,13 +77,16 @@ npm run acceptance:windows-install -- --package "artifacts/windows-0.1.11-202612
    `gateway/node_modules/express` 完整。
 4. 在临时 `CODEX_HUB_DATA` 和隔离端口启动自带 Gateway，`/api/health`
    返回 `ok: true`、`product: "ai-agent-workspace"`、`version` 与包名版本一致；
-   `/api/auth/setup-status` 在空数据目录返回 `required: true`。
-5. 静态资源可加载；Edge 渲染首次启动页面（`.login-card`、密码输入、无 pageerror）。
+   `/api/auth/setup-status` 返回与运行模式一致的入口契约：受管回环 Gateway 使用
+   `localOwnerMode: true` / `required: false`，普通会话模式使用
+   `localOwnerMode: false` / `required: true`。
+5. 静态资源可加载；Edge 按 API 声明的入口模式渲染（本机所有者为 `.console` 且不出现
+   登录墙，普通会话为 `.login-card` 且显示密码输入），运行期间无 pageerror。
 6. 通过 stdin `shutdown` 优雅退出 Gateway，端口释放，临时目录删除。
 
 PASS 只在以下 gate 全部为 true 后计算，且计算发生在进程清理与临时目录删除之后：
 SHA-256 与显式预期值一致、payload 完整、ProductVersion 与 FileVersion 分别匹配包名版本、
-health ok、product 正确、health version 与包名版本一致、setup required、静态/浏览器 UI、
+health ok、product 正确、health version 与包名版本一致、API 与浏览器入口模式一致、静态/浏览器 UI、
 `termination.graceful=true`、
 `portReleased=true`、`cleanup.removed=true`。dry-run 输出 `DIAGNOSTIC` 且
 `accepted=false`，不构成验收。
