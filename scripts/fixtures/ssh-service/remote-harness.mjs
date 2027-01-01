@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { spawnSyncCaptured } from "../../file-backed-process-capture.mjs";
 
 export const REMOTE_RUN_PREFIX = "aiaw-ssh-service-hmr-";
 export const REMOTE_RUN_ID_RE = /^[a-f0-9]{16}$/;
@@ -262,7 +263,14 @@ export function createSshRunner({
       return ["ssh", ...options, "--", target, ...argv];
     },
     run(argv, runOptions = {}) {
-      return normalize(spawnSync("ssh", [...options, "--", target, ...argv], {
+      const sshArgs = [...options, "--", target, ...argv];
+      if (process.platform === "win32") {
+        return normalize(spawnSyncCaptured("ssh", sshArgs, {
+          timeoutMs: runOptions.timeoutMs ?? 15_000,
+          maxBuffer: MAX_FILE_BYTES,
+        }));
+      }
+      return normalize(spawnSync("ssh", sshArgs, {
         encoding: "utf8",
         windowsHide: true,
         timeout: runOptions.timeoutMs ?? 15_000,

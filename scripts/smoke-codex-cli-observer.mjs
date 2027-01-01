@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import process from "node:process";
 
+import { spawnSyncCaptured } from "./file-backed-process-capture.mjs";
 import {
   assessTier2Preflight,
 } from "./tier2-preflight.mjs";
@@ -27,10 +27,8 @@ if (!assessment.ready) {
 }
 
 const config = configFromEnv(process.env, profile);
-const result = spawnSync("ssh", buildObserverSshArgs(config), {
-  encoding: "utf8",
-  timeout: 20_000,
-  windowsHide: true,
+const result = spawnSyncCaptured("ssh", buildObserverSshArgs(config), {
+  timeoutMs: 20_000,
   maxBuffer: 256 * 1024,
 });
 

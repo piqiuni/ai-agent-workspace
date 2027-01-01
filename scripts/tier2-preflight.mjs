@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
 import process from "node:process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { spawnSyncCaptured } from "./file-backed-process-capture.mjs";
 
 import {
   buildSshArgs,
@@ -312,10 +312,8 @@ function parseCli(argv) {
 }
 
 function sshRunner(args, { timeoutMs }) {
-  const result = spawnSync("ssh", args, {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    windowsHide: true,
+  const result = spawnSyncCaptured("ssh", args, {
+    timeoutMs,
     maxBuffer: 256 * 1024,
   });
   return {

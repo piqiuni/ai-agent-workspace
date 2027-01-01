@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
@@ -29,12 +28,11 @@ import { runRawSshTunnelChecks } from "./native-multimachine-tunnels.mjs";
 import { runAcceptanceUi } from "./native-multimachine-ui.mjs";
 import { runTier2Preflight } from "./tier2-preflight.mjs";
 import { sanitizeDiagnosticText } from "./native-multimachine-acceptance-config.mjs";
+import { spawnSyncCaptured } from "./file-backed-process-capture.mjs";
 
 function sshRunner(args, { timeoutMs }) {
-  const result = spawnSync("ssh", args, {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    windowsHide: true,
+  const result = spawnSyncCaptured("ssh", args, {
+    timeoutMs,
     maxBuffer: 256 * 1024,
   });
   return {
