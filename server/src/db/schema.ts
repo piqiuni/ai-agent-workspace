@@ -17,6 +17,7 @@ import { ensureMediaRefSchema } from "./mediaRefSchema.js";
 import { ensureMcpTokensSchema } from "./mcpTokens.js";
 import { ensureWorkspaceLifecycleColumns } from "./workspaceLifecycle.js";
 import { ensureCodexInputSchema } from "./codexInputSchema.js";
+import { ensureAgentMessageSchema } from "./agentMessageSchema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -771,5 +772,6 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureAgentCapacitySchema(database);
   ensureMcpTokensSchema(database);
   ensureWorkspaceLifecycleColumns(database);
+  ensureAgentMessageSchema(database);
   reconcileWorkspaceIdentities(database);
 }

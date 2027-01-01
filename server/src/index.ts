@@ -78,6 +78,7 @@ import { sessionsRouter } from "./routes/sessions.js";
 import { claudeResumeRouter, claudeSettingsRouter } from "./routes/claudeResume.js";
 import { toolPolicyRouter } from "./routes/toolPolicy.js";
 import { handoffRouter } from "./routes/handoff.js";
+import { agentMessagesRouter } from "./routes/agentMessages.js";
 import { checkpointsRouter } from "./routes/checkpoints.js";
 import {
   serviceHostProxy,
@@ -421,6 +422,7 @@ app.use("/api", runtimeMetricsMiddleware());
 app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
+app.use("/api/agent-messages", agentMessagesRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", paseoImportRouter);
 app.use("/api/ssh-config", sshConfigRouter);

@@ -2,6 +2,17 @@
 // consumers do not need to change their imports.
 export * from './api/types';
 export type {
+  AgentMessageEvent,
+  AgentMessageEventsResponse,
+  AgentMessageMode,
+  AgentMessageRecord,
+  AgentMessageTargetCandidate,
+  AgentMessageTargetIdentity,
+  AgentMessageTargetsResponse,
+  AgentTurnSettlementState,
+  SubmitAgentMessageInput,
+} from './api/agentMessages';
+export type {
   TaskWorkspace,
   TaskWorkspaceSession,
   TaskWorkspacesResponse,
@@ -117,6 +128,7 @@ export { codexTerminalSocketUrl } from './api/terminal';
 export { mediaUrlOf } from './api/media';
 
 import { authApi } from './api/auth';
+import { agentMessagesApi } from './api/agentMessages';
 import { checkpointsApi } from './api/checkpoints';
 import { providerAccountsApi } from './api/providerAccounts';
 import { githubAuthApi } from './api/githubAuth';
@@ -274,6 +286,7 @@ const lazyMcpTokensApi: McpTokensApi = {
 
 export const api = {
   ...authApi,
+  agentMessages: agentMessagesApi,
   ...checkpointsApi,
   ...githubAuthApi,
   ...gitApi,

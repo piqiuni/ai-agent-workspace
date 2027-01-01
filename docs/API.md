@@ -1118,6 +1118,10 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control/diagnose` | - | `{ threadId, readOnly, connected, hostStatus, activeTurn, queuedInput, pendingApprovals, pendingRequests, inputControl, blockers, handoffReady }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
+| GET | `/api/agent-messages/targets` | `hostId?`, `providerId?`, `fresh=1` | `channel: "live-agent-message"`, target identities/generations, and separate `readOnlyContextMention: { readOnly: true }` |
+| POST | `/api/agent-messages` | `{ messageId, target, mode: "queue"\|"steer"\|"interrupt", text, expectedTurnId? }` | 202 dispatch receipt; exact retries return the existing 200 receipt |
+| GET | `/api/agent-messages/:messageId` | - | `{ message: AgentMessageRecord }` with separate delivery receipt and turn settlement |
+| GET | `/api/agent-messages/:messageId/events` | `cursor?`, `connectionEpoch?`, `follow=1` | JSON event snapshot or SSE events fenced by generation and connection epoch |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/search` | `q`, `host`, `project`, `provider`, `status`, `archived=0\|1\|all`, `includeContent=0\|1`, `limit`, `fresh=1` | `{ results: [{ session, score, matchedFields, snippet }], total, scannedContent, warnings }` |
 | GET | `/api/sessions/naming/settings` | - | `{ settings, presets }` |

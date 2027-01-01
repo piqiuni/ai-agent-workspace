@@ -196,7 +196,9 @@ export function ComposerMentionChipBar({
         const view =
           aggregateCitationChipView(entry.citation, entry.hostName, t) ??
           mentionChipView(entry.citation, entry.hostName, t);
-        const providerLabel = mentionProviderLabel(entry.citation.source.providerId, t);
+        const providerLabel = entry.citation.source.nativeId.startsWith('aggregate:host:')
+          ? t('composer.agentMessage.readOnlyContext')
+          : mentionProviderLabel(entry.citation.source.providerId, t);
         const shortTitle = truncateChipTitle(view.title, 19);
         const tooltip = [view.title, view.source, view.snapshot, view.preview]
           .filter(Boolean)

@@ -40,6 +40,7 @@ import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 import { usePendingMessages, type PendingMessage } from './composer/usePendingMessages';
 import { composerAttachmentState, composerImageAccept, useComposerImageAttachments } from './composer/composerAttachments';
+import { AgentMessageDialog } from './composer/AgentMessageDialog';
 export interface ComposerProps {
   userId?: string | null; hostId: string | null;
   sessionId: string | null;
@@ -597,6 +598,7 @@ function ScopedComposer({
             <ComposerMenuChips disabled={disabled} menus={menus} isCrossAgent={isCrossAgentHandoff} cliStatus={activeCliStatus} />
           </div>
           <div className="composer-utilities">
+          <AgentMessageDialog defaultHostId={hostId} />
           <ComposerImageAttachButton label={imageInputBlockReason ?? t('composer.aria.attachImages')} disabled={!hasSession || !imageInputAllowed || disabled || sendingBlocked} onClick={() => fileInputRef.current?.click()} uploading={uploading} />
           <IconButton icon={Link2} label={t('composer.aria.reference')} aria-expanded={pickers.mentionOpen} aria-controls="composer-mention-picker" disabled={disabled} onClick={pickers.toggleMentionPicker} />
           <PromptTemplatesTrigger templates={activeTemplates} provider={targetProvider} disabled={disabled} open={templatesOpen} onToggle={() => { menus.closeMenu(); pickers.closePickers(); setReuseOpen(false); setTemplatesOpen((v) => !v); }} />
