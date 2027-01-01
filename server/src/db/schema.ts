@@ -16,6 +16,7 @@ import { ensureAgentCapacitySchema } from "./agentCapacitySchema.js";
 import { ensureMediaRefSchema } from "./mediaRefSchema.js";
 import { ensureMcpTokensSchema } from "./mcpTokens.js";
 import { ensureWorkspaceLifecycleColumns } from "./workspaceLifecycle.js";
+import { ensureCodexInputSchema } from "./codexInputSchema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -326,6 +327,8 @@ CREATE TABLE IF NOT EXISTS codex_input_ownership (
     CHECK (state IN ('ready', 'reserved', 'dispatching', 'switching', 'outcome_unknown')),
   operation_id TEXT,
   owner_epoch INTEGER NOT NULL DEFAULT 0,
+  permission_mode TEXT NOT NULL DEFAULT 'default'
+    CHECK (permission_mode IN ('default', 'readonly', 'workspace', 'full')),
   PRIMARY KEY (user_id, host_id, thread_id)
 );
 CREATE TABLE IF NOT EXISTS conversation_forks (
@@ -668,29 +671,7 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
     }
   }
 
-  const codexInputColumns = new Set(
-    (database.prepare("PRAGMA table_info(codex_input_ownership)").all() as Array<{ name: string }>)
-      .map((column) => column.name),
-  );
-  if (!codexInputColumns.has("state")) {
-    database.exec(
-      `ALTER TABLE codex_input_ownership ADD COLUMN state TEXT NOT NULL DEFAULT 'ready'
-        CHECK (state IN ('ready', 'reserved', 'dispatching', 'switching', 'outcome_unknown'))`,
-    );
-  }
-  if (!codexInputColumns.has("operation_id")) {
-    database.exec("ALTER TABLE codex_input_ownership ADD COLUMN operation_id TEXT");
-  }
-  if (!codexInputColumns.has("owner_epoch")) {
-    database.exec("ALTER TABLE codex_input_ownership ADD COLUMN owner_epoch INTEGER NOT NULL DEFAULT 0");
-  }
-  if (codexInputColumns.has("unresolved_operation")) {
-    database.exec(`
-      UPDATE codex_input_ownership
-      SET state = 'outcome_unknown', operation_id = unresolved_operation
-      WHERE unresolved_operation IS NOT NULL
-    `);
-  }
+  ensureCodexInputSchema(database);
 
   ensureMediaRefSchema(database);
 

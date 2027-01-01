@@ -24,7 +24,10 @@ import {
 } from "../../providers/codex/commandRunnerCapability.js";
 import { listSessions, mapThread } from "../../sessions.js";
 import { rememberSummary } from "../../sessions/cache.js";
-import { registerManagedCodexInput } from "../../codexInput.js";
+import {
+  registerManagedCodexInput,
+  type CodexInputPermission,
+} from "../../codexInput.js";
 import {
   pathWithinVerifiedScope,
   type VerifiedWorkspaceScope,
@@ -486,7 +489,11 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
       if (!sessionId) throw new Error("Codex did not return a new thread ID");
     }
-    registerManagedCodexInput(context.host, sessionId);
+    registerManagedCodexInput(
+      context.host,
+      sessionId,
+      runtimePermission as CodexInputPermission,
+    );
     const mapped = mapThread(thread);
     rememberSummary(context.host.id, sessionId, mapped);
     const session = {

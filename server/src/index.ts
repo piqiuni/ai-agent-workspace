@@ -138,6 +138,7 @@ import { closeAllLocalClaudeResumeTurns } from "./providers/claude/localResume.j
 import { closeAllEphemeralCodexTurns } from "./providers/codex/ephemeralTurn.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env, loadSecret } from "./env.js";
+import { resolveContainedWebFile } from "./webRoot.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
@@ -557,9 +558,8 @@ app.use((req: Request, res: Response, next) => {
     next();
     return;
   }
-  const root = path.resolve(env.webDir);
-  const absolute = path.resolve(root, `.${req.path}`);
-  if (!absolute.startsWith(root)) {
+  const absolute = resolveContainedWebFile(env.webDir, req.path);
+  if (!absolute) {
     next();
     return;
   }

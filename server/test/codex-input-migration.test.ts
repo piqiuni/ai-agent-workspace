@@ -81,4 +81,5 @@ test("legacy Codex input ownership rows migrate to durable operation states", ()
   assert.ok(result.columns.includes("state"));
   assert.ok(result.columns.includes("operation_id"));
   assert.ok(result.columns.includes("owner_epoch"));
+  assert.ok(result.columns.includes("permission_mode"));
 });

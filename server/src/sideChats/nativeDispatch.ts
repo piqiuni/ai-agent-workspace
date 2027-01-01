@@ -388,7 +388,7 @@ export async function createCodexSideChat(
   const thread = result.thread as Record<string, unknown> | undefined;
   const childNativeId = String(thread?.id ?? "").trim();
   if (!childNativeId) throw new SideChatError("Codex did not return the forked side thread ID", 502, "upstream_failed");
-  registerManagedCodexInput(host, childNativeId);
+  registerManagedCodexInput(host, childNativeId, codexSideChatPermission(permission));
   const state = registerNativeState({
     relationId, userId, hostId: host.id, providerId: "codex", parentNativeId: identity.nativeId,
     childNativeId, targetRoot, storage, model, effort, permission, boundary, activeTurnId: null,

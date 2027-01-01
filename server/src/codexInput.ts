@@ -4,11 +4,13 @@ import { RpcError } from "./rpc/transport.js";
 
 type Channel = "structured" | "pty";
 type State = "ready" | "reserved" | "dispatching" | "switching" | "outcome_unknown";
+export type CodexInputPermission = "default" | "readonly" | "workspace" | "full";
 type Row = {
   channel: Channel;
   state: State;
   operation_id: string | null;
   owner_epoch: number;
+  permission_mode: CodexInputPermission;
 };
 type Host = Pick<HostRow, "userId" | "id">;
 
@@ -28,12 +30,12 @@ export class InputWriteError extends Error {
 }
 
 const lookup = db.prepare(`
-  SELECT channel, state, operation_id, owner_epoch FROM codex_input_ownership
+  SELECT channel, state, operation_id, owner_epoch, permission_mode FROM codex_input_ownership
   WHERE user_id = ? AND host_id = ? AND thread_id = ?
 `);
 const register = db.prepare(`
-  INSERT OR IGNORE INTO codex_input_ownership (user_id, host_id, thread_id)
-  SELECT user_id, id, ? FROM hosts WHERE user_id = ? AND id = ?
+  INSERT OR IGNORE INTO codex_input_ownership (user_id, host_id, thread_id, permission_mode)
+  SELECT user_id, id, ?, ? FROM hosts WHERE user_id = ? AND id = ?
 `);
 const reserve = db.prepare(`
   UPDATE codex_input_ownership SET state = 'reserved', operation_id = ?
@@ -110,8 +112,19 @@ export function recoverAbandonedCodexInputOperations(): void {
 
 recoverAbandonedCodexInputOperations();
 
-export function registerManagedCodexInput(host: Host, threadId: string): void {
-  register.run(threadId, host.userId, host.id);
+export function registerManagedCodexInput(
+  host: Host,
+  threadId: string,
+  permission: CodexInputPermission = "default",
+): void {
+  register.run(threadId, permission, host.userId, host.id);
+}
+
+export function codexInputPermission(
+  host: Host,
+  threadId: string,
+): CodexInputPermission | null {
+  return rowFor(host, threadId)?.permission_mode ?? null;
 }
 
 export function codexInputStatus(host: Host, threadId: string) {

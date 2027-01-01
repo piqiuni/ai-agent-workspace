@@ -206,6 +206,20 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, async (req: Request
     }
     return;
   }
+  const pending = pendingRequestsFor(user.id, host.id).find(
+    (entry) => entry.id === String(req.params.requestId),
+  );
+  const pendingThreadId =
+    typeof pending?.params.threadId === "string" ? pending.params.threadId : null;
+  if (pendingThreadId) {
+    try {
+      assertStructuredApprovalOwner(host, pendingThreadId);
+    } catch (error) {
+      if (!(error instanceof InputWriteError)) throw error;
+      res.status(409).json({ error: error.message, code: error.code });
+      return;
+    }
+  }
   const outcome = respondToRequest(user.id, host.id, String(req.params.requestId), result);
   if (outcome === "outcome_unknown") {
     res.status(409).json({

@@ -16,6 +16,7 @@ const { HostConnection } = await import("../src/rpc/host-connection.js");
 const { connectionFor, respondToRequest } = await import("../src/hub.js");
 const {
   assertStructuredApprovalOwner,
+  codexInputPermission,
   codexInputStatus,
   handoffCodexInput,
   inspectCodexHandoffState,
@@ -67,7 +68,8 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
   const host = insertHost("a", "host-a", { name: "A", kind: "local" });
   const otherHost = insertHost("b", "host-b", { name: "B", kind: "local" });
   const thread = "thread-a";
-  registerManagedCodexInput(host, thread);
+  registerManagedCodexInput(host, thread, "workspace");
+  assert.equal(codexInputPermission(host, thread), "workspace");
   assert.equal(codexInputStatus(otherHost, thread).managed, false);
   assert.equal(codexInputStatus({ ...host, userId: "b" }, thread).managed, false);
   await assert.rejects(

@@ -20,12 +20,15 @@ compatibility report when transport establishment itself succeeded.
 
 ## Compatibility policy
 
-The gate is structural and capability-based, not a semver allowlist. A future
-Codex version passes when it satisfies the initialize contract consumed by
-Sovrel and its response can be identified without guessing. Its report says
-`support: "contract_only"` until the version is added to the verified matrix.
-Malformed, relative-path, multi-version, non-Codex, timed-out, and rejected
-responses fail closed before any workspace or model turn is created.
+The gate is structural and capability-based, not a semver parsing trick. A
+future version that satisfies the initialize contract is reported with
+`support: "contract_only"`, but remains blocked with
+`capability_matrix_required` until its provider methods are tested and the
+version is added to the verified matrix. This prevents a valid initialize
+response from being mistaken for evidence that a changed session protocol is
+agent-ready. Malformed, relative-path, multi-version, non-Codex, timed-out, and
+rejected responses also fail closed before any workspace or model turn is
+created.
 
 The initialize response does not enumerate every app-server method. Sovrel
 therefore does not infer `start`, `events`, `cancel`, or `collect` support from
@@ -45,8 +48,8 @@ Host `status`, connection epoch, report status, and timestamp together.
 
 Both released versions are recorded in
 `CODEX_APP_SERVER_VERIFIED_VERSIONS`. The deterministic test matrix also
-exercises a future version that satisfies the contract, malformed responses,
-provider mismatch, and timeout diagnostics. Native Windows-to-Linux acceptance
+exercises a contract-compatible future version that remains blocked, malformed
+responses, provider mismatch, and timeout diagnostics. Native Windows-to-Linux acceptance
 remains part of the separate multi-machine acceptance issue because it includes
 the full transport, workspace, model, progress, and cleanup path.
 
@@ -62,6 +65,7 @@ Failures use one of these stable codes:
 | `initialize_response_invalid` | a consumed response field was missing or malformed |
 | `provider_mismatch` | the initialized product did not identify itself as Codex |
 | `version_unrecognized` | Codex returned no single unambiguous provider version |
+| `capability_matrix_required` | initialize succeeded, but the version's provider methods are not verified |
 
 Messages are bounded and pass through secret and absolute-path redaction. The
 report includes a previous observed version when one is available, clearly

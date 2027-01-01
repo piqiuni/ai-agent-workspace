@@ -306,7 +306,7 @@ export async function createAndDispatchSession(
     const mapped = mapThread(started.thread);
     title = mapped.title;
     rememberSummary(host.id, sessionId, { ...mapped, id: sessionId, cwd: cwd ?? mapped.cwd });
-    registerManagedCodexInput(host, sessionId);
+    registerManagedCodexInput(host, sessionId, codexPermission(permission));
   } else {
     const connection = connectionFor(userId, host);
     await preflightCodexCommandRunner({
@@ -321,7 +321,7 @@ export async function createAndDispatchSession(
     title = mapped.title;
     if (!sessionId) throw new HandoffError("Codex did not return a new thread ID", 502, "upstream_failed");
     rememberSummary(host.id, sessionId, { ...mapped, id: sessionId, cwd: cwd ?? mapped.cwd });
-    registerManagedCodexInput(host, sessionId);
+    registerManagedCodexInput(host, sessionId, codexPermission(permission));
   }
   const sent = await dispatchToExistingSession({
     userId, host, provider: "codex", sessionId, text, cwd, model, effort, permission,

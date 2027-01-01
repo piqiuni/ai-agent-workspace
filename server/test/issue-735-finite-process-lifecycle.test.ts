@@ -3,9 +3,10 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 import type { HostConfig } from "../src/db.js";
+import { terminateProcessTreeAndWait } from "../src/providers/processTree.js";
 import { runFiniteProcess } from "../src/rpc/finite-process.js";
 import { runRemoteAsync } from "../src/rpc/host-remote-exec.js";
 import {
@@ -65,7 +66,36 @@ test("#735 process exit settles without waiting forever for a close event", asyn
   assert.equal(result.ok, true);
   assert.equal(result.code, 0);
   assert.equal(result.timedOut, false);
+  assert.equal(result.cleanup, "not_needed");
   assert.equal(result.stdout, "READY\n");
+});
+
+test("#735 a post-exit drain longer than the command deadline stays successful", async () => {
+  const child = new FakeChild();
+  const promise = runFiniteProcess(
+    {
+      command: "fixture",
+      args: [],
+      shell: false,
+      windowsHide: true,
+    },
+    {
+      timeoutMs: 30,
+      runtime: {
+        spawnFn: spawnReturning(child),
+        postExitDrainMs: 100,
+      },
+    },
+  );
+
+  await new Promise<void>((resolve) => setTimeout(resolve, 15));
+  child.emit("exit", 0, null);
+  const result = await promise;
+
+  assert.equal(result.ok, true);
+  assert.equal(result.timedOut, false);
+  assert.equal(result.code, 0);
+  assert.equal(result.cleanup, "not_needed");
 });
 
 test("#735 timeout uses one authoritative deadline and terminates the tree once", async () => {
@@ -99,7 +129,44 @@ test("#735 timeout uses one authoritative deadline and terminates the tree once"
   assert.equal(result.ok, false);
   assert.equal(result.timedOut, true);
   assert.equal(result.stdout, "DATA_IS_NOT_COMPLETION\n");
+  assert.equal(result.cleanup, "confirmed");
   assert.equal(terminateCalls, 1);
+});
+
+test("#735 timeout waits for a bounded cleanup result before settling", async () => {
+  const child = new FakeChild();
+  let settled = false;
+  let cleanupCalls = 0;
+  const promise = runFiniteProcess(
+    {
+      command: "fixture",
+      args: [],
+      shell: false,
+      windowsHide: true,
+    },
+    {
+      timeoutMs: 20,
+      runtime: {
+        spawnFn: spawnReturning(child),
+        cleanupTimeoutMs: 200,
+        terminateTree: async () => {
+          cleanupCalls += 1;
+          await new Promise<void>((resolve) => setTimeout(resolve, 35));
+          return false;
+        },
+      },
+    },
+  ).then((result) => {
+    settled = true;
+    return result;
+  });
+
+  await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  assert.equal(settled, false);
+  const result = await promise;
+  assert.equal(cleanupCalls, 1);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.cleanup, "unconfirmed");
 });
 
 test("#735 stdout overflow is bounded and terminates once", async () => {
@@ -232,6 +299,28 @@ test("#735 finite command matrix preserves exit, stdout, stderr, and bounded out
   }
 });
 
+test("#735 production cleanup waits until a live child tree is gone", async () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+    detached: process.platform !== "win32",
+    windowsHide: true,
+  });
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
+  });
+
+  assert.equal(
+    await terminateProcessTreeAndWait(child, {
+      sigkillDelayMs: 100,
+      confirmTimeoutMs: 5_000,
+    }),
+    true,
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+});
+
 test("#735 POSIX remote wrapper enforces the same finite deadline", () => {
   const wrapped = wrapRemoteDeadlineCommand(
     wrapRemoteShellCommand("'sh' '-c' 'printf %s'"),
@@ -239,6 +328,8 @@ test("#735 POSIX remote wrapper enforces the same finite deadline", () => {
   );
   assert.match(wrapped, /command -v timeout/);
   assert.match(wrapped, /exec timeout -s KILL 1\.250s sh -c /);
+  assert.match(wrapped, /command -v setsid/);
+  assert.match(wrapped, /kill -KILL -- -\$\$/);
   assert.ok(wrapped.includes("printf %s"));
 });
 

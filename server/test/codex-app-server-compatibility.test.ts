@@ -37,11 +37,10 @@ function validResponse(version: string) {
   };
 }
 
-test("compatibility matrix accepts verified and future contract-compatible Codex versions", () => {
+test("compatibility matrix accepts verified Codex versions", () => {
   const expected = [
     ["0.172.0", "verified_matrix"],
     ["0.180.0", "verified_matrix"],
-    ["9.9.9", "contract_only"],
   ] as const;
   for (const [version, support] of expected) {
     const assessed = assessCodexAppServerInitializeResult(
@@ -61,6 +60,20 @@ test("compatibility matrix accepts verified and future contract-compatible Codex
     assert.deepEqual(assessed.report.declaredCapabilities, capabilities);
     assert.equal(JSON.stringify(assessed.report).includes("fixture"), false);
   }
+});
+
+test("an unverified future version reports contracts but remains blocked", () => {
+  const assessed = assessCodexAppServerInitializeResult(
+    validResponse("9.9.9"),
+    capabilities,
+    { now },
+  );
+  assert.equal(assessed.ok, false);
+  assert.equal(assessed.report.status, "incompatible");
+  assert.equal(assessed.report.support, "contract_only");
+  assert.equal(assessed.report.errorCode, "capability_matrix_required");
+  assert.equal(assessed.report.transportConnected, true);
+  assert.match(assessed.report.nextAction ?? "", /verified Codex CLI|update Sovrel/i);
 });
 
 test("malformed initialize metadata fails closed without echoing paths or response values", () => {

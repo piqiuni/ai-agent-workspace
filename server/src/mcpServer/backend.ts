@@ -33,6 +33,7 @@ import {
   createLocalClaudeSession,
   mapGenericPermissionToClaudeMode,
 } from "../providers/claude/localResume.js";
+import { preflightCodexCommandRunner } from "../providers/codex/commandRunnerCapability.js";
 import { startLocalEphemeralCodexThread } from "../providers/codex/ephemeralTurn.js";
 import { mapThread } from "../sessions.js";
 import { rememberSummary } from "../sessions/cache.js";
@@ -400,12 +401,18 @@ export function createDefaultExternalMcpBackend(
         sessionId = started.sessionId;
       } else {
         const connection = connectionFor(userId, host);
+        await preflightCodexCommandRunner({
+          request: connection,
+          host,
+          permission,
+          cwd,
+        });
         const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
         thread = result?.thread;
         sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
         if (!sessionId) throw new ExternalMcpDomainError("upstream_failed", "Codex did not return a thread ID", 502);
       }
-      registerManagedCodexInput(host, sessionId);
+      registerManagedCodexInput(host, sessionId, permission);
       rememberSummary(host.id, sessionId, mapThread(thread));
       const status = await dispatchInitialSessionPrompt({
         userId,

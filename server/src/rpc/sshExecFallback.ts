@@ -45,6 +45,8 @@ export interface RemoteShellFallbackResult {
   stdout: string;
   stderr: string;
   via: "rpc" | "ssh";
+  stdoutOverflow?: boolean;
+  cleanup?: "not_needed" | "confirmed" | "unconfirmed";
 }
 
 function wrapWithCwd(script: string, cwd?: string): string {
@@ -77,6 +79,24 @@ async function runViaDirectSsh(
     stdout: res.stdout,
     stderr: res.stderr,
     via: "ssh",
+    ...(res.stdoutOverflow ? { stdoutOverflow: true } : {}),
+    ...(res.cleanup ? { cleanup: res.cleanup } : {}),
+  };
+}
+
+function boundRpcStdout(
+  value: string,
+  limitBytes: number | undefined,
+): { stdout: string; overflow: boolean } {
+  if (limitBytes === undefined) return { stdout: value, overflow: false };
+  if (!Number.isSafeInteger(limitBytes) || limitBytes <= 0) {
+    throw new RangeError("stdoutLimitBytes must be a positive safe integer");
+  }
+  const bytes = Buffer.from(value, "utf8");
+  if (bytes.byteLength <= limitBytes) return { stdout: value, overflow: false };
+  return {
+    stdout: bytes.subarray(0, limitBytes).toString("utf8"),
+    overflow: true,
   };
 }
 
@@ -120,7 +140,11 @@ export async function execRemoteShellWithSshFallback(
 
   if (rpcResult !== null) {
     const exitCode = rpcResult.exitCode ?? 0;
-    const stdout = String(rpcResult.stdout ?? "");
+    const bounded = boundRpcStdout(
+      String(rpcResult.stdout ?? ""),
+      options.stdoutLimitBytes,
+    );
+    const stdout = bounded.stdout;
     const stderr = String(rpcResult.stderr ?? "");
     const sandboxFailure = exitCode !== 0 && isCommandExecSandboxError(stderr);
     const shouldFallback =
@@ -132,6 +156,7 @@ export async function execRemoteShellWithSshFallback(
         stdout,
         stderr,
         via: "rpc",
+        ...(bounded.overflow ? { stdoutOverflow: true } : {}),
       };
     }
     if (sandboxFailure) markHostDirectSshExec(connection.host.id);

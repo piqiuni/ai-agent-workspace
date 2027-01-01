@@ -107,9 +107,19 @@ export function wrapRemoteDeadlineCommand(
     throw new RangeError("timeoutMs must be a non-negative safe integer");
   }
   const seconds = Math.max(0.001, timeoutMs / 1_000).toFixed(3);
+  const setsidScript = [
+    `(${trimmed}) & child=$!`,
+    `(sleep ${seconds}; kill -KILL -- -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) & guard=$!`,
+    'wait "$child"; code=$?',
+    'kill "$guard" 2>/dev/null || true',
+    'wait "$guard" 2>/dev/null || true',
+    'exit "$code"',
+  ].join("; ");
   return (
     "if command -v timeout >/dev/null 2>&1; then " +
     `exec timeout -s KILL ${seconds}s sh -c ${quote(trimmed)}; ` +
+    "elif command -v setsid >/dev/null 2>&1; then " +
+    `exec setsid sh -c ${quote(setsidScript)}; ` +
     `else ${trimmed}; fi`
   );
 }

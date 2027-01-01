@@ -37,7 +37,8 @@ export type CodexAppServerCompatibilityErrorCode =
   | "initialize_failed"
   | "initialize_response_invalid"
   | "provider_mismatch"
-  | "version_unrecognized";
+  | "version_unrecognized"
+  | "capability_matrix_required";
 
 export type CodexAppServerVersionSource =
   | "initialize"
@@ -240,6 +241,27 @@ export function assessCodexAppServerInitializeResult(
     };
   }
 
+  if (!VERIFIED_VERSION_SET.has(version)) {
+    return {
+      ok: false,
+      report: {
+        ...reportBase("incompatible", declaredCapabilities),
+        version,
+        versionSource: "initialize",
+        support: "contract_only",
+        platformFamily: platformFamily ?? null,
+        platformOs: platformOs ?? null,
+        transportConnected: true,
+        checkedAt: timing.now,
+        errorCode: "capability_matrix_required",
+        message:
+          "The Codex app-server completed initialize, but this provider version is not in Sovrel's verified capability matrix.",
+        nextAction:
+          "Install a verified Codex CLI or update Sovrel with tested app-server capabilities for this version, then reconnect.",
+      },
+    };
+  }
+
   return {
     ok: true,
     result: {
@@ -252,14 +274,12 @@ export function assessCodexAppServerInitializeResult(
       ...reportBase("compatible", declaredCapabilities),
       version,
       versionSource: "initialize",
-      support: VERIFIED_VERSION_SET.has(version) ? "verified_matrix" : "contract_only",
+      support: "verified_matrix",
       platformFamily: platformFamily ?? null,
       platformOs: platformOs ?? null,
       transportConnected: true,
       checkedAt: timing.now,
-      nextAction: VERIFIED_VERSION_SET.has(version)
-        ? null
-        : "Run the provider-specific capability checks and update Sovrel's verified Codex matrix before relying on this version for production automation.",
+      nextAction: null,
     },
   };
 }

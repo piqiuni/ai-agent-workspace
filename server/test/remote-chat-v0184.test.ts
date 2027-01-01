@@ -70,6 +70,30 @@ test("v0.1.84: execRemoteShellWithSshFallback memoizes sandboxed SSH hosts and f
   clearHostDirectSshExec(hostId);
 });
 
+test("execRemoteShellWithSshFallback applies the RPC stdout bound and reports overflow", async () => {
+  const hostId = "test-bounded-exec-host";
+  clearHostDirectSshExec(hostId);
+  const fakeConnection = {
+    host: {
+      id: hostId,
+      config: { kind: "ssh", name: "bounded", sshTarget: "127.0.0.1", sshPort: 1 },
+    },
+    async request() {
+      return { exitCode: 0, stdout: "x".repeat(1024), stderr: "" };
+    },
+  } as unknown as HostConnection;
+
+  const result = await execRemoteShellWithSshFallback(fakeConnection, "fixture", {
+    timeoutMs: 1_500,
+    stdoutLimitBytes: 8,
+  });
+
+  assert.equal(result.via, "rpc");
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout, "xxxxxxxx");
+  assert.equal(result.stdoutOverflow, true);
+});
+
 test("v0.1.84: buildLocalAgyReadResult protects real titles on truncated transcripts and sets hasOlder", () => {
   const state = createLocalAgyTranscriptState("12345678-abcd-ef01-2345-6789abcdef01", {
     title: "",
