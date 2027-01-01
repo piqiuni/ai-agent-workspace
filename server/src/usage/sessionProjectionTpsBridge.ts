@@ -26,6 +26,7 @@ const MAX_TURNS_PER_SESSION = 256;
 
 interface TurnBridgeState {
   baselineOutputTokens: number | null;
+  dispatchMapped: boolean;
   terminalMapped: boolean;
 }
 
@@ -266,7 +267,11 @@ export class SessionProjectionTpsBridge {
   private turnState(state: SessionBridgeState, turnId: string): TurnBridgeState {
     let turn = state.turns.get(turnId);
     if (!turn) {
-      turn = { baselineOutputTokens: null, terminalMapped: false };
+      turn = {
+        baselineOutputTokens: null,
+        dispatchMapped: false,
+        terminalMapped: false,
+      };
       state.turns.set(turnId, turn);
       while (state.turns.size > MAX_TURNS_PER_SESSION) {
         const oldest = state.turns.keys().next().value as string | undefined;
@@ -292,6 +297,16 @@ export class SessionProjectionTpsBridge {
         turn.baselineOutputTokens =
           previousOutputTokens ?? cumulative ?? state.latestOutputTokens;
       }
+      if (
+        !turn.dispatchMapped
+        && ["executing", "waiting", "finalizing"].includes(envelope.phase)
+      ) {
+        turn.dispatchMapped = true;
+        return {
+          ...tpsIdentity(envelope, turnId),
+          type: "dispatch_accepted",
+        };
+      }
       if (turn.baselineOutputTokens === null || cumulative === null) return null;
       return {
         ...tpsIdentity(envelope, turnId),
@@ -305,6 +320,8 @@ export class SessionProjectionTpsBridge {
       if (turn.baselineOutputTokens === null) {
         turn.baselineOutputTokens = state.latestOutputTokens;
       }
+      if (turn.dispatchMapped) return null;
+      turn.dispatchMapped = true;
       return {
         ...tpsIdentity(envelope, turnId),
         type: "dispatch_accepted",

@@ -356,6 +356,30 @@ export class SessionTpsProjection {
     }
   }
 
+  private adoptDispatch(
+    state: TurnTpsState,
+    receiptMs: number,
+    previousOutputTokens: number | null,
+  ): void {
+    if (state.dispatchReceiptMs !== null) return;
+    const dispatchReceipt =
+      this.explicitDispatchReceiptMs
+      ?? (this.identity.hostId && this.identity.sessionId
+        ? consumeSessionDispatch(
+          this.identity.hostId,
+          this.identity.sessionId,
+          receiptMs,
+        )
+        : null);
+    this.explicitDispatchReceiptMs = null;
+    state.dispatchReceiptMs =
+      dispatchReceipt !== null && dispatchReceipt <= receiptMs
+        ? dispatchReceipt
+        : null;
+    state.dispatchBaselineOutputTokens =
+      state.displayBaseOutputTokens ?? previousOutputTokens;
+  }
+
   private applyEnvelope(
     envelope: SessionProjectionEnvelope,
     receiptMs: number,
@@ -367,6 +391,12 @@ export class SessionTpsProjection {
 
     if (envelope.type === 'snapshot') {
       const state = this.turnState(turnId, true);
+      if (
+        ['executing', 'waiting', 'finalizing'].includes(envelope.phase)
+        && state.dispatchReceiptMs === null
+      ) {
+        this.adoptDispatch(state, receiptMs, previousOutputTokens);
+      }
       if (cumulative !== null) {
         this.observeDisplay(state, cumulative, receiptMs, previousOutputTokens);
       }
@@ -378,24 +408,7 @@ export class SessionTpsProjection {
       if (state.displayBaseOutputTokens === null) {
         state.displayBaseOutputTokens = previousOutputTokens;
       }
-      if (state.dispatchReceiptMs === null) {
-        const dispatchReceipt =
-          this.explicitDispatchReceiptMs
-          ?? (this.identity.hostId && this.identity.sessionId
-            ? consumeSessionDispatch(
-              this.identity.hostId,
-              this.identity.sessionId,
-              receiptMs,
-            )
-            : null);
-        this.explicitDispatchReceiptMs = null;
-        state.dispatchReceiptMs =
-          dispatchReceipt !== null && dispatchReceipt <= receiptMs
-            ? dispatchReceipt
-            : null;
-        state.dispatchBaselineOutputTokens =
-          state.displayBaseOutputTokens ?? previousOutputTokens;
-      }
+      this.adoptDispatch(state, receiptMs, previousOutputTokens);
       return;
     }
 

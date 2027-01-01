@@ -307,6 +307,82 @@ test("guard accepts projection envelopes, browser TPS uses receipt clocks, and s
   assert.equal(fixture.clockCalls(), fixture.acceptedEnvelopes());
 });
 
+test("an active snapshot adopts the pending browser dispatch when turn.started was missed", () => {
+  const fixture = fixedCadenceFixture();
+  fixture.feed("snapshot", {
+    projection: snapshotMetadata(),
+    projectionEvent: envelope({
+      sequence: 1,
+      type: "snapshot",
+      phase: "idle",
+      turnId: null,
+      usage: usageInputs(0),
+    }),
+  });
+  fixture.setNow(2_000);
+  const active = fixture.feed("snapshot", {
+    projection: snapshotMetadata({
+      watermark: 2,
+      phase: "executing",
+      activeTurnId: "turn-1",
+    }),
+    projectionEvent: envelope({
+      sequence: 2,
+      type: "snapshot",
+      phase: "executing",
+      usage: usageInputs(0),
+    }),
+  });
+  assert.equal(active.result.accept, true);
+  assert.equal(active.result.resync, false);
+  assert.equal(fixture.acceptedEnvelopes(), 2);
+  fixture.setNow(3_000);
+  fixture.feed("usage", {
+    projection: envelope({
+      sequence: 3,
+      type: "usage.updated",
+      phase: "executing",
+      usage: usageInputs(10),
+    }),
+  });
+  fixture.setNow(4_000);
+  fixture.feed("usage", {
+    projection: envelope({
+      sequence: 4,
+      type: "usage.updated",
+      phase: "executing",
+      usage: usageInputs(20),
+    }),
+  });
+  fixture.setNow(4_500);
+  fixture.feed("item", {
+    projection: envelope({
+      sequence: 5,
+      type: "item.completed",
+      phase: "finalizing",
+      evidence: "final_assistant",
+      itemType: "agentMessage",
+    }),
+  });
+  fixture.setNow(5_000);
+  fixture.feed("turn", {
+    projection: envelope({
+      sequence: 6,
+      type: "turn.completed",
+      phase: "idle",
+      terminal: true,
+      evidence: "final_assistant",
+      finalOutputTokens: 20,
+    }),
+  });
+
+  const final = fixture.projection.snapshot(5_000);
+  assert.equal(final.display.value, 10);
+  assert.equal(final.endToEnd.value, 5, JSON.stringify(final.endToEnd));
+  assert.equal(final.endToEnd.tokens, 20);
+  assert.equal(final.endToEnd.windowMs, 4_000);
+});
+
 test("missing terminal usage stays unavailable instead of becoming a verified zero", () => {
   const fixture = fixedCadenceFixture();
   fixture.feed("snapshot", {

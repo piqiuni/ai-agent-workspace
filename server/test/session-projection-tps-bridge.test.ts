@@ -292,7 +292,13 @@ test("new session final tokens are preserved when the first turn starts before u
       at: 1_000,
     });
     monotonicMs = 1_000;
-    projector.observeTurnStarted({ turnId, at: 1_100 });
+    projector.observeSnapshot({
+      epoch: "epoch-fresh",
+      session: summary("running"),
+      turns: [turn("running")],
+      usage: null,
+      at: 1_100,
+    });
     monotonicMs = 3_000;
     projector.observeUsage({ usage: usage(43, 1_200), at: 1_200 });
     monotonicMs = 4_000;
