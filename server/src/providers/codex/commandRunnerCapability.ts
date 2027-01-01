@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import type { HostRow } from "../../db.js";
 
 export type CodexRuntimePermission = "default" | "readonly" | "workspace" | "full";
@@ -76,6 +78,7 @@ export interface CodexCommandRunnerPreflightOptions {
   permission: CodexRuntimePermission;
   cwd?: string | null;
   timeoutMs?: number;
+  retryDelayMs?: number;
 }
 
 /**
@@ -90,27 +93,46 @@ export async function preflightCodexCommandRunner(
 
   const startedAt = Date.now();
   const timeoutMs = options.timeoutMs ?? DEFAULT_PREFLIGHT_TIMEOUT_MS;
+  const retryDelayMs =
+    Number.isSafeInteger(options.retryDelayMs) && (options.retryDelayMs ?? -1) >= 0
+      ? options.retryDelayMs!
+      : 250;
   const probe = probeCommand(options.host);
   const sandboxPolicy = codexSandboxPolicyForPermission(options.permission);
-  let result: CommandExecResponse;
-  try {
-    result = await options.request.request<CommandExecResponse>(
-      "command/exec",
-      {
-        command: probe.command,
-        ...(options.cwd ? { cwd: options.cwd } : {}),
-        ...(sandboxPolicy ? { sandboxPolicy } : {}),
-      },
-      timeoutMs,
-    );
-  } catch (error) {
-    if (error instanceof CodexCommandRunnerUnavailableError) throw error;
-    throw new CodexCommandRunnerUnavailableError(
-      options.permission,
-      classifyFailure(
+  let result: CommandExecResponse | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      result = await options.request.request<CommandExecResponse>(
+        "command/exec",
+        {
+          command: probe.command,
+          ...(options.cwd ? { cwd: options.cwd } : {}),
+          ...(sandboxPolicy ? { sandboxPolicy } : {}),
+        },
+        timeoutMs,
+      );
+      break;
+    } catch (error) {
+      if (error instanceof CodexCommandRunnerUnavailableError) throw error;
+      const reason = classifyFailure(
         error instanceof Error ? error.message : String(error),
         "runner_request_failed",
-      ),
+      );
+      if (attempt === 0 && reason === "runner_timeout") {
+        await delay(retryDelayMs);
+        continue;
+      }
+      throw new CodexCommandRunnerUnavailableError(
+        options.permission,
+        reason,
+        Date.now() - startedAt,
+      );
+    }
+  }
+  if (!result) {
+    throw new CodexCommandRunnerUnavailableError(
+      options.permission,
+      "runner_request_failed",
       Date.now() - startedAt,
     );
   }

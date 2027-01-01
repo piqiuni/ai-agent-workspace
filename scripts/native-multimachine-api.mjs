@@ -105,8 +105,13 @@ export function createAcceptanceApiClient(
     if (!expected.includes(response.status)) {
       const body = responseJson(response);
       const code = body?.code ?? body?.error ?? `http_${response.status}`;
+      const detail = body?.reasonCode
+        ? ` (${sanitizeDiagnosticText(body.reasonCode)}`
+          + `${body.retryable === true ? ", retryable" : ""}`
+          + `${typeof body.elapsedMs === "number" ? `, ${body.elapsedMs} ms` : ""})`
+        : "";
       throw new AcceptanceApiError(
-        `${stage}: HTTP ${response.status} ${sanitizeDiagnosticText(code)}`,
+        `${stage}: HTTP ${response.status} ${sanitizeDiagnosticText(code)}${detail}`,
         { stage, code: `http_${response.status}`, status: response.status },
       );
     }

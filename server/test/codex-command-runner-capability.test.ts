@@ -119,6 +119,45 @@ test("runner pipe failures are actionable, bounded, and do not expose raw transp
   );
 });
 
+test("runner timeout retries one read-only probe without sending a prompt", async () => {
+  let calls = 0;
+  await preflightCodexCommandRunner({
+    request: {
+      async request<T>(method: string): Promise<T> {
+        assert.equal(method, "command/exec");
+        calls += 1;
+        if (calls === 1) throw new Error("runner request timed out after 20000ms");
+        return { exitCode: 0, stdout: MARKER, stderr: "" } as T;
+      },
+    },
+    host: host("posix"),
+    permission: "workspace",
+    retryDelayMs: 0,
+  });
+  assert.equal(calls, 2);
+
+  calls = 0;
+  await assert.rejects(
+    preflightCodexCommandRunner({
+      request: {
+        async request<T>(): Promise<T> {
+          calls += 1;
+          throw new Error("runner request timed out after 20000ms");
+        },
+      },
+      host: host("posix"),
+      permission: "workspace",
+      retryDelayMs: 0,
+    }),
+    (error: unknown) => (
+      error instanceof CodexCommandRunnerUnavailableError
+      && error.reasonCode === "runner_timeout"
+      && error.retryable === true
+    ),
+  );
+  assert.equal(calls, 2);
+});
+
 test("nonzero, malformed, and missing-output probes fail closed", async () => {
   const calls: Array<{ method: string; params: unknown; timeoutMs: number | undefined }> = [];
   await assert.rejects(
