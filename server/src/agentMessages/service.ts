@@ -15,12 +15,18 @@ import {
   bindAgentMessageTarget,
   deleteAcceptedAgentMessage,
   getAgentMessage,
+  getLatestAgentMessageSequence,
   listAgentMessageEvents,
   listAgentMessages as listAgentMessageRows,
   recordAgentMessageOutcomeUnknown,
   recordAgentMessageReceipt,
   type AgentMessageRow,
 } from "../db/agentMessages.js";
+import {
+  acquireAgentMessageDispatchLease,
+  assertAgentMessageDispatchLease,
+  clearAgentMessageDispatchLease,
+} from "../db/agentMessageDispatchLease.js";
 import { publishAgentMessageEvent } from "./eventBus.js";
 import {
   AGENT_MESSAGE_MAX_TEXT_BYTES,
@@ -32,6 +38,7 @@ import {
   type AgentMessageRecord,
 } from "./contracts.js";
 import { presentAgentMessage, presentAgentMessageEvent } from "./presentation.js";
+import { SessionInputPreconditionError } from "../mobile/composer/sessionInputErrors.js";
 import {
   listAgentMessageTargets,
   normalizeAgentMessageTarget,
@@ -63,6 +70,9 @@ const PREWRITE_CODES = new Set([
   "permission_blocked",
   "session_busy_external",
   "session_input_conflict",
+  "dispatch_lease_invalid",
+  "agent_generation_retired",
+  "agent_target_changed",
 ]);
 
 const requestDigestKey = crypto
@@ -204,6 +214,17 @@ function mapPrewriteFailure(status: number, code: string): AgentMessageError {
       "the target Provider session cannot accept live messages",
     );
   }
+  if (
+    code === "dispatch_lease_invalid"
+    || code === "agent_generation_retired"
+    || code === "agent_target_changed"
+  ) {
+    return new AgentMessageError(
+      409,
+      code,
+      "the target Host or Agent generation changed before Provider dispatch",
+    );
+  }
   return new AgentMessageError(
     status >= 400 && status < 500 ? status : 409,
     code || "target_not_messageable",
@@ -318,8 +339,29 @@ export async function submitAgentMessage(
     messageId,
     nativeId: resolved.target.nativeId,
     cwd: resolved.target.cwd,
+    hostUpdatedAt: resolved.host.updatedAt,
     connectionEpoch: resolved.connectionEpoch,
   });
+  const lease = acquireAgentMessageDispatchLease({ userId, messageId });
+  if (!lease.ok) {
+    deleteAcceptedAgentMessage(userId, messageId);
+    activeMessages.delete(key);
+    throw new AgentMessageError(409, lease.code, lease.message);
+  }
+  const beforeWrite = (): void => {
+    const checked = assertAgentMessageDispatchLease({
+      userId,
+      messageId,
+      token: lease.token,
+    });
+    if (!checked.ok) {
+      throw new SessionInputPreconditionError(
+        409,
+        checked.code,
+        checked.message,
+      );
+    }
+  };
 
   const sessionTarget = {
     provider: target.providerId,
@@ -335,6 +377,7 @@ export async function submitAgentMessage(
         host: resolved.host,
         target: sessionTarget,
         body: expectedTurnId ? { turnId: expectedTurnId } : {},
+        beforeWrite,
       });
       if (interrupted.ok) {
         interruptedTurnId = resultTurnId(interrupted.payload);
@@ -362,6 +405,7 @@ export async function submitAgentMessage(
       } else if (!isNoRunningTurn(interrupted)) {
         activeMessages.delete(key);
         if (PREWRITE_CODES.has(interrupted.code)) {
+          clearAgentMessageDispatchLease(userId, messageId);
           deleteAcceptedAgentMessage(userId, messageId);
           throw mapPrewriteFailure(interrupted.status, interrupted.code);
         }
@@ -382,6 +426,8 @@ export async function submitAgentMessage(
       userId,
       host: resolved.host,
       target: sessionTarget,
+      clientMessageId: messageId,
+      beforeWrite,
       body: {
         text,
         mode: deliveryMode,
@@ -406,6 +452,7 @@ export async function submitAgentMessage(
       if (PREWRITE_CODES.has(sent.code)) {
         // A confirmed interrupt is already a real Provider effect. Preserve that
         // receipt even when the follow-up itself was rejected before write.
+        clearAgentMessageDispatchLease(userId, messageId);
         if (!interruptedTurnId) deleteAcceptedAgentMessage(userId, messageId);
         throw mapPrewriteFailure(sent.status, sent.code);
       }
@@ -476,6 +523,11 @@ export async function submitAgentMessage(
     return { record, replayed: false };
   } catch (error) {
     activeMessages.delete(key);
+    if (error instanceof SessionInputPreconditionError) {
+      clearAgentMessageDispatchLease(userId, messageId);
+      if (!interruptedTurnId) deleteAcceptedAgentMessage(userId, messageId);
+      throw new AgentMessageError(error.status, error.code, error.message);
+    }
     if (error instanceof AgentMessageError) throw error;
     return {
       record: freezeOutcomeUnknown(
@@ -525,6 +577,14 @@ export async function getAgentMessageEvents(
   if (cursor === null) {
     throw new AgentMessageError(400, "validation_failed", "cursor is invalid");
   }
+  const latestSequence = getLatestAgentMessageSequence(userId, normalized);
+  if (cursor > latestSequence) {
+    throw new AgentMessageError(
+      409,
+      "cursor_ahead",
+      "cursor is ahead of the latest durable event; reload the message snapshot",
+    );
+  }
   if (
     options.connectionEpoch
     && row.connectionEpoch
@@ -536,7 +596,13 @@ export async function getAgentMessageEvents(
       "cursor belongs to a different connection epoch; reload the message snapshot",
     );
   }
-  if (row.settlementState === null && row.receiptState !== "outcome_unknown") {
+  if (
+    row.receiptState !== "outcome_unknown"
+    && (
+      row.settlementState === null
+      || row.finalActivity?.state === "pending"
+    )
+  ) {
     try {
       await (options.runtime?.track ?? ensureAgentMessageTracking)(
         userId,

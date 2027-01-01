@@ -102,7 +102,7 @@ export interface AgentMessageDeliveryReceipt {
 }
 
 export interface AgentMessageFinalActivity {
-  state: "unavailable" | "available";
+  state: "pending" | "unavailable" | "available";
   turnId: string | null;
   text: string | null;
   truncated: boolean;
@@ -173,6 +173,8 @@ export class AgentMessageError extends Error {
 }
 
 export function agentMessageEventId(messageId: string, sequence: number): string {
+  // The durable uniqueness boundary is (user_id, event_id). Client-provided
+  // message UUIDs therefore cannot collide across authenticated owners.
   return `agent-message:v1:${messageId}:${sequence}`;
 }
 
@@ -184,5 +186,7 @@ export function parseAgentMessageCursor(
 }
 
 export function isTerminalAgentMessage(record: AgentMessageRecord): boolean {
-  return record.settlement.state !== null || record.receipt.state === "outcome_unknown";
+  if (record.receipt.state === "outcome_unknown") return true;
+  if (record.settlement.state === null) return false;
+  return record.settlement.finalActivity?.state !== "pending";
 }

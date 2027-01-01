@@ -55,9 +55,11 @@ function writeSseEvent(res: Response, event: AgentMessageEvent): void {
 }
 
 function terminalEvent(event: AgentMessageEvent): boolean {
+  if (event.type === "activity.final" || event.type === "message.outcome_unknown") {
+    return true;
+  }
   return event.type.startsWith("settlement.")
-    || event.type === "activity.final"
-    || event.type === "message.outcome_unknown";
+    && event.finalActivity?.state !== "pending";
 }
 
 export function createAgentMessagesRouter(
@@ -152,27 +154,38 @@ export function createAgentMessagesRouter(
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
-      res.flushHeaders();
-      let lastSequence = Number(cursor);
-      for (const event of initial.events) {
-        writeSseEvent(res, event);
-        lastSequence = Math.max(lastSequence, event.sequence);
-      }
-      if (initial.terminal) {
-        res.end();
-        return;
-      }
-
+      let closed = false;
       let unsubscribe = (): void => {};
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       const cleanup = (): void => {
+        closed = true;
         if (heartbeat) clearInterval(heartbeat);
         heartbeat = null;
         unsubscribe();
       };
+      const isClosed = (): boolean => closed || res.destroyed || res.writableEnded;
+      res.once("close", cleanup);
+      res.once("finish", cleanup);
+      res.flushHeaders();
+      let lastSequence = Number(cursor);
+      for (const event of initial.events) {
+        if (isClosed()) {
+          cleanup();
+          return;
+        }
+        writeSseEvent(res, event);
+        lastSequence = Math.max(lastSequence, event.sequence);
+      }
+      if (initial.terminal) {
+        cleanup();
+        res.end();
+        return;
+      }
+
       unsubscribe = subscribeAgentMessageEvents(userId, messageId, (event) => {
+        if (closed) return;
         if (event.sequence <= lastSequence) return;
-        if (res.writableEnded || res.destroyed) {
+        if (isClosed()) {
           cleanup();
           return;
         }
@@ -183,6 +196,10 @@ export function createAgentMessagesRouter(
           res.end();
         }
       });
+      if (closed) {
+        unsubscribe();
+        return;
+      }
       try {
         // Close the snapshot-to-subscription race: an event can commit after the
         // initial query but before this listener was installed.
@@ -192,7 +209,10 @@ export function createAgentMessagesRouter(
           runtime,
         });
         for (const event of catchup.events) {
-          if (res.writableEnded || res.destroyed) return;
+          if (isClosed()) {
+            cleanup();
+            return;
+          }
           if (event.sequence <= lastSequence) continue;
           lastSequence = event.sequence;
           writeSseEvent(res, event);
@@ -207,12 +227,18 @@ export function createAgentMessagesRouter(
         res.end();
         return;
       }
+      if (isClosed()) {
+        cleanup();
+        return;
+      }
       heartbeat = setInterval(() => {
-        if (!res.writableEnded) res.write(": keepalive\n\n");
+        if (isClosed()) {
+          cleanup();
+          return;
+        }
+        res.write(": keepalive\n\n");
       }, 15_000);
       heartbeat.unref();
-      res.once("close", cleanup);
-      res.once("finish", cleanup);
     } catch (error) {
       sendError(res, error);
     }

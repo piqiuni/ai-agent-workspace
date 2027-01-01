@@ -34,9 +34,13 @@ export interface AgentMessageRow {
   providerId: string;
   providerInstanceId: string;
   sessionId: string;
+  clientUserMessageId: string;
   nativeId: string;
   cwd: string | null;
   agentGeneration: string;
+  targetHostUpdatedAt: number;
+  dispatchLeaseToken: string | null;
+  dispatchLeaseAt: number | null;
   mode: AgentMessageMode;
   receiptState: AgentMessageReceiptState;
   settlementState: AgentTurnSettlementState | null;
@@ -108,6 +112,7 @@ function finalActivityOf(raw: unknown): AgentMessageFinalActivity | null {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (
       value.state !== "available"
+      && value.state !== "pending"
       && value.state !== "unavailable"
     ) return null;
     return {
@@ -132,9 +137,15 @@ function messageRow(raw: unknown): AgentMessageRow {
     providerId: String(row.provider_id),
     providerInstanceId: String(row.provider_instance_id),
     sessionId: String(row.session_id),
+    clientUserMessageId: String(row.client_user_message_id ?? ""),
     nativeId: String(row.native_id ?? ""),
     cwd: row.cwd == null ? null : String(row.cwd),
     agentGeneration: String(row.agent_generation),
+    targetHostUpdatedAt: Number(row.target_host_updated_at ?? 0),
+    dispatchLeaseToken: row.dispatch_lease_token == null
+      ? null
+      : String(row.dispatch_lease_token),
+    dispatchLeaseAt: nullableNumber(row.dispatch_lease_at),
     mode: String(row.mode) as AgentMessageMode,
     receiptState: String(row.receipt_state) as AgentMessageReceiptState,
     settlementState: row.settlement_state == null
@@ -379,11 +390,14 @@ export function beginAgentMessage(input: {
     db.prepare(
       `INSERT INTO agent_messages
         (user_id, message_id, request_digest, host_id, provider_id,
-         provider_instance_id, session_id, native_id, cwd, agent_generation,
+         provider_instance_id, session_id, client_user_message_id,
+         native_id, cwd, agent_generation,
          mode, receipt_state, settlement_state, connection_epoch,
-         baseline_turn_id, turn_id, accepted_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?, 'accepted', NULL, NULL,
-         NULL, NULL, ?, ?, ?)`,
+         baseline_turn_id, turn_id, target_host_updated_at,
+         dispatch_lease_token, dispatch_lease_at,
+         accepted_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?, 'accepted', NULL, NULL,
+         NULL, NULL, 0, NULL, NULL, ?, ?, ?)`,
     ).run(
       input.userId,
       input.messageId,
@@ -392,6 +406,7 @@ export function beginAgentMessage(input: {
       input.providerId,
       input.providerInstanceId,
       input.sessionId,
+      input.messageId,
       input.agentGeneration,
       input.mode,
       at,
@@ -422,17 +437,20 @@ export function bindAgentMessageTarget(input: {
   messageId: string;
   nativeId: string;
   cwd: string | null;
+  hostUpdatedAt: number;
   connectionEpoch: string | null;
   at?: number;
 }): AgentMessageRow | null {
   const at = input.at ?? Date.now();
   db.prepare(
     `UPDATE agent_messages
-     SET native_id = ?, cwd = ?, connection_epoch = ?, updated_at = ?
+     SET native_id = ?, cwd = ?, target_host_updated_at = ?,
+         connection_epoch = ?, updated_at = ?
      WHERE user_id = ? AND message_id = ?`,
   ).run(
     input.nativeId,
     input.cwd,
+    input.hostUpdatedAt,
     input.connectionEpoch,
     at,
     input.userId,
@@ -484,6 +502,8 @@ export function recordAgentMessageReceipt(input: {
            connection_epoch = COALESCE(connection_epoch, ?),
            baseline_turn_id = COALESCE(?, baseline_turn_id),
            turn_id = COALESCE(?, turn_id),
+           dispatch_lease_token = CASE WHEN ? IN ('interrupted', 'queued') THEN dispatch_lease_token ELSE NULL END,
+           dispatch_lease_at = CASE WHEN ? IN ('interrupted', 'queued') THEN dispatch_lease_at ELSE NULL END,
            updated_at = ?
        WHERE user_id = ? AND message_id = ?`,
     ).run(
@@ -492,6 +512,8 @@ export function recordAgentMessageReceipt(input: {
       input.connectionEpoch ?? null,
       input.baselineTurnId ?? null,
       input.turnId ?? null,
+      input.state,
+      input.state,
       input.at,
       input.userId,
       input.messageId,
@@ -524,6 +546,7 @@ export function recordAgentMessageOutcomeUnknown(input: {
            outcome_unknown_at = COALESCE(outcome_unknown_at, ?),
            settled_at = COALESCE(settled_at, ?),
            connection_epoch = COALESCE(connection_epoch, ?),
+           dispatch_lease_token = NULL, dispatch_lease_at = NULL,
            error_code = ?, error_message = ?, updated_at = ?
        WHERE user_id = ? AND message_id = ?`,
     ).run(
@@ -572,7 +595,8 @@ export function recordAgentMessageSettlement(input: {
        SET settlement_state = ?, settled_at = ?, turn_id = COALESCE(turn_id, ?),
            delivered_at = COALESCE(delivered_at, ?), receipt_state = ?,
            final_activity_json = ?, final_activity_truncated = ?,
-           connection_epoch = COALESCE(connection_epoch, ?), updated_at = ?
+           connection_epoch = COALESCE(connection_epoch, ?),
+           dispatch_lease_token = NULL, dispatch_lease_at = NULL, updated_at = ?
        WHERE user_id = ? AND message_id = ?`,
     ).run(
       input.state,
@@ -594,7 +618,7 @@ export function recordAgentMessageSettlement(input: {
       connectionEpoch: input.connectionEpoch,
       finalActivity: input.finalActivity,
     });
-    const activityEvent = input.finalActivity
+    const activityEvent = input.finalActivity && input.finalActivity.state !== "pending"
       ? appendEventInTransaction(row, {
           type: "activity.final",
           at: input.at,
@@ -603,6 +627,45 @@ export function recordAgentMessageSettlement(input: {
         })
       : null;
     return { row, settlementEvent, activityEvent };
+  });
+}
+
+export function recordAgentMessageFinalActivity(input: {
+  userId: string;
+  messageId: string;
+  at: number;
+  connectionEpoch?: string | null;
+  finalActivity: AgentMessageFinalActivity;
+}): { row: AgentMessageRow; event: AgentMessageEventRow } | null {
+  if (input.finalActivity.state === "pending") return null;
+  return inTransaction(() => {
+    const current = getAgentMessage(input.userId, input.messageId);
+    if (
+      !current
+      || current.settlementState === null
+      || current.finalActivity?.state !== "pending"
+    ) return null;
+    db.prepare(
+      `UPDATE agent_messages
+       SET final_activity_json = ?, final_activity_truncated = ?,
+           connection_epoch = COALESCE(connection_epoch, ?), updated_at = ?
+       WHERE user_id = ? AND message_id = ?`,
+    ).run(
+      JSON.stringify(input.finalActivity),
+      input.finalActivity.truncated ? 1 : 0,
+      input.connectionEpoch ?? null,
+      input.at,
+      input.userId,
+      input.messageId,
+    );
+    const row = getAgentMessage(input.userId, input.messageId)!;
+    const event = appendEventInTransaction(row, {
+      type: "activity.final",
+      at: input.at,
+      connectionEpoch: input.connectionEpoch,
+      finalActivity: input.finalActivity,
+    });
+    return { row, event };
   });
 }
 
@@ -643,6 +706,18 @@ export function listAgentMessageEvents(
      ORDER BY sequence ASC LIMIT ?`,
   ).all(userId, messageId, afterSequence, boundedLimit) as unknown[])
     .map(eventRow);
+}
+
+export function getLatestAgentMessageSequence(
+  userId: string,
+  messageId: string,
+): number {
+  const row = db.prepare(
+    `SELECT COALESCE(MAX(sequence), 0) AS sequence
+     FROM agent_message_events
+     WHERE user_id = ? AND message_id = ?`,
+  ).get(userId, messageId) as { sequence?: unknown } | undefined;
+  return Number(row?.sequence ?? 0);
 }
 
 export function listAgentMessages(

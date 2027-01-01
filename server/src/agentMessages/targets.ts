@@ -369,8 +369,38 @@ export async function resolveAgentMessageTarget(
       "target session identity could not be resolved",
     );
   }
+  // The fresh discovery above may perform remote work. Re-read the persisted
+  // Host generation before returning so a concurrent edit cannot outlive this
+  // request and reach the Provider write boundary as a stale target.
+  const currentHost = targetHost(userId, host.id);
+  assertProviderEnabled(currentHost, input.providerId);
+  if (currentHost.updatedAt !== host.updatedAt) {
+    throw new AgentMessageError(
+      409,
+      "agent_target_changed",
+      "target Host changed while its session was being resolved",
+    );
+  }
+  const currentGeneration = getAgentMessageGeneration(
+    userId,
+    input.agentGeneration,
+  );
+  if (
+    !currentGeneration
+    || currentGeneration.retiredAt !== null
+    || currentGeneration.hostId !== input.hostId
+    || currentGeneration.providerId !== input.providerId
+    || currentGeneration.providerInstanceId !== input.providerInstanceId
+    || currentGeneration.sessionId !== input.sessionId
+  ) {
+    throw new AgentMessageError(
+      409,
+      "agent_generation_retired",
+      "target Agent generation changed while its session was being resolved",
+    );
+  }
   return {
-    host,
+    host: currentHost,
     connectionEpoch: online.connectionEpoch,
     connection: online.connection,
     target: {

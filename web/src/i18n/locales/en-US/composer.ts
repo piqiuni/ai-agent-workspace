@@ -304,4 +304,5 @@ export const composer = {
   'composer.agentMessage.settlement.outcome_unknown': 'outcome unknown',
   'composer.agentMessage.error.load': 'Could not load remote agents',
   'composer.agentMessage.error.send': 'Could not send the agent message',
+  'composer.agentMessage.error.tooLarge': 'Message must be at most 64 KiB when encoded as UTF-8',
 } as const;

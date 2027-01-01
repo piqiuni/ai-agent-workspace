@@ -15,6 +15,17 @@ export interface InputError {
   readonly code: string;
 }
 
+export class SessionInputPreconditionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SessionInputPreconditionError";
+  }
+}
+
 export function failure(
   error: Omit<InputError, "ok">,
   extra: {
@@ -50,6 +61,12 @@ export function attachmentFailure(
 }
 
 export function inputFailure(error: unknown): SessionInputFailure {
+  if (error instanceof SessionInputPreconditionError) {
+    return failure(
+      { status: error.status, error: error.message, code: error.code },
+      { protocolCode: "conflict" },
+    );
+  }
   if (error instanceof CodexCommandRunnerUnavailableError) {
     return failure(
       { status: error.status, error: error.message, code: error.code },

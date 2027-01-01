@@ -304,4 +304,5 @@ export const composer = {
   'composer.agentMessage.settlement.outcome_unknown': '结果未知',
   'composer.agentMessage.error.load': '无法加载远程 Agent',
   'composer.agentMessage.error.send': '无法发送 Agent 消息',
+  'composer.agentMessage.error.tooLarge': '消息按 UTF-8 编码后不能超过 64 KiB',
 } as const;

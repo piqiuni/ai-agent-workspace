@@ -45,7 +45,7 @@ export interface AgentMessageTargetsResponse {
 }
 
 export interface AgentMessageFinalActivity {
-  state: 'unavailable' | 'available';
+  state: 'pending' | 'unavailable' | 'available';
   turnId: string | null;
   text: string | null;
   truncated: boolean;

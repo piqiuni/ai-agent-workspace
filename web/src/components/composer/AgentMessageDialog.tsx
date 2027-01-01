@@ -9,6 +9,13 @@ import {
   type AgentMessageTargetCandidate,
 } from '../../lib/api';
 import { useT } from '../../i18n/store';
+import {
+  AGENT_MESSAGE_TEXT_MAX_BYTES,
+  agentMessageTextBytes,
+  clearPendingAgentMessageAttempt,
+  preparePendingAgentMessageAttempt,
+  type PendingAgentMessageAttempt,
+} from '../../lib/agentMessageAttempt';
 
 export interface AgentMessageDialogProps {
   defaultHostId?: string | null;
@@ -25,14 +32,12 @@ function targetKey(target: AgentMessageTargetCandidate): string {
   ].join('\u0000');
 }
 
-function newMessageId(): string {
-  return globalThis.crypto.randomUUID();
-}
-
 function terminalEvent(event: AgentMessageEvent): boolean {
+  if (event.type === 'activity.final' || event.type === 'message.outcome_unknown') {
+    return true;
+  }
   return event.type.startsWith('settlement.')
-    || event.type === 'activity.final'
-    || event.type === 'message.outcome_unknown';
+    && event.finalActivity?.state !== 'pending';
 }
 
 export function AgentMessageDialog({
@@ -54,6 +59,7 @@ export function AgentMessageDialog({
   const [events, setEvents] = React.useState<AgentMessageEvent[]>([]);
   const cursor = React.useRef(0);
   const stream = React.useRef<EventSource | null>(null);
+  const pendingAttempt = React.useRef<PendingAgentMessageAttempt | null>(null);
 
   const closeStream = React.useCallback(() => {
     stream.current?.close();
@@ -141,6 +147,8 @@ export function AgentMessageDialog({
     { id: target.identity.hostId, name: target.hostName },
   ])).values()];
   const chosen = targets.find((target) => targetKey(target) === selectedTarget) ?? null;
+  const textBytes = agentMessageTextBytes(text);
+  const textTooLarge = textBytes > AGENT_MESSAGE_TEXT_MAX_BYTES;
 
   const chooseHost = (next: string) => {
     setHostId(next);
@@ -149,21 +157,32 @@ export function AgentMessageDialog({
   };
 
   const send = async () => {
-    if (!chosen || busy || !text.trim()) return;
+    if (!chosen || busy || !text.trim() || textTooLarge) return;
     setBusy(true);
     setError('');
     setEvents([]);
     cursor.current = 0;
     try {
+      const attempt = await preparePendingAgentMessageAttempt(
+        { target: chosen.identity, mode, text },
+        pendingAttempt.current,
+      );
+      pendingAttempt.current = attempt.pending;
       const response = await api.agentMessages.send({
-        messageId: newMessageId(),
+        messageId: attempt.pending.messageId,
         target: chosen.identity,
         mode,
         text,
       });
+      pendingAttempt.current = null;
+      clearPendingAgentMessageAttempt();
       setRecord(response.message);
       setText('');
     } catch (caught) {
+      if (caught instanceof ApiError && String(caught.code ?? '') === 'message_id_conflict') {
+        pendingAttempt.current = null;
+        clearPendingAgentMessageAttempt();
+      }
       setError(caught instanceof ApiError ? caught.message : t('composer.agentMessage.error.send'));
     } finally {
       setBusy(false);
@@ -267,10 +286,17 @@ export function AgentMessageDialog({
                 placeholder={t('composer.agentMessage.placeholder')}
                 rows={4}
                 maxLength={64 * 1024}
+                aria-invalid={textTooLarge || undefined}
               />
             </label>
 
-            {error && <p className="agent-message-error" role="alert">{error}</p>}
+            {(error || textTooLarge) && (
+              <p className="agent-message-error" role="alert">
+                {textTooLarge
+                  ? t('composer.agentMessage.error.tooLarge')
+                  : error}
+              </p>
+            )}
             {warnings.length > 0 && (
               <p className="agent-message-warning">{warnings[0]}</p>
             )}
@@ -288,7 +314,7 @@ export function AgentMessageDialog({
               <button
                 type="button"
                 className="agent-message-send"
-                disabled={!chosen || !text.trim() || busy}
+                disabled={!chosen || !text.trim() || textTooLarge || busy}
                 onClick={() => void send()}
               >
                 <Send size={14} aria-hidden="true" />

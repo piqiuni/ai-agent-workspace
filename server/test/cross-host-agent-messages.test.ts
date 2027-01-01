@@ -14,6 +14,7 @@ process.env.CODEX_HUB_SECRET = "cross-host-agent-message-test-secret";
 process.env.CODEX_HUB_INIT_TIMEOUT_MS = "200";
 
 const {
+  beginAgentMessage,
   createUser,
   db,
   getAgentMessage,
@@ -24,6 +25,13 @@ const {
   updateHost,
 } = await import("../src/db.js");
 const { createSessionToken } = await import("../src/auth.js");
+const {
+  codexInputPermission,
+  registerManagedCodexInput,
+} = await import("../src/codexInput.js");
+const {
+  effectiveCodexInputPermission,
+} = await import("../src/mobile/composer/sessionInputPermission.js");
 const {
   AgentMessageError,
   agentMessageEventId,
@@ -65,9 +73,31 @@ interface ObservedListener {
 
 function fakeConnection(epoch: string) {
   const listeners = new Set<ObservedListener>();
+  const turnPages: Array<{
+    data: Record<string, unknown>[];
+    nextCursor: string | null;
+  }> = [];
   return {
     connectionEpoch: epoch,
     connected: true,
+    turns: [] as Record<string, unknown>[],
+    turnPages,
+    async request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+      if (method !== "thread/turns/list") {
+        throw new Error(`unexpected method: ${method}`);
+      }
+      if (turnPages.length > 0) {
+        const cursor = typeof params?.cursor === "string" ? params.cursor : null;
+        const index = cursor === null ? 0 : Number(cursor.replace(/^page-/, ""));
+        const page = turnPages[index];
+        if (page) return { data: page.data, nextCursor: page.nextCursor } as T;
+      }
+      return {
+        data: [...this.turns],
+        nextCursor: null,
+        backwardsCursor: null,
+      } as T;
+    },
     async ensureConnected() {
       return this;
     },
@@ -90,6 +120,45 @@ function fakeConnection(epoch: string) {
       for (const listener of listeners) listener(event);
     },
     listenerCount: () => listeners.size,
+  };
+}
+
+function correlatedTurn(
+  turnId: string,
+  clientId: string,
+  options: {
+    text?: string | null;
+    status?: string;
+    itemsView?: "summary" | "full";
+    includeInput?: boolean;
+  } = {},
+): Record<string, unknown> {
+  const items: Record<string, unknown>[] = [];
+  if (options.includeInput !== false) {
+    items.push({
+      type: "userMessage",
+      id: `user-${turnId}`,
+      clientId,
+      clientUserMessageId: clientId,
+      content: [{ type: "text", text: "fixture input" }],
+    });
+  }
+  if (options.text) {
+    items.push({
+      type: "agentMessage",
+      id: `agent-${turnId}`,
+      text: options.text,
+    });
+  }
+  return {
+    id: turnId,
+    status: options.status ?? "completed",
+    itemsView: options.itemsView ?? "full",
+    items,
+    error: null,
+    startedAt: 1_800_000_000,
+    completedAt: 1_800_000_002,
+    durationMs: 2_000,
   };
 }
 
@@ -238,6 +307,11 @@ test("message API exposes live discovery separately from read-only @host context
 test("queue receipt is idempotent and never claims turn completion", async () => {
   const base = fixture();
   const connection = fakeConnection("epoch-queue");
+  registerManagedCodexInput(
+    base.host,
+    base.target.sessionId,
+    "workspace",
+  );
   let sends = 0;
   const runtime = {
     async resolveTarget() {
@@ -255,10 +329,24 @@ test("queue receipt is idempotent and never claims turn completion", async () =>
         },
       };
     },
-    async sendMessage(request: { body: Record<string, unknown> }) {
+    async sendMessage(request: {
+      clientMessageId?: string;
+      beforeWrite?: () => void;
+      body: Record<string, unknown>;
+    }) {
       sends += 1;
+      assert.equal(request.clientMessageId, body.messageId);
+      assert.equal(typeof request.beforeWrite, "function");
       assert.equal(request.body.permission, "readonly");
       assert.equal(request.body.persistPermission, false);
+      const effective = effectiveCodexInputPermission({
+        host: base.host,
+        threadId: base.target.sessionId,
+        requested: request.body.permission,
+        persist: request.body.persistPermission !== false,
+        runtimeDefault: "workspace",
+      });
+      assert.equal(effective, "readonly");
       return {
         ok: true as const,
         payload: { ok: true, mode: "queue", queued: true, turnId: "turn-active" },
@@ -285,6 +373,10 @@ test("queue receipt is idempotent and never claims turn completion", async () =>
   };
   const first = await submitAgentMessage(base.userId, body, runtime as never);
   assert.equal(first.replayed, false);
+  assert.equal(
+    codexInputPermission(base.host, base.target.sessionId),
+    "workspace",
+  );
   assert.equal(first.record.receipt.state, "queued");
   assert.equal(first.record.settlement.state, null);
   assert.equal(first.record.settlement.turnId, null);
@@ -298,6 +390,192 @@ test("queue receipt is idempotent and never claims turn completion", async () =>
       error instanceof AgentMessageError && error.code === "message_id_conflict",
   );
   assert.equal(sends, 1);
+});
+
+test("each queued message settles only from the turn containing its clientUserMessageId", async () => {
+  const base = fixture();
+  const connection = fakeConnection("epoch-queue-binding");
+  const runtime = {
+    async resolveTarget() {
+      return {
+        host: base.host,
+        connectionEpoch: connection.connectionEpoch,
+        connection: connection as never,
+        target: {
+          identity: base.target,
+          title: "Queued target",
+          status: "running",
+          hostName: base.host.config.name,
+          nativeId: base.target.sessionId,
+          cwd: null,
+        },
+      };
+    },
+    async sendMessage() {
+      return {
+        ok: true as const,
+        payload: {
+          ok: true,
+          mode: "queue",
+          queued: true,
+          turnId: "turn-active",
+        },
+      };
+    },
+    tracking: {
+      connection: connection as never,
+      finalActivityRetryBaseMs: 10,
+      finalActivityMaxRetries: 3,
+      async readFinalActivity(
+        _connection: unknown,
+        _message: unknown,
+        turnId: string,
+      ) {
+        return {
+          state: "available" as const,
+          turnId,
+          text: `final:${turnId}`,
+          truncated: false,
+          observedAtClientMs: Date.now(),
+        };
+      },
+    },
+  };
+  const firstId = messageId();
+  const secondId = messageId();
+  for (const [index, id] of [firstId, secondId].entries()) {
+    await submitAgentMessage(base.userId, {
+      messageId: id,
+      target: base.target,
+      mode: "queue",
+      text: `queued-${index + 1}`,
+    }, runtime as never);
+  }
+
+  connection.turns = [
+    correlatedTurn("turn-B", firstId, { text: "first final" }),
+  ];
+  connection.emit(
+    observedEvent("turn/completed", "turn-B", "completed", base.target.sessionId),
+  );
+  await waitFor(() =>
+    getAgentMessage(base.userId, firstId)?.settlementState === "completed",
+  );
+  assert.equal(getAgentMessage(base.userId, secondId)?.settlementState, null);
+  assert.equal(
+    getAgentMessage(base.userId, secondId)?.finalActivity,
+    null,
+  );
+
+  connection.turns = [
+    correlatedTurn("turn-C", secondId, { text: "second final" }),
+  ];
+  connection.emit(
+    observedEvent("turn/completed", "turn-C", "completed", base.target.sessionId),
+  );
+  await waitFor(() =>
+    getAgentMessage(base.userId, secondId)?.settlementState === "completed",
+  );
+  assert.equal(getAgentMessage(base.userId, firstId)?.turnId, "turn-B");
+  assert.equal(getAgentMessage(base.userId, secondId)?.turnId, "turn-C");
+});
+
+test("final activity stays retryable until full turn evidence is available", async () => {
+  const base = fixture();
+  const connection = fakeConnection("epoch-final-activity");
+  const messageIdOne = messageId();
+  const emptyId = messageId();
+  const runtime = {
+    async resolveTarget() {
+      return {
+        host: base.host,
+        connectionEpoch: connection.connectionEpoch,
+        connection: connection as never,
+        target: {
+          identity: base.target,
+          title: "Activity target",
+          status: "idle",
+          hostName: base.host.config.name,
+          nativeId: base.target.sessionId,
+          cwd: null,
+        },
+      };
+    },
+    async sendMessage(request: { clientMessageId?: string }) {
+      return {
+        ok: true as const,
+        payload: {
+          ok: true,
+          mode: "start",
+          turnId: request.clientMessageId === messageIdOne ? "turn-summary" : "turn-empty",
+        },
+      };
+    },
+    tracking: {
+      connection: connection as never,
+      finalActivityRetryBaseMs: 10,
+      finalActivityMaxRetries: 4,
+    },
+  };
+  connection.turns = [
+    correlatedTurn("turn-summary", messageIdOne, {
+      itemsView: "summary",
+    }),
+  ];
+  await submitAgentMessage(base.userId, {
+    messageId: messageIdOne,
+    target: base.target,
+    mode: "queue",
+    text: "wait for full activity",
+  }, runtime as never);
+  connection.emit(
+    observedEvent("turn/completed", "turn-summary", "completed", base.target.sessionId),
+  );
+  await waitFor(() =>
+    getAgentMessage(base.userId, messageIdOne)?.settlementState === "completed",
+  );
+  assert.equal(
+    getAgentMessage(base.userId, messageIdOne)?.finalActivity?.state,
+    "pending",
+  );
+  const pendingSnapshot = await getAgentMessageEvents(base.userId, messageIdOne, {
+    cursor: 0,
+  });
+  assert.equal(pendingSnapshot.terminal, false);
+
+  connection.turns = [
+    correlatedTurn("turn-summary", messageIdOne, {
+      itemsView: "full",
+      text: "activity after retry",
+    }),
+  ];
+  await waitFor(() =>
+    getAgentMessage(base.userId, messageIdOne)?.finalActivity?.state === "available",
+  );
+  assert.equal(
+    getAgentMessage(base.userId, messageIdOne)?.finalActivity?.text,
+    "activity after retry",
+  );
+
+  connection.turns = [
+    correlatedTurn("turn-empty", emptyId, { itemsView: "full" }),
+  ];
+  await submitAgentMessage(base.userId, {
+    messageId: emptyId,
+    target: base.target,
+    mode: "queue",
+    text: "prove empty final activity",
+  }, runtime as never);
+  connection.emit(
+    observedEvent("turn/completed", "turn-empty", "completed", base.target.sessionId),
+  );
+  await waitFor(() =>
+    getAgentMessage(base.userId, emptyId)?.settlementState === "completed",
+  );
+  assert.equal(
+    getAgentMessage(base.userId, emptyId)?.finalActivity?.state,
+    "unavailable",
+  );
 });
 
 test("steer and interrupt acknowledgements stay separate from future settlement", async () => {
@@ -480,6 +758,53 @@ test("offline, retired-generation, and permission failures are stable and pre-wr
   assert.equal(getAgentMessage(base.userId, wideningId), null);
 });
 
+test("write-boundary lease rejects a Host revision change before Provider dispatch", async () => {
+  const base = fixture();
+  let providerWrites = 0;
+  const id = messageId();
+  await assert.rejects(
+    submitAgentMessage(base.userId, {
+      messageId: id,
+      target: base.target,
+      mode: "queue",
+      text: "must not cross a retired Host revision",
+    }, {
+      async resolveTarget() {
+        return {
+          host: base.host,
+          connectionEpoch: "epoch-before-replacement",
+          connection: null,
+          target: {
+            identity: base.target,
+            title: "Target",
+            status: "idle",
+            hostName: base.host.config.name,
+            nativeId: base.target.sessionId,
+            cwd: null,
+          },
+        };
+      },
+      async sendMessage(request: { beforeWrite?: () => void }) {
+        updateHost(base.userId, base.host.id, {
+          ...base.host.config,
+          enabled: false,
+        });
+        request.beforeWrite?.();
+        providerWrites += 1;
+        return {
+          ok: true as const,
+          payload: { ok: true, mode: "start", turnId: "must-not-run" },
+        };
+      },
+    } as never),
+    (error: unknown) =>
+      error instanceof AgentMessageError
+      && error.code === "agent_target_changed",
+  );
+  assert.equal(providerWrites, 0);
+  assert.equal(getAgentMessage(base.userId, id), null);
+});
+
 test("target generations survive reconnect but retire on Host replacement", async () => {
   const base = fixture();
   const stable = issueAgentMessageGeneration({
@@ -522,6 +847,39 @@ test("target generations survive reconnect but retire on Host replacement", asyn
     (error: unknown) =>
       error instanceof AgentMessageError && error.code === "host_disabled",
   );
+});
+
+test("equal client message UUIDs produce user-scoped durable event identities", () => {
+  const first = fixture();
+  const second = fixture();
+  const sharedMessageId = messageId();
+  const firstResult = beginAgentMessage({
+    userId: first.userId,
+    messageId: sharedMessageId,
+    requestDigest: "first-user-digest",
+    hostId: first.host.id,
+    providerId: "codex",
+    providerInstanceId: "default",
+    sessionId: first.target.sessionId,
+    agentGeneration: first.target.agentGeneration,
+    mode: "queue",
+  });
+  const secondResult = beginAgentMessage({
+    userId: second.userId,
+    messageId: sharedMessageId,
+    requestDigest: "second-user-digest",
+    hostId: second.host.id,
+    providerId: "codex",
+    providerInstanceId: "default",
+    sessionId: second.target.sessionId,
+    agentGeneration: second.target.agentGeneration,
+    mode: "queue",
+  });
+  assert.equal(firstResult.state, "created");
+  assert.equal(secondResult.state, "created");
+  assert.equal(firstResult.event?.eventId, secondResult.event?.eventId);
+  assert.equal(listAgentMessageEvents(first.userId, sharedMessageId, 0).length, 1);
+  assert.equal(listAgentMessageEvents(second.userId, sharedMessageId, 0).length, 1);
 });
 
 test("HTTP delivery replays identically, fences epochs, and streams settlement", async () => {
@@ -585,6 +943,9 @@ test("HTTP delivery replays identically, fences epochs, and streams settlement",
     },
   };
   const msgId = messageId();
+  connection.turns = [
+    correlatedTurn("turn-http", msgId, { text: "HTTP final activity" }),
+  ];
   const body = {
     messageId: msgId,
     target: base.target,
@@ -624,6 +985,15 @@ test("HTTP delivery replays identically, fences epochs, and streams settlement",
     assert.equal(
       (await mismatch.json() as { code?: string }).code,
       "connection_epoch_mismatch",
+    );
+    const ahead = await fetch(
+      `${url}/api/agent-messages/${encodeURIComponent(msgId)}/events?cursor=999`,
+      { headers: { Cookie: headers.Cookie } },
+    );
+    assert.equal(ahead.status, 409);
+    assert.equal(
+      (await ahead.json() as { code?: string }).code,
+      "cursor_ahead",
     );
 
     const abort = new AbortController();
