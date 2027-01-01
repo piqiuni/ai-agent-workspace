@@ -412,7 +412,9 @@ export function buildAcceptancePlan(config, chainConfig, packageInfo, options, s
     secretReference: secretRef ? safeBasename(secretRef) : null,
     topology: {
       directTunnel: "raw-ssh-one-hop",
-      chainedTunnel: "raw-ssh-proxyjump-two-hop",
+      chainedTunnel: platform === "win32"
+        ? "windows-staged-two-hop-forward"
+        : "raw-ssh-proxyjump-two-hop",
       productRouting: "one-hop-only-declared",
     },
   };

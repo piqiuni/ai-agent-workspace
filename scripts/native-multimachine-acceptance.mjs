@@ -44,6 +44,7 @@ function sanitizeTopology(topology) {
     seconds: typeof entry.seconds === "number" ? entry.seconds : null,
     markerMatched: entry.markerMatched === true,
     hops: entry.hops ?? (entry.name === "proxyjump" ? 2 : 1),
+    transport: entry.transport ?? null,
   } : null;
   return {
     directTunnel: clean(topology.direct),

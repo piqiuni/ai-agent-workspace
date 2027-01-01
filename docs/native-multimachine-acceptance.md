@@ -7,8 +7,10 @@ unrelated working directory with an isolated `CODEX_HUB_DATA`, isolated
 surface in this order:
 
 1. Tier-2 SSH preflight for the direct worker and the optional chain worker.
-2. Raw OpenSSH direct port forwarding and `ProxyJump` two-hop forwarding
-   against disposable loopback HTTP fixtures.
+2. Direct OpenSSH port forwarding and a two-hop forwarding path against
+   disposable loopback HTTP fixtures. POSIX clients use raw `ProxyJump`;
+   native Windows stages the two hops as a jump-host TCP forward followed by a
+   dedicated second SSH tunnel, avoiding OpenSSH's nested proxy pipe.
 3. Host creation, SSH readiness, provider compatibility, fresh telemetry, and
    verified Workspace path mapping.
 4. Remote Codex session creation and an interrupt/terminal recovery check.
@@ -92,10 +94,13 @@ Topology is reported explicitly rather than conflated:
 | Layer | Check | Result |
 | --- | --- | --- |
 | Raw network | Windows `ssh -L` to primary worker | direct one-hop tunnel |
-| Raw network | Windows `ssh -J primary target -L` to chain worker | two-hop network tunnel |
+| Raw network | Windows staged jump forward plus second SSH tunnel | two-hop network tunnel |
 | Product | Host/session/message routing | one-hop only; multi-hop routed delegation is not claimed |
 
 The chained network proof does not imply product-level two-hop delegation.
+On Windows, the staged transport is recorded as
+`staged-two-hop-forward`; it is a raw-network proof and is never attributed to
+the product router.
 ADR 0047 lists routed multi-hop delegation as a non-goal, so the report records
 `product.oneHopOnly=true`, `multiHopSupported=false`, and
 `twoHopDelegationAttempted=false`.
@@ -113,11 +118,15 @@ projection watermarks and counts, TPS metric states/values, UI console/page
 error summaries, and cleanup results. It omits prompts, bearer/cookie values,
 private-key material, inline secrets, and absolute local paths.
 
-The packaged UI checks login, opens the popout session, sends the cross-host
+The packaged UI checks the auth entry mode, opens the popout session, sends the cross-host
 agent message through the dedicated "message agent" dialog (not read-only
 `@host` context), waits for receipt and settlement, verifies the same final
 text in the transcript and API, and opens the Usage page to verify the
-Provider/Display/End-to-end trusted TPS labels and values. Screenshots are
+Provider/Display/End-to-end trusted TPS labels. End-to-end TPS must be
+available from verified terminal tokens. Provider or Display TPS may remain
+explicitly unavailable when the Provider reports no same-clock generation
+interval or the browser received no interval of increasing cumulative tokens.
+Screenshots are
 bounded to the session and Usage views and fail the run if any console error,
 page error, or unexpected failed request occurs.
 
