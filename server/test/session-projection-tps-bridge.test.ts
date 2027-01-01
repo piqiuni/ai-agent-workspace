@@ -264,6 +264,89 @@ test("projector records flow through one bridge into /api/usage/speed without pr
   }
 });
 
+test("new session final tokens are preserved when the first turn starts before usage", async () => {
+  clearSessionProjectionRegistryForTests();
+  resetTrustedTpsMetrics();
+  resetSpeedTracker();
+  let monotonicMs = 0;
+  const tpsClock: TrustedTpsReceiptClock = {
+    clockDomain: "gateway:fresh-session-test",
+    nowMonotonicMs: () => monotonicMs,
+  };
+  const unsubscribe = installSessionProjectionTpsBridge({ clock: tpsClock });
+  const projector = sessionProjectorFor({
+    userId,
+    host,
+    providerId: "codex",
+    sessionId,
+    connectionEpoch: "epoch-fresh",
+  });
+
+  try {
+    monotonicMs = 0;
+    projector.observeSnapshot({
+      epoch: "epoch-fresh",
+      session: summary("idle"),
+      turns: [],
+      usage: null,
+      at: 1_000,
+    });
+    monotonicMs = 1_000;
+    projector.observeTurnStarted({ turnId, at: 1_100 });
+    monotonicMs = 3_000;
+    projector.observeUsage({ usage: usage(43, 1_200), at: 1_200 });
+    monotonicMs = 4_000;
+    projector.observeTurnCompleted({ turnId, status: "completed", at: 1_400 });
+    monotonicMs = 5_000;
+    projector.observeItem({
+      turnId,
+      phase: "completed",
+      item: textItem("final-fresh", "agentMessage", "Final fresh"),
+      at: 5_000,
+    });
+    recordSpeedEvent({
+      userId,
+      hostId: host.id,
+      hostName: host.config.name,
+      provider: "codex",
+      sessionId,
+      model: "gpt-test",
+      deltaOutputTokens: 43,
+      active: false,
+      timestamp: fixedNow,
+    });
+
+    const { server, base } = await openServer(tpsClock);
+    try {
+      const response = await fetch(`${base}/api/usage/speed`, {
+        headers: { Cookie: `ch_session=${token}` },
+      });
+      assert.equal(response.status, 200);
+      const snapshot = await response.json() as {
+        trustedTps: {
+          display: { state: string; reason: string | null };
+          endToEnd: { value: number | null; tokens: number | null; windowMs: number | null };
+        };
+      };
+      assert.equal(snapshot.trustedTps.display.state, "unavailable");
+      assert.ok(
+        ["missing_display_samples", "insufficient_display_interval"].includes(
+          snapshot.trustedTps.display.reason ?? "",
+        ),
+      );
+      assert.equal(snapshot.trustedTps.endToEnd.tokens, 43);
+      assert.equal(snapshot.trustedTps.endToEnd.windowMs, 4_000);
+      assert.equal(snapshot.trustedTps.endToEnd.value, 10.75);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    unsubscribe();
+    resetTrustedTpsMetrics();
+    resetSpeedTracker();
+  }
+});
+
 test("reconnect snapshots advance cumulative tokens once and preserve the turn baseline", async () => {
   clearSessionProjectionRegistryForTests();
   resetTrustedTpsMetrics();

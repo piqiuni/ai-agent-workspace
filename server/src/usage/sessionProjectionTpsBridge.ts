@@ -47,6 +47,14 @@ function nonNegativeInteger(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
 }
 
+function initialOutputTokens(envelope: SessionProjectionEnvelope): number | null {
+  const known = nonNegativeInteger(envelope.usageInputs?.outputTokens);
+  if (known !== null) return known;
+  // A snapshot with no latest turn proves this bounded session has no prior
+  // output. Keep that zero baseline so the first completed turn is not erased.
+  return envelope.type === "snapshot" && envelope.turnId === null ? 0 : null;
+}
+
 function sessionKey(envelope: SessionProjectionEnvelope): string {
   return JSON.stringify([
     envelope.hostId,
@@ -196,7 +204,7 @@ export class SessionProjectionTpsBridge {
         connectionEpoch: envelope.connectionEpoch,
         connectionEpochOrdinal: envelope.connectionEpochOrdinal,
         sequence: envelope.sequence,
-        latestOutputTokens: nonNegativeInteger(envelope.usageInputs?.outputTokens),
+        latestOutputTokens: initialOutputTokens(envelope),
         turns: new Map(),
       };
       sessions.set(key, state);
@@ -227,7 +235,7 @@ export class SessionProjectionTpsBridge {
       state.connectionEpoch = envelope.connectionEpoch;
       state.connectionEpochOrdinal = envelope.connectionEpochOrdinal;
       state.sequence = envelope.sequence;
-      state.latestOutputTokens = nonNegativeInteger(envelope.usageInputs?.outputTokens);
+      state.latestOutputTokens = initialOutputTokens(envelope);
       state.turns.clear();
       return state;
     }
@@ -246,6 +254,9 @@ export class SessionProjectionTpsBridge {
       state.connectionEpoch = envelope.connectionEpoch;
       state.connectionEpochOrdinal = envelope.connectionEpochOrdinal;
       state.sequence = envelope.sequence;
+      if (state.latestOutputTokens === null) {
+        state.latestOutputTokens = initialOutputTokens(envelope);
+      }
       return state;
     }
     state.sequence = envelope.sequence;

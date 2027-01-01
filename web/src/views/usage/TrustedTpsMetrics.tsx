@@ -115,6 +115,7 @@ export function TrustedTpsMetrics({
             className={`trusted-tps__metric is-${state}`}
             data-testid={`trusted-tps-${definition.key}`}
             data-state={state}
+            data-reason={metric?.reason ?? 'missing_metric'}
             title={hint}
             aria-label={`${label}: ${value}. ${hint}`}
           >
