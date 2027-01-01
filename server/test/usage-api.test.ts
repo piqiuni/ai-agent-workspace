@@ -848,6 +848,7 @@ test("GET /api/usage/speed exposes separate trusted Provider, Display, and End-t
     turnId: "trusted-tps-turn",
     agentGeneration: "generation-1",
     connectionEpoch: "epoch-1",
+    connectionEpochOrdinal: 1,
   };
   adapter.accept({
     ...identity,

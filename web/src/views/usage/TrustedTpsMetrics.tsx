@@ -8,7 +8,7 @@ import type { MessageKey } from '../../i18n/types';
 import { formatSpeedTps } from '../../lib/usageSpeedPrefs';
 
 interface MetricDefinition {
-  key: keyof UsageTrustedTpsMetrics;
+  key: 'provider' | 'display' | 'endToEnd';
   labelKey: MessageKey;
   hintKey: MessageKey;
 }
@@ -49,6 +49,11 @@ export function TrustedTpsRow({
 }) {
   const { t } = useT();
   const unavailableLabel = t('usage.speed.trustedTpsUnavailable');
+  const contributing = Math.max(
+    metrics?.provider.contributingTurns ?? 0,
+    metrics?.display.contributingTurns ?? 0,
+    metrics?.endToEnd.contributingTurns ?? 0,
+  );
   return (
     <span
       className="agent-speed-row__trusted"
@@ -64,6 +69,17 @@ export function TrustedTpsRow({
             : ''}
         </span>
       ))}
+      {metrics?.scope ? (
+        <span className="trusted-tps__scope">
+          {t(
+            metrics.scope === 'terminal'
+              ? 'usage.speed.trustedTpsScopeTerminal'
+              : 'usage.speed.trustedTpsScopeActive',
+          )}
+          {' · '}
+          {t('usage.speed.trustedTpsTurns')}: {contributing}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -75,6 +91,11 @@ export function TrustedTpsMetrics({
 }) {
   const { t } = useT();
   const unavailableLabel = t('usage.speed.trustedTpsUnavailable');
+  const contributing = Math.max(
+    metrics?.provider.contributingTurns ?? 0,
+    metrics?.display.contributingTurns ?? 0,
+    metrics?.endToEnd.contributingTurns ?? 0,
+  );
   return (
     <div
       className="trusted-tps"
@@ -110,6 +131,17 @@ export function TrustedTpsMetrics({
           </div>
         );
       })}
+      {metrics?.scope ? (
+        <div className="trusted-tps__scope" data-testid="trusted-tps-scope">
+          {t(
+            metrics.scope === 'terminal'
+              ? 'usage.speed.trustedTpsScopeTerminal'
+              : 'usage.speed.trustedTpsScopeActive',
+          )}
+          {' · '}
+          {t('usage.speed.trustedTpsTurns')}: {contributing}
+        </div>
+      ) : null}
     </div>
   );
 }

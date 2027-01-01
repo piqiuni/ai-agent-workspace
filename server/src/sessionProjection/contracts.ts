@@ -12,6 +12,10 @@ export const SESSION_PROJECTION_EVENT_SCHEMA = "sovrel.session-event.v1" as cons
 export const SESSION_PROJECTION_MAX_EVENTS = 200;
 export const SESSION_PROJECTION_MAX_ENTRIES = 128;
 export const SESSION_PROJECTION_DETAIL_TRUST_MS = 5_000;
+export const SESSION_PROJECTION_MAX_TURNS = 256;
+export const SESSION_PROJECTION_MAX_ITEMS_PER_TURN = 512;
+export const SESSION_PROJECTION_MAX_EVENT_BYTES = 4 * 1024 * 1024;
+export const SESSION_PROJECTION_MAX_TEXT_BYTES = 64 * 1024;
 
 export type SessionProjectionPhase =
   | "unknown"
@@ -53,6 +57,7 @@ export interface SessionProjectionUsageInputs {
 export interface SessionProjectionEnvelope {
   schemaVersion: typeof SESSION_PROJECTION_EVENT_SCHEMA;
   eventId: string;
+  userId: string;
   hostId: string;
   providerId: ProviderId;
   providerInstanceId: string;
@@ -60,6 +65,7 @@ export interface SessionProjectionEnvelope {
   turnId: string | null;
   agentGeneration: string;
   connectionEpoch: string;
+  connectionEpochOrdinal: number;
   sequence: number;
   observedAtClientMs: number;
   type: SessionProjectionEventType;
@@ -69,16 +75,19 @@ export interface SessionProjectionEnvelope {
   itemId: string | null;
   itemType: string | null;
   usageInputs: SessionProjectionUsageInputs | null;
+  finalOutputTokens: number | null;
 }
 
 export interface SessionProjectionMetadata {
   schemaVersion: typeof SESSION_PROJECTION_EVENT_SCHEMA;
+  userId: string;
   hostId: string;
   providerId: ProviderId;
   providerInstanceId: string;
   sessionId: string;
   agentGeneration: string;
   connectionEpoch: string;
+  connectionEpochOrdinal: number;
   watermark: number;
   observedAtClientMs: number;
   phase: SessionProjectionPhase;
@@ -111,12 +120,23 @@ export interface SessionProjectionResponse {
 export function sessionProjectionEventId(input: {
   hostId: string;
   sessionId: string;
+  userId: string;
+  providerId: ProviderId;
+  providerInstanceId: string;
   connectionEpoch: string;
+  connectionEpochOrdinal: number;
   sequence: number;
 }): string {
   const identity = crypto
     .createHash("sha256")
-    .update(JSON.stringify([input.hostId, input.sessionId]))
+    .update(JSON.stringify([
+      input.userId,
+      input.hostId,
+      input.providerId,
+      input.providerInstanceId,
+      input.sessionId,
+      input.connectionEpochOrdinal,
+    ]))
     .digest("hex")
     .slice(0, 16);
   return `session-event:v1:${identity}:${input.connectionEpoch}:${input.sequence}`;

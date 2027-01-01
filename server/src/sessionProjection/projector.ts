@@ -8,6 +8,8 @@ import type {
 import {
   SESSION_PROJECTION_EVENT_SCHEMA,
   SESSION_PROJECTION_MAX_EVENTS,
+  SESSION_PROJECTION_MAX_EVENT_BYTES,
+  SESSION_PROJECTION_MAX_TURNS,
   isCanceledTurnStatus,
   isCompletedTurnStatus,
   isFailedTurnStatus,
@@ -24,141 +26,35 @@ import {
   type SessionProjectionTerminalEvidence,
   type SessionProjectionUsageInputs,
 } from "./contracts.js";
+import {
+  boundedText,
+  cloneSummary,
+  cloneTurn,
+  compactItems,
+  finalAssistantItem,
+  finalAssistantText,
+  hasFinalAssistant,
+  mergeTurn,
+  mergeUsage,
+  normalizeTurn,
+  toolish,
+  type InternalTurn,
+  type SessionProjectorIdentity,
+} from "./projectionTurns.js";
 
-export interface SessionProjectorIdentity {
-  userId: string;
-  hostId: string;
-  providerId: ProviderId;
-  providerInstanceId: string;
-  sessionId: string;
-  agentGeneration: string;
-  connectionEpoch: string;
-}
-
-interface InternalTurn {
-  turn: TranscriptTurn;
-  finalVisible: boolean;
-  settled: boolean;
-  pendingCompleted: boolean;
-  completedItems: Set<string>;
-  startedItems: Set<string>;
-}
+export type { SessionProjectorIdentity } from "./projectionTurns.js";
 
 type LegacyPhase = "started" | "completed";
-
-function cloneSummary(session: SessionSummary): SessionSummary { return { ...session }; }
-
-function cloneTurn(turn: TranscriptTurn): TranscriptTurn {
-  return {
-    ...turn,
-    items: turn.items.map((item) => ({ ...item })),
-  };
-}
-
-function normalizeTurn(raw: TranscriptTurn): InternalTurn {
-  const turn = cloneTurn(raw);
-  const itemIds = turn.items.filter((item) => item.id).map((item) => item.id);
-  const completedItems = new Set(itemIds);
-  const lastItem = turn.items.at(-1);
-  const finalVisible = Boolean(
-    lastItem && completedItems.has(lastItem.id) && isFinalAssistantItem(lastItem),
-  );
-  const completed = isCompletedTurnStatus(turn.status);
-  const failed = isFailedTurnStatus(turn.status);
-  const canceled = isCanceledTurnStatus(turn.status);
-  const pendingCompleted = completed && !finalVisible;
-  const settled = (completed && finalVisible) || failed || canceled;
-  return {
-    turn: {
-      ...turn,
-      status: pendingCompleted ? "running" : turn.status,
-    },
-    finalVisible,
-    settled,
-    pendingCompleted,
-    completedItems,
-    startedItems: new Set(completedItems),
-  };
-}
-
-function hasFinalAssistant(turn: InternalTurn): boolean {
-  const last = turn.turn.items.at(-1);
-  return turn.finalVisible
-    || Boolean(last && turn.completedItems.has(last.id) && isFinalAssistantItem(last));
-}
-
-function restoreMergedTurnState(turn: InternalTurn, rawStatus: string): void {
-  if (isCompletedTurnStatus(rawStatus)) {
-    turn.settled = turn.finalVisible;
-    turn.pendingCompleted = !turn.finalVisible;
-    turn.turn.status = turn.finalVisible ? "completed" : "running";
-  } else if (isFailedTurnStatus(rawStatus)) {
-    turn.settled = true;
-    turn.pendingCompleted = false;
-    turn.turn.status = "failed";
-  } else if (isCanceledTurnStatus(rawStatus)) {
-    turn.settled = true;
-    turn.pendingCompleted = false;
-    turn.turn.status = "canceled";
-  }
-}
-
-function mergeTurn(
-  previous: InternalTurn,
-  raw: TranscriptTurn,
-  normalized: InternalTurn,
-): InternalTurn {
-  const byId = new Map(normalized.turn.items.map((item) => [item.id, item]));
-  for (const item of previous.turn.items) {
-    if (!byId.has(item.id) || previous.completedItems.has(item.id)) {
-      byId.set(item.id, { ...item });
-    }
-  }
-  normalized.turn.items = [...byId.values()];
-  normalized.completedItems = new Set([
-    ...previous.completedItems,
-    ...normalized.completedItems,
-  ]);
-  normalized.startedItems = new Set([
-    ...previous.startedItems,
-    ...normalized.startedItems,
-  ]);
-  const last = normalized.turn.items.at(-1);
-  normalized.finalVisible = previous.finalVisible || Boolean(
-    last && normalized.completedItems.has(last.id) && isFinalAssistantItem(last),
-  );
-  if (previous.settled) {
-    normalized.settled = true;
-    normalized.pendingCompleted = false;
-    normalized.turn.status = previous.turn.status;
-    normalized.turn.completedAt = previous.turn.completedAt;
-    normalized.turn.error = previous.turn.error;
-    return normalized;
-  }
-  restoreMergedTurnState(normalized, raw.status);
-  if (previous.pendingCompleted && !normalized.settled) {
-    normalized.pendingCompleted = true;
-    normalized.turn.status = "running";
-  }
-  return normalized;
-}
-
-function finalAssistantText(turn: InternalTurn | null): string | null {
-  if (!turn) return null;
-  for (let index = turn.turn.items.length - 1; index >= 0; index -= 1) {
-    const item = turn.turn.items[index]!;
-    if (isFinalAssistantItem(item)) return item.text?.trim() ?? null;
-  }
-  return null;
-}
-
-function toolish(itemType: string): boolean { return /command|tool|mcp|web|search|patch|function/i.test(itemType); }
 
 export class OrderedSessionProjector {
   readonly identity: SessionProjectorIdentity;
   private connectionEpoch: string;
+  private connectionEpochOrdinal: number;
+  private readonly retiredEpochs = new Set<string>();
   private sequence = 0;
   private events: SessionProjectionEventRecord[] = [];
+  private eventByteSizes: number[] = [];
+  private eventByteTotal = 0;
   private session: SessionSummary | null = null;
   private usage: SessionUsage | null = null;
   private turns = new Map<string, InternalTurn>();
@@ -177,10 +73,19 @@ export class OrderedSessionProjector {
       providerInstanceId: identity.providerInstanceId || "default",
     };
     this.connectionEpoch = this.identity.connectionEpoch;
+    this.connectionEpochOrdinal =
+      Number.isSafeInteger(identity.connectionEpochOrdinal)
+      && (identity.connectionEpochOrdinal ?? 0) > 0
+        ? identity.connectionEpochOrdinal!
+        : 1;
   }
 
   get currentEpoch(): string {
     return this.connectionEpoch;
+  }
+
+  get currentEpochOrdinal(): number {
+    return this.connectionEpochOrdinal;
   }
 
   get currentPhase(): SessionProjectionPhase {
@@ -193,9 +98,14 @@ export class OrderedSessionProjector {
 
   switchEpoch(epoch: string): boolean {
     if (!epoch || epoch === this.connectionEpoch) return false;
+    if (this.retiredEpochs.has(epoch)) return false;
+    this.retiredEpochs.add(this.connectionEpoch);
     this.connectionEpoch = epoch;
+    this.connectionEpochOrdinal += 1;
     this.sequence = 0;
     this.events = [];
+    this.eventByteSizes = [];
+    this.eventByteTotal = 0;
     this.observedAtClientMs = null;
     this.awaitingSnapshot = true;
     this.phase = "unknown";
@@ -214,6 +124,7 @@ export class OrderedSessionProjector {
     item?: TranscriptItem | null;
     usageInputs?: SessionProjectionUsageInputs | null;
     phase?: SessionProjectionPhase;
+    finalOutputTokens?: number | null;
   }): SessionProjectionEnvelope {
     this.sequence += 1;
     this.observedAtClientMs = input.at;
@@ -221,11 +132,16 @@ export class OrderedSessionProjector {
     return {
       schemaVersion: SESSION_PROJECTION_EVENT_SCHEMA,
       eventId: sessionProjectionEventId({
+        userId: this.identity.userId,
         hostId: this.identity.hostId,
+        providerId: this.identity.providerId,
+        providerInstanceId: this.identity.providerInstanceId,
         sessionId: this.identity.sessionId,
         connectionEpoch: this.connectionEpoch,
+        connectionEpochOrdinal: this.connectionEpochOrdinal,
         sequence: this.sequence,
       }),
+      userId: this.identity.userId,
       hostId: this.identity.hostId,
       providerId: this.identity.providerId,
       providerInstanceId: this.identity.providerInstanceId,
@@ -233,6 +149,7 @@ export class OrderedSessionProjector {
       turnId: input.turnId,
       agentGeneration: this.identity.agentGeneration,
       connectionEpoch: this.connectionEpoch,
+      connectionEpochOrdinal: this.connectionEpochOrdinal,
       sequence: this.sequence,
       observedAtClientMs: input.at,
       type: input.type,
@@ -242,6 +159,7 @@ export class OrderedSessionProjector {
       itemId: input.item?.id ?? null,
       itemType: input.item?.type ?? null,
       usageInputs: input.usageInputs ?? null,
+      finalOutputTokens: input.finalOutputTokens ?? null,
     };
   }
 
@@ -250,10 +168,19 @@ export class OrderedSessionProjector {
     snapshot: ProjectedSessionSnapshot | null = null,
     text: string | null = null,
   ): SessionProjectionEventRecord {
-    const event = { envelope, snapshot, finalAssistantText: text };
+    const bounded = boundedText(text);
+    const event = { envelope, snapshot, finalAssistantText: bounded };
+    const size = Buffer.byteLength(JSON.stringify(envelope), "utf8")
+      + Buffer.byteLength(bounded ?? "", "utf8");
     this.events.push(event);
-    if (this.events.length > SESSION_PROJECTION_MAX_EVENTS) {
-      this.events.splice(0, this.events.length - SESSION_PROJECTION_MAX_EVENTS);
+    this.eventByteSizes.push(size);
+    this.eventByteTotal += size;
+    while (
+      this.events.length > SESSION_PROJECTION_MAX_EVENTS
+      || (this.eventByteTotal > SESSION_PROJECTION_MAX_EVENT_BYTES && this.events.length > 1)
+    ) {
+      this.events.shift();
+      this.eventByteTotal -= this.eventByteSizes.shift() ?? 0;
     }
     return event;
   }
@@ -328,12 +255,14 @@ export class OrderedSessionProjector {
       usage: this.usage ? { ...this.usage } : null,
       projection: {
         schemaVersion: SESSION_PROJECTION_EVENT_SCHEMA,
+        userId: this.identity.userId,
         hostId: this.identity.hostId,
         providerId: this.identity.providerId,
         providerInstanceId: this.identity.providerInstanceId,
         sessionId: this.identity.sessionId,
         agentGeneration: this.identity.agentGeneration,
         connectionEpoch: this.connectionEpoch,
+        connectionEpochOrdinal: this.connectionEpochOrdinal,
         watermark: this.sequence,
         observedAtClientMs: this.observedAtClientMs ?? Date.now(),
         phase,
@@ -343,6 +272,19 @@ export class OrderedSessionProjector {
         finalAssistantTurnIds,
       },
     };
+  }
+
+  private verifiedFinalOutputTokens(): number | null {
+    const value = this.usage?.outputTokens;
+    return Number.isSafeInteger(value) && (value as number) >= 0 ? value! : null;
+  }
+
+  private trimTurnHistory(): void {
+    while (this.turnOrder.length > SESSION_PROJECTION_MAX_TURNS) {
+      const removed = this.turnOrder.shift();
+      if (removed) this.turns.delete(removed);
+      this.hasOlder = true;
+    }
   }
 
   observeSnapshot(input: {
@@ -361,8 +303,9 @@ export class OrderedSessionProjector {
     const epochReset = this.switchEpoch(input.epoch);
     this.hasOlder = input.hasOlder === true;
     const previousTurns = epochReset ? null : new Map(this.turns);
+    const previousTurnOrder = epochReset ? [] : [...this.turnOrder];
     this.session = cloneSummary(input.session);
-    this.usage = input.usage ? { ...input.usage } : this.usage;
+    this.usage = mergeUsage(this.usage, input.usage);
     this.turns.clear();
     this.turnOrder = [];
     for (const raw of input.turns) {
@@ -374,16 +317,16 @@ export class OrderedSessionProjector {
       this.turns.set(normalized.turn.id, normalized);
       this.turnOrder.push(normalized.turn.id);
     }
-    const carriedTurnIds: string[] = [];
-    for (const [turnId, previous] of previousTurns ?? []) {
-      if (!this.turns.has(turnId) && !previous.settled) {
-        this.turns.set(turnId, previous);
-        carriedTurnIds.push(turnId);
-      }
+    const carriedTurnIds = previousTurnOrder.filter((turnId) =>
+      !this.turns.has(turnId) && previousTurns?.has(turnId) === true,
+    );
+    for (const turnId of carriedTurnIds) {
+      this.turns.set(turnId, previousTurns!.get(turnId)!);
     }
     if (carriedTurnIds.length > 0) {
       this.turnOrder = [...carriedTurnIds, ...this.turnOrder];
     }
+    this.trimTurnHistory();
     this.awaitingSnapshot = false;
     const latest = this.latestTurn();
     const lastItem = latest?.turn.items.at(-1);
@@ -443,6 +386,7 @@ export class OrderedSessionProjector {
     if (!existing) {
       this.turns.set(input.turnId, turn);
       this.turnOrder.push(input.turnId);
+      this.trimTurnHistory();
     }
     this.phase = "executing";
     return this.record(this.envelope({
@@ -484,6 +428,7 @@ export class OrderedSessionProjector {
     const existingIndex = turn.turn.items.findIndex((item) => item.id === input.item.id);
     if (existingIndex >= 0) turn.turn.items[existingIndex] = { ...input.item };
     else turn.turn.items.push({ ...input.item });
+    turn.turn.items = compactItems(turn.turn.items);
 
     const last = turn.turn.items.at(-1);
     turn.finalVisible = Boolean(
@@ -527,8 +472,9 @@ export class OrderedSessionProjector {
     turn: InternalTurn,
     at: number,
     finalAlreadyVisible: boolean,
+    force = false,
   ): SessionProjectionEventRecord[] {
-    if (turn.settled) return [];
+    if (turn.settled && !force) return [];
     if (!finalAlreadyVisible && !hasFinalAssistant(turn)) return [];
     turn.settled = true;
     turn.pendingCompleted = false;
@@ -537,6 +483,7 @@ export class OrderedSessionProjector {
     this.waitingTools = false;
     this.phase = "idle";
     const text = finalAssistantText(turn);
+    const finalOutputTokens = this.verifiedFinalOutputTokens();
     const completed = this.record(this.envelope({
       type: "turn.completed",
       turnId: turn.turn.id,
@@ -544,6 +491,7 @@ export class OrderedSessionProjector {
       terminal: true,
       evidence: "final_assistant",
       phase: "idle",
+      finalOutputTokens,
     }));
     const final = this.record(
       this.envelope({
@@ -553,6 +501,7 @@ export class OrderedSessionProjector {
         terminal: true,
         evidence: "final_assistant",
         phase: "idle",
+        finalOutputTokens,
       }),
       null,
       text,
@@ -564,6 +513,52 @@ export class OrderedSessionProjector {
       phase: "idle",
     }));
     return [completed, final, status];
+  }
+
+  private settleFailedTurn(
+    turn: InternalTurn,
+    at: number,
+    failed: boolean,
+    force = false,
+  ): SessionProjectionEventRecord[] {
+    if (turn.settled && !force) return [];
+    turn.settled = true;
+    turn.pendingCompleted = false;
+    turn.turn.status = failed ? "failed" : "canceled";
+    turn.turn.completedAt ??= at;
+    this.waitingTools = false;
+    this.phase = failed ? "failed" : "canceled";
+    const type = failed ? "turn.failed" : "turn.canceled";
+    const finalOutputTokens = this.verifiedFinalOutputTokens();
+    const terminal = this.record(this.envelope({
+      type,
+      turnId: turn.turn.id,
+      at,
+      terminal: true,
+      evidence: "terminal_failure",
+      phase: this.phase,
+      finalOutputTokens,
+    }));
+    const final = this.record(
+      this.envelope({
+        type: "final",
+        turnId: turn.turn.id,
+        at,
+        terminal: true,
+        evidence: "terminal_failure",
+        phase: this.phase,
+        finalOutputTokens,
+      }),
+      null,
+      turn.turn.error,
+    );
+    const status = this.record(this.envelope({
+      type: "status",
+      turnId: turn.turn.id,
+      at,
+      phase: this.phase,
+    }));
+    return [terminal, final, status];
   }
 
   observeTurnCompleted(input: {
@@ -615,42 +610,10 @@ export class OrderedSessionProjector {
       const events = [...prefix, ...this.settleCompletedTurn(turn, at, true)];
       return { deferred: false, events, legacyTurnStatus: "completed" };
     }
-    turn.settled = true;
-    turn.pendingCompleted = false;
-    turn.turn.status = failed ? "failed" : "canceled";
-    turn.turn.completedAt ??= at;
-    this.waitingTools = false;
-    this.phase = failed ? "failed" : "canceled";
-    const type = failed ? "turn.failed" : "turn.canceled";
-    const terminal = this.record(this.envelope({
-      type,
-      turnId: input.turnId,
-      at,
-      terminal: true,
-      evidence: "terminal_failure",
-      phase: this.phase,
-    }));
-    const final = this.record(
-      this.envelope({
-        type: "final",
-        turnId: input.turnId,
-        at,
-        terminal: true,
-        evidence: "terminal_failure",
-        phase: this.phase,
-      }),
-      null,
-      turn.turn.error,
-    );
-    const status = this.record(this.envelope({
-      type: "status",
-      turnId: input.turnId,
-      at,
-      phase: this.phase,
-    }));
+    const terminalEvents = this.settleFailedTurn(turn, at, failed);
     return {
       deferred: false,
-      events: [...prefix, terminal, final, status],
+      events: [...prefix, ...terminalEvents],
       legacyTurnStatus: input.status,
     };
   }
@@ -707,7 +670,9 @@ export class OrderedSessionProjector {
   }): SessionProjectionEventRecord | null {
     if (!this.acceptEpoch(input.epoch) || this.awaitingSnapshot) return null;
     const at = input.at ?? Date.now();
-    this.usage = { ...input.usage };
+    const next = mergeUsage(this.usage, input.usage);
+    if (!next || next === this.usage) return null;
+    this.usage = next;
     return this.record(this.envelope({
       type: "usage.updated",
       turnId: this.latestTurn()?.turn.id ?? null,
@@ -747,9 +712,11 @@ export class OrderedSessionProjector {
     const at = input.at ?? Date.now();
     if (input.session) this.session = cloneSummary(input.session);
     let changed = false;
+    const outputs: SessionProjectionEventRecord[] = [];
     for (const raw of input.turns) {
       const existing = this.turns.get(raw.id);
       if (existing?.settled) continue;
+      const wasSettled = existing?.settled === true;
       let normalized = normalizeTurn(raw);
       if (!existing) {
         this.turnOrder.push(raw.id);
@@ -758,21 +725,59 @@ export class OrderedSessionProjector {
       }
       this.turns.set(raw.id, normalized);
       changed = true;
-      if (normalized.pendingCompleted && !normalized.settled) {
+      const failed = isFailedTurnStatus(normalized.turn.status);
+      const canceled = isCanceledTurnStatus(normalized.turn.status);
+      if (normalized.settled && !wasSettled && failed) {
+        outputs.push(...this.settleFailedTurn(normalized, at, true, true));
+      } else if (normalized.settled && !wasSettled && canceled) {
+        outputs.push(...this.settleFailedTurn(normalized, at, false, true));
+      } else if (normalized.settled && !wasSettled) {
+        const finalItem = finalAssistantItem(normalized);
+        if (finalItem) {
+          outputs.push(this.record(this.envelope({
+            type: "item.completed",
+            turnId: normalized.turn.id,
+            at,
+            item: finalItem,
+            phase: "finalizing",
+            evidence: "final_assistant",
+          })));
+        }
+        outputs.push(...this.settleCompletedTurn(normalized, at, true, true));
+      } else if (normalized.pendingCompleted && !normalized.settled) {
         this.phase = "finalizing";
+        outputs.push(this.record(this.envelope({
+          type: "turn.finalizing",
+          turnId: normalized.turn.id,
+          at,
+          phase: "finalizing",
+        })));
+      } else {
+        this.phase = this.derivePhase();
+        outputs.push(this.record(this.envelope({
+          type: "turn.progress",
+          turnId: normalized.turn.id,
+          at,
+        })));
       }
     }
     if (!changed) return [];
+    this.trimTurnHistory();
     this.phase = this.derivePhase();
-    return [this.record(this.envelope({
-      type: "turn.progress",
-      turnId: input.turns.at(-1)?.id ?? this.latestTurn()?.turn.id ?? null,
-      at,
-    }))];
+    if (outputs.length === 0) {
+      outputs.push(this.record(this.envelope({
+        type: "turn.progress",
+        turnId: input.turns.at(-1)?.id ?? this.latestTurn()?.turn.id ?? null,
+        at,
+        phase: this.phase,
+      })));
+    }
+    return outputs;
   }
 
   private acceptEpoch(epoch?: string): boolean {
-    return !this.awaitingSnapshot && epochMatches(this.connectionEpoch, epoch);
+    return !this.awaitingSnapshot
+      && (!epoch || epoch === this.connectionEpoch);
   }
 
   snapshot(afterCursor = 0): SessionProjectionResponse | null {
@@ -791,8 +796,4 @@ export class OrderedSessionProjector {
       cursorReset,
     };
   }
-}
-
-function epochMatches(current: string, requested?: string): boolean {
-  return !requested || requested === current;
 }

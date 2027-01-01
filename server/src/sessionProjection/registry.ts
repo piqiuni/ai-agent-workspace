@@ -21,8 +21,20 @@ import { OrderedSessionProjector } from "./projector.js";
 
 const projectors = new Map<string, OrderedSessionProjector>();
 
-function key(userId: string, hostId: string, sessionId: string): string {
-  return `${userId}\u0000${hostId}\u0000${sessionId}`;
+function key(
+  userId: string,
+  hostId: string,
+  providerId: ProviderId,
+  providerInstanceId: string,
+  sessionId: string,
+): string {
+  return JSON.stringify([
+    userId,
+    hostId,
+    providerId,
+    providerInstanceId,
+    sessionId,
+  ]);
 }
 
 function generationFor(input: {
@@ -63,7 +75,13 @@ export function sessionProjectorFor(input: {
 }): OrderedSessionProjector {
   const providerInstanceId = input.providerInstanceId?.trim() || "default";
   const generation = generationFor({ ...input, providerInstanceId });
-  const mapKey = key(input.userId, input.host.id, input.sessionId);
+  const mapKey = key(
+    input.userId,
+    input.host.id,
+    input.providerId,
+    providerInstanceId,
+    input.sessionId,
+  );
   const existing = projectors.get(mapKey);
   const epoch =
     input.connectionEpoch?.trim()
@@ -75,7 +93,10 @@ export function sessionProjectorFor(input: {
     && existing.identity.providerId === input.providerId
     && existing.identity.providerInstanceId === providerInstanceId
   ) {
-    existing.switchEpoch(epoch);
+    if (existing.switchEpoch(epoch)) {
+      projectors.delete(mapKey);
+      projectors.set(mapKey, existing);
+    }
     return existing;
   }
   if (existing) projectors.delete(mapKey);
@@ -87,6 +108,7 @@ export function sessionProjectorFor(input: {
     sessionId: input.sessionId,
     agentGeneration: generation,
     connectionEpoch: epoch,
+    connectionEpochOrdinal: 1,
   });
   projectors.set(mapKey, created);
   while (projectors.size > SESSION_PROJECTION_MAX_ENTRIES) {
@@ -101,8 +123,16 @@ export function getSessionProjector(
   userId: string,
   hostId: string,
   sessionId: string,
+  providerId: ProviderId = "codex",
+  providerInstanceId = "default",
 ): OrderedSessionProjector | null {
-  return projectors.get(key(userId, hostId, sessionId)) ?? null;
+  const mapKey = key(userId, hostId, providerId, providerInstanceId, sessionId);
+  const projector = projectors.get(mapKey);
+  if (projector) {
+    projectors.delete(mapKey);
+    projectors.set(mapKey, projector);
+  }
+  return projector ?? null;
 }
 
 export function observeSessionSnapshot(input: {
@@ -150,20 +180,42 @@ export function recentSessionProjection(
   hostId: string,
   sessionId: string,
   maxAgeMs = SESSION_PROJECTION_DETAIL_TRUST_MS,
+  providerId: ProviderId = "codex",
+  providerInstanceId = "default",
 ): ProjectedSessionSnapshot | null {
-  const projector = getSessionProjector(userId, hostId, sessionId);
+  const projector = getSessionProjector(
+    userId,
+    hostId,
+    sessionId,
+    providerId,
+    providerInstanceId,
+  );
   if (!projector) return null;
   const observedAt = projector.lastObservedAtClientMs;
   if (observedAt === null || Date.now() - observedAt > maxAgeMs) return null;
-  return latestSessionProjection(userId, hostId, sessionId);
+  return latestSessionProjection(
+    userId,
+    hostId,
+    sessionId,
+    providerId,
+    providerInstanceId,
+  );
 }
 
 export function latestSessionProjection(
   userId: string,
   hostId: string,
   sessionId: string,
+  providerId: ProviderId = "codex",
+  providerInstanceId = "default",
 ): ProjectedSessionSnapshot | null {
-  return getSessionProjector(userId, hostId, sessionId)?.snapshot(0)?.snapshot ?? null;
+  return getSessionProjector(
+    userId,
+    hostId,
+    sessionId,
+    providerId,
+    providerInstanceId,
+  )?.snapshot(0)?.snapshot ?? null;
 }
 
 export function sessionProjectionResponse(
@@ -171,8 +223,16 @@ export function sessionProjectionResponse(
   hostId: string,
   sessionId: string,
   afterCursor = 0,
+  providerId: ProviderId = "codex",
+  providerInstanceId = "default",
 ): SessionProjectionResponse | null {
-  return getSessionProjector(userId, hostId, sessionId)?.snapshot(afterCursor) ?? null;
+  return getSessionProjector(
+    userId,
+    hostId,
+    sessionId,
+    providerId,
+    providerInstanceId,
+  )?.snapshot(afterCursor) ?? null;
 }
 
 export function clearSessionProjectionRegistryForTests(): void {

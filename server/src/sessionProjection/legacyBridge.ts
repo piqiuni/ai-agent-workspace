@@ -128,6 +128,9 @@ export class SessionStreamProjectionBridge {
       const projectedTurns = current
         ? current.turns.filter((turn) => changedIds.has(turn.id))
         : turns;
+      const projectionEvents = events.map((entry) => entry.envelope);
+      const projectionEnvelope = events.find((entry) => entry.envelope.terminal)
+        ?? events.at(-1)!;
       return [{
         event: "patch",
         data: withEnvelope(
@@ -135,8 +138,9 @@ export class SessionStreamProjectionBridge {
             ...data,
             ...(current ? { session: current.session } : {}),
             turns: projectedTurns,
+            projectionEvents,
           },
-          events.at(-1)!.envelope,
+          projectionEnvelope.envelope,
         ),
       }];
     }

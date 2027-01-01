@@ -2,6 +2,7 @@ import type {
   UsageTpsMetric,
   UsageTpsMetricSource,
   UsageTpsUnavailableReason,
+  UsageTrustedTpsScope,
   UsageTrustedTpsMetrics,
 } from './api';
 
@@ -38,6 +39,7 @@ export function unavailableTrustedTpsMetrics(): UsageTrustedTpsMetrics {
       E2E_STALE_MS,
       'missing_dispatch',
     ),
+    scope: 'active',
   };
 }
 
@@ -99,6 +101,7 @@ function aggregateMetric(
 
 export function aggregateTrustedTpsMetrics(
   metrics: readonly (UsageTrustedTpsMetrics | null | undefined)[],
+  scope: UsageTrustedTpsScope = 'active',
 ): UsageTrustedTpsMetrics {
   const present = metrics.filter((metric): metric is UsageTrustedTpsMetrics => Boolean(metric));
   return {
@@ -120,5 +123,6 @@ export function aggregateTrustedTpsMetrics(
       E2E_STALE_MS,
       'missing_dispatch',
     ),
+    scope,
   };
 }

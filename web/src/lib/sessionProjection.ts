@@ -12,6 +12,7 @@ export type SessionProjectionPhase =
 export interface SessionProjectionEnvelope {
   schemaVersion: typeof SESSION_PROJECTION_EVENT_SCHEMA;
   eventId: string;
+  userId?: string;
   hostId: string;
   providerId?: string;
   providerInstanceId?: string;
@@ -19,6 +20,7 @@ export interface SessionProjectionEnvelope {
   turnId: string | null;
   agentGeneration: string;
   connectionEpoch: string;
+  connectionEpochOrdinal?: number;
   sequence: number;
   observedAtClientMs: number;
   type: string;
@@ -27,16 +29,19 @@ export interface SessionProjectionEnvelope {
   terminalEvidence: string;
   itemId: string | null;
   itemType: string | null;
+  finalOutputTokens?: number | null;
 }
 
 export interface SessionProjectionMetadata {
   schemaVersion: typeof SESSION_PROJECTION_EVENT_SCHEMA;
+  userId?: string;
   hostId: string;
   providerId?: string;
   providerInstanceId?: string;
   sessionId: string;
   agentGeneration: string;
   connectionEpoch: string;
+  connectionEpochOrdinal?: number;
   watermark: number;
   observedAtClientMs: number;
   phase: SessionProjectionPhase;
@@ -53,8 +58,11 @@ export interface SessionProjectionDecision {
 }
 
 export interface SessionProjectionClientIdentity {
+  userId?: string;
   hostId?: string;
   sessionId?: string;
+  providerId?: string;
+  providerInstanceId?: string;
 }
 
 export function projectionUiStatus(
@@ -74,6 +82,12 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+function positiveOrdinal(value: unknown): number {
+  return Number.isSafeInteger(value) && (value as number) > 0
+    ? value as number
+    : 1;
 }
 
 export function readSessionProjectionEnvelope(
@@ -130,9 +144,13 @@ export function readSessionProjectionMetadata(
  * frame from another identity/epoch is ignored; a sequence gap requests resync.
  */
 export class SessionProjectionClient {
+  private readonly expectedUserId: string | null;
   private readonly expectedHostId: string | null;
   private readonly expectedSessionId: string | null;
+  private readonly expectedProviderId: string | null;
+  private readonly expectedProviderInstanceId: string | null;
   private epoch: string | null = null;
+  private epochOrdinal = 0;
   private generation: string | null = null;
   private hostId: string | null = null;
   private sessionId: string | null = null;
@@ -145,8 +163,11 @@ export class SessionProjectionClient {
   private readonly retiredEpochs = new Set<string>();
 
   constructor(identity: SessionProjectionClientIdentity = {}) {
+    this.expectedUserId = identity.userId ?? null;
     this.expectedHostId = identity.hostId ?? null;
     this.expectedSessionId = identity.sessionId ?? null;
+    this.expectedProviderId = identity.providerId ?? null;
+    this.expectedProviderInstanceId = identity.providerInstanceId ?? null;
   }
 
   get currentEpoch(): string | null {
@@ -162,16 +183,32 @@ export class SessionProjectionClient {
     envelope: SessionProjectionEnvelope,
   ): SessionProjectionDecision {
     const expectedMatches =
-      (!this.expectedHostId || metadata.hostId === this.expectedHostId)
+      (!this.expectedUserId || !metadata.userId || metadata.userId === this.expectedUserId)
+      && (!this.expectedHostId || metadata.hostId === this.expectedHostId)
       && (!this.expectedSessionId || metadata.sessionId === this.expectedSessionId);
+    const providerMatches =
+      (!this.expectedProviderId || !metadata.providerId || metadata.providerId === this.expectedProviderId)
+      && (
+        !this.expectedProviderInstanceId
+        || !metadata.providerInstanceId
+        || metadata.providerInstanceId === this.expectedProviderInstanceId
+      );
     const identityMatches =
-      metadata.hostId === envelope.hostId
+      (!metadata.userId || metadata.userId === envelope.userId)
+      && metadata.hostId === envelope.hostId
       && metadata.sessionId === envelope.sessionId
       && metadata.agentGeneration === envelope.agentGeneration
-      && metadata.connectionEpoch === envelope.connectionEpoch;
+      && metadata.connectionEpoch === envelope.connectionEpoch
+      && (metadata.providerId ?? 'codex') === (envelope.providerId ?? 'codex')
+      && (metadata.providerInstanceId ?? 'default')
+        === (envelope.providerInstanceId ?? 'default');
+    const metadataOrdinal = positiveOrdinal(metadata.connectionEpochOrdinal);
+    const envelopeOrdinal = positiveOrdinal(envelope.connectionEpochOrdinal);
     if (
       !expectedMatches
+      || !providerMatches
       || !identityMatches
+      || metadataOrdinal !== envelopeOrdinal
       || envelope.type !== 'snapshot'
       || envelope.sequence !== metadata.watermark
     ) {
@@ -186,11 +223,20 @@ export class SessionProjectionClient {
     }
     if (
       this.epoch === envelope.connectionEpoch
+      && metadataOrdinal !== this.epochOrdinal
+    ) {
+      return { accept: false, duplicate: false, resync: true };
+    }
+    if (
+      this.epoch === envelope.connectionEpoch
       && envelope.sequence <= this.lastSequence
     ) {
       return { accept: false, duplicate: true, resync: false };
     }
     if (this.epoch && this.epoch !== envelope.connectionEpoch) {
+      if (metadataOrdinal <= this.epochOrdinal) {
+        return { accept: false, duplicate: true, resync: false };
+      }
       this.retiredEpochs.add(this.epoch);
       if (this.retiredEpochs.size > 16) {
         const oldest = this.retiredEpochs.values().next().value as string | undefined;
@@ -198,6 +244,7 @@ export class SessionProjectionClient {
       }
     }
     this.epoch = envelope.connectionEpoch;
+    this.epochOrdinal = metadataOrdinal;
     this.generation = envelope.agentGeneration;
     this.hostId = envelope.hostId;
     this.sessionId = envelope.sessionId;
@@ -296,11 +343,13 @@ export class SessionProjectionClient {
 
   projectionPosition(): {
     connectionEpoch: string | null;
+    connectionEpochOrdinal: number;
     sequence: number;
     watermark: number;
   } {
     return {
       connectionEpoch: this.epoch,
+      connectionEpochOrdinal: this.epochOrdinal,
       sequence: this.lastSequence,
       watermark: this.watermark,
     };
@@ -323,6 +372,40 @@ export class SessionProjectionStreamGuard {
   }
 
   onEvent(event: string, value: unknown): ProjectionStreamResult {
+    if (event === 'patch') {
+      const payload = record(value);
+      const projectionEvents = payload && Array.isArray(payload.projectionEvents)
+        ? payload.projectionEvents
+        : [];
+      if (projectionEvents.length > 0) {
+        let accepted: SessionProjectionEnvelope | null = null;
+        for (const raw of projectionEvents) {
+          const envelope = readSessionProjectionEnvelope(raw);
+          if (!envelope) continue;
+          const decision = this.client.accept(envelope);
+          if (!decision.accept) {
+            return {
+              accept: false,
+              resync: decision.resync,
+              envelope,
+              status: null,
+            };
+          }
+          accepted = envelope;
+        }
+        if (accepted) {
+          return {
+            accept: true,
+            resync: false,
+            envelope: accepted,
+            status: projectionUiStatus(
+              accepted.phase,
+              this.client.canShowIdle(accepted.turnId),
+            ),
+          };
+        }
+      }
+    }
     const envelope = readSessionProjectionEnvelope(value);
     if (!envelope) {
       return { accept: true, resync: false, envelope: null, status: null };

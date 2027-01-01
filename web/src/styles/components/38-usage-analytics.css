@@ -430,6 +430,7 @@
 .trusted-tps__metric.is-stale .trusted-tps__value { color: var(--warn-text); }
 .trusted-tps__metric.is-unavailable .trusted-tps__value { color: var(--muted); }
 .trusted-tps__state { color: var(--warn-text); font-size: var(--fs-2xs); }
+.trusted-tps__scope { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-2xs); }
 .agent-speed-row__trusted { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 3px 10px; color: var(--faint); font-family: var(--mono-font); font-size: var(--fs-2xs); }
 .agent-speed-row__trusted > span { overflow-wrap: anywhere; }
 .agent-speed-panel__val { color: var(--text); font-family: var(--mono-font); font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -0.02em; }

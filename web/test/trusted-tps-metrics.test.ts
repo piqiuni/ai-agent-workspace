@@ -38,7 +38,7 @@ function metric(overrides: Partial<UsageTpsMetric>): UsageTpsMetric {
 }
 
 const trustedTps: UsageTrustedTpsMetrics = {
-  provider: metric({ value: 20 }),
+  provider: metric({ value: 20, contributingTurns: 3 }),
   display: metric({
     value: 100,
     state: 'stale',
@@ -53,6 +53,7 @@ const trustedTps: UsageTrustedTpsMetrics = {
     tokens: null,
     windowMs: null,
   }),
+  scope: 'terminal',
 };
 
 test('trusted TPS follows the existing Host visibility filter', () => {
@@ -118,6 +119,8 @@ test('trusted TPS definitions render distinct labels, values, stale state, and t
   assert.match(html, /End-to-end TPS/);
   assert.match(html, /20\.0 tok\/s/);
   assert.match(html, /100 tok\/s/);
+  assert.match(html, /Latest completed turns/);
+  assert.match(html, /Turns: 3/);
   assert.match(html, /data-testid="trusted-tps-display"[^>]*data-state="stale"/);
   assert.match(html, /Stale · last trustworthy value retained/);
   assert.match(html, /Unavailable/);

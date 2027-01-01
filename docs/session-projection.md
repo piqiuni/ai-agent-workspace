@@ -10,10 +10,11 @@ The ordinary non-streaming session detail endpoint overlays the same projection.
 Every snapshot, progress, usage, final, and terminal SSE event carries:
 
 ```text
-schemaVersion, eventId, hostId, providerId, providerInstanceId,
-sessionId, turnId, agentGeneration, connectionEpoch, sequence,
+schemaVersion, eventId, userId, hostId, providerId, providerInstanceId,
+sessionId, turnId, agentGeneration, connectionEpoch, connectionEpochOrdinal,
+sequence,
 observedAtClientMs, type, phase, terminal, terminalEvidence,
-itemId, itemType, usageInputs
+itemId, itemType, usageInputs, finalOutputTokens
 ```
 
 Existing SSE event names and legacy payload fields remain present. Ordered
@@ -55,6 +56,11 @@ settled-turn mutation frames are ignored; terminal follow-up status/usage
 frames still advance the cursor. Previously retired epochs are fenced so a
 replayed old snapshot cannot reopen them.
 
+`connectionEpochOrdinal` is monotonic per projector. Retired epoch strings stay
+fenced and a snapshot with a lower ordinal cannot replace a newer epoch. The
+projection registry and event ID both cover user, Host, Provider, Provider
+instance, and session.
+
 Snapshots include `projection.watermark = projectionEvent.sequence`. The
 projection API accepts `cursor=<sequence>` and sets `cursorReset: true` when the
 bounded history no longer covers the requested cursor.
@@ -65,3 +71,10 @@ convergence bound. The detail endpoint returns that exact snapshot instead of
 polling the remote transcript. A fresh read never overwrites newer live final
 evidence; stale snapshots are merged monotonically and remain bounded by file
 size and source history limits.
+
+Poll patches that discover a terminal turn emit the same
+`turn.completed`/`turn.failed` and `final` evidence as live notifications;
+idle is never accepted from a patch without terminal evidence. Projection
+history is bounded to 200 events, 4 MiB of event data, 256 turns, 512 items per
+turn, and 64 KiB per retained text value, with eviction represented by
+`hasOlder`.

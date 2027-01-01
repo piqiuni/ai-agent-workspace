@@ -424,7 +424,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     Connection: "keep-alive",
   });
 
-  const bufferKey = `${user.id}:${hostId}:${threadId}`;
+  const bufferKey = JSON.stringify([user.id, hostId, "codex", "default", threadId]);
   const buffer = legacyStreamBuffer(bufferKey);
   buffer.selectEpoch(projector.currentEpoch);
   const lastEventId = Number(req.headers["last-event-id"] ?? 0);

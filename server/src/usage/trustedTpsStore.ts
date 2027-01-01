@@ -4,6 +4,7 @@ import type {
   UsageSpeedSnapshot,
   UsageTpsMetric,
   UsageTrustedTpsMetrics,
+  UsageTrustedTpsScope,
 } from "./types.js";
 import {
   TurnTpsMetricsAccumulator,
@@ -44,12 +45,30 @@ const listenersByUser = new Map<string, Set<() => void>>();
 let ingestOrder = 0;
 let trackedTurnCount = 0;
 
-function sessionKey(hostId: string, providerId: string, sessionId: string): string {
-  return JSON.stringify([hostId, providerId, sessionId]);
+function providerInstanceId(value: string | null | undefined): string {
+  return value?.trim() || "default";
 }
 
-function turnKey(event: Pick<TpsOrderedEventInput, "hostId" | "providerId" | "sessionId" | "turnId">): string {
-  return JSON.stringify([event.hostId, event.providerId, event.sessionId, event.turnId]);
+function sessionKey(
+  hostId: string,
+  providerId: string,
+  instanceId: string | null | undefined,
+  sessionId: string,
+): string {
+  return JSON.stringify([hostId, providerId, providerInstanceId(instanceId), sessionId]);
+}
+
+function turnKey(event: Pick<
+  TpsOrderedEventInput,
+  "hostId" | "providerId" | "providerInstanceId" | "sessionId" | "turnId"
+>): string {
+  return JSON.stringify([
+    event.hostId,
+    event.providerId,
+    providerInstanceId(event.providerInstanceId),
+    event.sessionId,
+    event.turnId,
+  ]);
 }
 
 function touchUser(userId: string): Map<string, TrackedTurn> {
@@ -101,7 +120,12 @@ export function ingestTrustedTpsEvent(
       providerId: event.providerId,
       sessionId: event.sessionId,
       turnId: event.turnId,
-      sessionKey: sessionKey(event.hostId, event.providerId, event.sessionId),
+      sessionKey: sessionKey(
+        event.hostId,
+        event.providerId,
+        event.providerInstanceId,
+        event.sessionId,
+      ),
       accumulator: new TurnTpsMetricsAccumulator(),
       ingestOrder: 0,
     };
@@ -220,18 +244,22 @@ function sessionMetricsWithFallback(
 ): UsageTrustedTpsMetrics {
   const snapshots = entries.map((entry) => snapshotEntry(entry, clock));
   const current = snapshots[0]!;
-  const metricFor = <K extends keyof UsageTrustedTpsMetrics>(
-    key: K,
-  ): UsageTrustedTpsMetrics[K] => {
+  const metricFor = (
+    key: "provider" | "display" | "endToEnd",
+  ): UsageTpsMetric => {
     if (current[key].value !== null) return current[key];
     const prior = snapshots.slice(1).find((candidate) => candidate[key].value !== null);
-    return prior ? staleFallback(prior[key]) as UsageTrustedTpsMetrics[K] : current[key];
+    return prior ? staleFallback(prior[key]) : current[key];
   };
   return {
     provider: metricFor("provider"),
     display: metricFor("display"),
     endToEnd: metricFor("endToEnd"),
   };
+}
+
+function scopeFor(entry: TrackedTurn): UsageTrustedTpsScope {
+  return entry.accumulator.finalStatus === null ? "active" : "terminal";
 }
 
 export interface AttachTrustedTpsOptions {
@@ -246,32 +274,70 @@ export function attachTrustedTpsMetrics(
   const clock = options.clock ?? trustedTpsReceiptClock;
   const grouped = turnsBySession(userId);
   const bySession = new Map<string, UsageTrustedTpsMetrics>();
-  const byHostInputs = new Map<string, UsageTrustedTpsMetrics[]>();
+  const byHostAll = new Map<string, UsageTrustedTpsMetrics[]>();
+  const byHostActive = new Map<string, UsageTrustedTpsMetrics[]>();
   const all: UsageTrustedTpsMetrics[] = [];
+  const activeKeys = new Set(
+    snapshot.activeSessions
+      .filter((item) => item.active)
+      .map((item) => sessionKey(
+        item.hostId,
+        item.provider,
+        "default",
+        item.sessionId,
+      )),
+  );
+  const active: UsageTrustedTpsMetrics[] = [];
   for (const entries of grouped.values()) {
     const entry = entries[0]!;
-    const metrics = sessionMetricsWithFallback(entries, clock);
+    const metrics = {
+      ...sessionMetricsWithFallback(entries, clock),
+      scope: scopeFor(entry),
+    };
     bySession.set(entry.sessionKey, metrics);
     all.push(metrics);
-    const hostInputs = byHostInputs.get(entry.hostId) ?? [];
+    if (activeKeys.has(entry.sessionKey)) active.push(metrics);
+    const hostInputs = byHostAll.get(entry.hostId) ?? [];
     hostInputs.push(metrics);
-    byHostInputs.set(entry.hostId, hostInputs);
+    byHostAll.set(entry.hostId, hostInputs);
+    if (activeKeys.has(entry.sessionKey)) {
+      const activeHostInputs = byHostActive.get(entry.hostId) ?? [];
+      activeHostInputs.push(metrics);
+      byHostActive.set(entry.hostId, activeHostInputs);
+    }
   }
 
   const unavailable = unavailableTrustedTpsMetrics();
+  const aggregateScope: UsageTrustedTpsScope = active.length > 0
+    ? "active"
+    : "terminal";
   return {
     ...snapshot,
-    trustedTps: all.length > 0 ? aggregateTrustedTpsMetrics(all) : unavailable,
+    trustedTps: all.length > 0
+      ? aggregateTrustedTpsMetrics(
+          active.length > 0 ? active : all,
+          aggregateScope,
+        )
+      : { ...unavailable, scope: "active" },
     activeSessions: snapshot.activeSessions.map((item) => {
       const trustedTps = bySession.get(
-        sessionKey(item.hostId, item.provider, item.sessionId),
+        sessionKey(item.hostId, item.provider, "default", item.sessionId),
       );
       return trustedTps ? { ...item, trustedTps } : item;
     }),
     byHost: snapshot.byHost.map((item) => {
-      const hostMetrics = byHostInputs.get(item.hostId);
+      const activeHostMetrics = byHostActive.get(item.hostId);
+      const hostMetrics = activeHostMetrics?.length
+        ? activeHostMetrics
+        : byHostAll.get(item.hostId);
+      const hostScope: UsageTrustedTpsScope = activeHostMetrics?.length
+        ? "active"
+        : "terminal";
       return hostMetrics && hostMetrics.length > 0
-        ? { ...item, trustedTps: aggregateTrustedTpsMetrics(hostMetrics) }
+        ? {
+            ...item,
+            trustedTps: aggregateTrustedTpsMetrics(hostMetrics, hostScope),
+          }
         : item;
     }),
   };

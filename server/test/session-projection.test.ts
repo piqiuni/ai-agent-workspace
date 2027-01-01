@@ -20,6 +20,9 @@ const {
 const { createSessionToken } = await import("../src/auth.js");
 const {
   SESSION_PROJECTION_EVENT_SCHEMA,
+  SESSION_PROJECTION_MAX_ITEMS_PER_TURN,
+  SESSION_PROJECTION_MAX_TEXT_BYTES,
+  SESSION_PROJECTION_MAX_TURNS,
 } = await import("../src/sessionProjection/contracts.js");
 import type { SessionProjectionEnvelope } from "../src/sessionProjection/contracts.js";
 const {
@@ -430,6 +433,161 @@ test("legacy SSE bridge preserves names while gating idle and adding ordered env
   for (const entry of finalItem.filter((item) => item.event !== "session_event")) {
     assert.ok((entry.data as { projection?: unknown }).projection);
   }
+});
+
+test("stale snapshots retain settled finals and keep newer usage", () => {
+  const projector = projectorFixture();
+  projector.observeSnapshot({
+    epoch: "epoch-1",
+    session: summary("running"),
+    turns: [turn("turn-final", "running")],
+    usage: {
+      used: 800, size: 4096, totalTokens: 900, steps: 3, sampledAt: 2_000,
+      outputTokens: 80, lastDurationMs: 1_000, model: "gpt-test",
+    },
+    at: 2_000,
+  });
+  projector.observeItem({
+    turnId: "turn-final",
+    item: textItem("final-1", "agentMessage", "Authoritative final"),
+    phase: "completed",
+    at: 2_100,
+  });
+  projector.observeTurnCompleted({
+    turnId: "turn-final", status: "completed", at: 2_200,
+  });
+  const stale = projector.observeSnapshot({
+    epoch: "epoch-1",
+    session: summary("running"),
+    turns: [],
+    usage: {
+      used: 100, size: 4096, totalTokens: 120, steps: 1, sampledAt: 1_000,
+      outputTokens: 10, lastDurationMs: 500, model: "stale-model",
+    },
+    at: 2_300,
+  }).snapshot;
+  assert.equal(stale.turns.some((entry) => entry.id === "turn-final"), true);
+  assert.equal(stale.projection.finalAssistantTurnIds.includes("turn-final"), true);
+  assert.equal(stale.usage?.sampledAt, 2_000);
+  assert.equal(stale.usage?.outputTokens, 80);
+});
+
+test("patch completion emits terminal final evidence and final token count", () => {
+  const projector = projectorFixture();
+  projector.observeSnapshot({
+    epoch: "epoch-1",
+    session: summary("running"),
+    turns: [turn("turn-patch", "running")],
+    at: 1_000,
+  });
+  projector.observeUsage({
+    usage: {
+      used: 100, size: 4096, totalTokens: 150, steps: 1, sampledAt: 1_100,
+      outputTokens: 50, lastDurationMs: 1_000, model: "gpt-test",
+    },
+    at: 1_100,
+  });
+  const events = projector.observeTurnPatch({
+    session: summary("idle"),
+    turns: [{
+      ...turn("turn-patch", "completed"),
+      items: [textItem("final-patch", "agentMessage", "Patched final")],
+    }],
+    at: 1_200,
+  });
+  assert.deepEqual(
+    events.map((entry) => entry.envelope.type),
+    ["item.completed", "turn.completed", "final", "status"],
+  );
+  assert.equal(events[0]?.envelope.terminalEvidence, "final_assistant");
+  assert.equal(events[1]?.envelope.finalOutputTokens, 50);
+  assert.equal(events[2]?.finalAssistantText, "Patched final");
+});
+
+test("retired epochs cannot reopen and identity keeps monotonic ordinals", () => {
+  const projector = projectorFixture();
+  projector.observeSnapshot({
+    epoch: "epoch-1", session: summary("running"),
+    turns: [turn("turn-epoch", "running")], at: 1_000,
+  });
+  assert.equal(projector.switchEpoch("epoch-2"), true);
+  assert.equal(projector.currentEpochOrdinal, 2);
+  assert.equal(projector.switchEpoch("epoch-1"), false);
+  assert.equal(projector.currentEpoch, "epoch-2");
+  projector.observeSnapshot({
+    epoch: "epoch-2", session: summary("running"),
+    turns: [turn("turn-epoch", "running")], at: 2_000,
+  });
+  const watermark = projector.snapshot(0)!.snapshot.projection.watermark;
+  const late = projector.observeSnapshot({
+    epoch: "epoch-1", session: summary("idle"), turns: [], at: 1_500,
+  }).snapshot;
+  assert.equal(late.projection.connectionEpoch, "epoch-2");
+  assert.equal(late.projection.connectionEpochOrdinal, 2);
+  assert.ok(late.projection.watermark > watermark);
+  assert.equal(late.turns.some((entry) => entry.id === "turn-epoch"), true);
+});
+
+test("projection identities, item budgets, and event bytes are bounded", () => {
+  const identity = {
+    userId: "user-a", hostId: "host-a", providerId: "codex" as const,
+    providerInstanceId: "default", sessionId: "session-a",
+    agentGeneration: "generation-a", connectionEpoch: "epoch-a",
+  };
+  const first = new OrderedSessionProjector(identity);
+  const second = new OrderedSessionProjector({ ...identity, providerInstanceId: "secondary" });
+  const firstEvent = first.observeSnapshot({
+    epoch: "epoch-a", session: summary("idle"), turns: [], at: 1,
+  }).event.envelope;
+  const secondEvent = second.observeSnapshot({
+    epoch: "epoch-a", session: summary("idle"), turns: [], at: 1,
+  }).event.envelope;
+  assert.notEqual(firstEvent.eventId, secondEvent.eventId);
+  assert.equal(firstEvent.userId, "user-a");
+  assert.equal(firstEvent.connectionEpochOrdinal, 1);
+
+  const turns = Array.from(
+    { length: SESSION_PROJECTION_MAX_TURNS + 5 },
+    (_, index) => turn(`budget-${index}`, "completed"),
+  );
+  const limited = first.observeSnapshot({
+    epoch: "epoch-a", session: summary("idle"), turns, at: 2,
+  }).snapshot;
+  assert.equal(limited.turns.length, SESSION_PROJECTION_MAX_TURNS);
+  assert.equal(limited.projection.hasOlder, true);
+
+  const manyItems = Array.from(
+    { length: SESSION_PROJECTION_MAX_ITEMS_PER_TURN + 5 },
+    (_, index) => toolItem(`item-budget-${index}`, "completed"),
+  );
+  const itemLimited = first.observeSnapshot({
+    epoch: "epoch-a",
+    session: summary("idle"),
+    turns: [{ ...turn("item-turn", "completed"), items: manyItems }],
+    at: 3,
+  }).snapshot;
+  const itemTurn = itemLimited.turns.find((entry) => entry.id === "item-turn");
+  assert.equal(
+    itemTurn?.items.length,
+    SESSION_PROJECTION_MAX_ITEMS_PER_TURN,
+  );
+
+  const huge = "x".repeat(SESSION_PROJECTION_MAX_TEXT_BYTES + 1_000);
+  first.observeSnapshot({
+    epoch: "epoch-a", session: summary("running"),
+    turns: [turn("huge", "running")], at: 4,
+  });
+  first.observeItem({
+    turnId: "huge", item: textItem("huge-final", "agentMessage", huge),
+    phase: "completed", at: 5,
+  });
+  const final = first.observeTurnCompleted({
+    turnId: "huge", status: "completed", at: 6,
+  }).events.find((entry) => entry.envelope.type === "final");
+  assert.ok(
+    Buffer.byteLength(final?.finalAssistantText ?? "", "utf8")
+      <= SESSION_PROJECTION_MAX_TEXT_BYTES,
+  );
 });
 
 test("Codex lifecycle notifications take identity and terminal status from params.turn", () => {

@@ -19,6 +19,7 @@ function envelope(input: {
   type: string;
   phase: SessionProjectionEnvelope["phase"];
   epoch?: string;
+  ordinal?: number;
   turnId?: string | null;
   terminal?: boolean;
   evidence?: string;
@@ -30,11 +31,13 @@ function envelope(input: {
   return {
     schemaVersion: SESSION_PROJECTION_EVENT_SCHEMA,
     eventId: `session-event:v1:test:${input.epoch ?? "epoch-1"}:${input.sequence}`,
+    userId: "user-a",
     hostId: input.hostId ?? "remote-host",
     sessionId: input.sessionId ?? "session-1",
     turnId: input.turnId === undefined ? "turn-1" : input.turnId,
     agentGeneration: input.generation ?? "agent-generation:v1:test",
     connectionEpoch: input.epoch ?? "epoch-1",
+    connectionEpochOrdinal: input.ordinal ?? (input.epoch === "epoch-2" ? 2 : 1),
     sequence: input.sequence,
     observedAtClientMs: 10_000 + input.sequence,
     type: input.type,
@@ -49,12 +52,14 @@ function envelope(input: {
 function snapshotMetadata(
   overrides: Partial<SessionProjectionMetadata> = {},
 ): SessionProjectionMetadata {
-  return {
+  const metadata = {
     schemaVersion: SESSION_PROJECTION_EVENT_SCHEMA,
+    userId: "user-a",
     hostId: "remote-host",
     sessionId: "session-1",
     agentGeneration: "agent-generation:v1:test",
     connectionEpoch: "epoch-1",
+    connectionEpochOrdinal: 1,
     watermark: 1,
     observedAtClientMs: 10_001,
     phase: "executing",
@@ -64,6 +69,10 @@ function snapshotMetadata(
     finalAssistantTurnIds: [],
     ...overrides,
   };
+  metadata.connectionEpochOrdinal =
+    overrides.connectionEpochOrdinal
+    ?? (metadata.connectionEpoch === "epoch-2" ? 2 : 1);
+  return metadata;
 }
 
 test("fixed synthetic stream ignores reorder/duplicates and gates idle on final evidence", () => {
@@ -390,4 +399,83 @@ test("synthetic SSE stream resyncs after a cursor gap without accepting the gap 
     if (originalWindow) globalThis.window = originalWindow;
     else delete (globalThis as { window?: unknown }).window;
   }
+});
+
+test("patch projection accepts idle only after terminal final evidence", () => {
+  const guard = new SessionProjectionStreamGuard({
+    userId: "user-a",
+    hostId: "remote-host",
+    sessionId: "session-1",
+  });
+  assert.equal(guard.onEvent("snapshot", {
+    projection: snapshotMetadata(),
+    projectionEvent: envelope({ sequence: 1, type: "snapshot", phase: "executing" }),
+  }).accept, true);
+
+  const completed = guard.onEvent("patch", {
+    projectionEvents: [
+      envelope({
+        sequence: 2,
+        type: "item.completed",
+        phase: "finalizing",
+        evidence: "final_assistant",
+        itemType: "agentMessage",
+      }),
+      envelope({
+        sequence: 3,
+        type: "turn.completed",
+        phase: "idle",
+        terminal: true,
+        evidence: "final_assistant",
+      }),
+      envelope({ sequence: 4, type: "status", phase: "idle" }),
+    ],
+  });
+  assert.equal(completed.accept, true);
+  assert.equal(completed.status, "idle");
+  assert.equal(guard.canShowIdle("turn-1"), true);
+});
+
+test("projection client rejects lower epoch ordinals", () => {
+  const client = new SessionProjectionClient({
+    userId: "user-a",
+    hostId: "remote-host",
+    sessionId: "session-1",
+  });
+  const secondEpoch = envelope({
+    sequence: 1,
+    type: "snapshot",
+    phase: "idle",
+    epoch: "epoch-2",
+    ordinal: 2,
+  });
+  assert.equal(client.observeSnapshot(
+    snapshotMetadata({
+      connectionEpoch: "epoch-2",
+      connectionEpochOrdinal: 2,
+      watermark: 1,
+      phase: "idle",
+      activeTurnId: null,
+    }),
+    secondEpoch,
+  ).accept, true);
+  const oldEpoch = envelope({
+    sequence: 1,
+    type: "snapshot",
+    phase: "idle",
+    epoch: "epoch-1",
+    ordinal: 1,
+  });
+  const decision = client.observeSnapshot(
+    snapshotMetadata({
+      connectionEpoch: "epoch-1",
+      connectionEpochOrdinal: 1,
+      watermark: 1,
+      phase: "idle",
+      activeTurnId: null,
+    }),
+    oldEpoch,
+  );
+  assert.equal(decision.accept, false);
+  assert.equal(client.currentEpoch, "epoch-2");
 });

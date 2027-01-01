@@ -304,7 +304,11 @@ export function useSessionStream({
     const itemBatcher = createItemBatcher<Item>((turnId, item) =>
       store.upsertItem(turnId, item),
     );
-    const projectionGuard = new SessionProjectionStreamGuard({ hostId, sessionId });
+    const projectionGuard = new SessionProjectionStreamGuard({
+      hostId,
+      sessionId,
+      ...(ref.provider ? { providerId: ref.provider } : {}),
+    });
 
     const streamCallbacks: StreamCallbacks = {
       onPhase: (phase, attempt, detail) => {

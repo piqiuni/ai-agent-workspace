@@ -35,6 +35,7 @@ export type UsageSpeedActivityState = 'streaming' | 'thinking' | 'idle';
 export type UsageTpsMode = 'end_to_end' | 'post_ttft';
 
 export type UsageTpsMetricState = 'available' | 'stale' | 'unavailable';
+export type UsageTrustedTpsScope = 'active' | 'terminal';
 export type UsageTpsMetricSource =
   | 'provider_usage'
   | 'client_stream'
@@ -69,6 +70,7 @@ export interface UsageTrustedTpsMetrics {
   provider: UsageTpsMetric;
   display: UsageTpsMetric;
   endToEnd: UsageTpsMetric;
+  scope?: UsageTrustedTpsScope;
 }
 
 export interface UsageSpeedSessionItem {

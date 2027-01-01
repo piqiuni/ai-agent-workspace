@@ -24,7 +24,9 @@ const IDENTITY = {
   providerId: "codex",
   sessionId: "session-a",
   turnId: "turn-a",
+  agentGeneration: "generation-a",
   connectionEpoch: "epoch-a",
+  connectionEpochOrdinal: 1,
   clientClockDomain: "client-a",
 } as const;
 
@@ -130,6 +132,7 @@ test("reconnect snapshots, duplicate events, and replayed cumulative tokens neve
     }),
     eventId: "event-b-1",
     connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
   }), { accepted: true, changed: false });
   calculator.apply({
     ...event(2, 400, {
@@ -138,26 +141,42 @@ test("reconnect snapshots, duplicate events, and replayed cumulative tokens neve
     }),
     eventId: "event-b-2",
     connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
   });
 
-  calculator.apply(event(4, 450, {
-    type: "verified_provider_usage",
-    outputTokens: 35,
-    providerClockDomain: "provider-a",
-    generationStartedAtProviderMs: 200,
-    generationEndedAtProviderMs: 1_200,
-  }));
-  assert.deepEqual(calculator.apply(event(5, 460, {
-    type: "verified_provider_usage",
-    outputTokens: 35,
-    providerClockDomain: "provider-a",
-    generationStartedAtProviderMs: 200,
-    generationEndedAtProviderMs: 1_200,
-  })), { accepted: true, changed: false });
-  calculator.apply(event(6, 500, {
-    type: "terminal_projection",
-    status: "completed",
-  }));
+  calculator.apply({
+    ...event(4, 450, {
+      type: "verified_provider_usage",
+      outputTokens: 35,
+      providerClockDomain: "provider-a",
+      generationStartedAtProviderMs: 200,
+      generationEndedAtProviderMs: 1_200,
+    }),
+    eventId: "event-b-4",
+    connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
+  });
+  assert.deepEqual(calculator.apply({
+    ...event(5, 460, {
+      type: "verified_provider_usage",
+      outputTokens: 35,
+      providerClockDomain: "provider-a",
+      generationStartedAtProviderMs: 200,
+      generationEndedAtProviderMs: 1_200,
+    }),
+    eventId: "event-b-5",
+    connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
+  }), { accepted: true, changed: false });
+  calculator.apply({
+    ...event(6, 500, {
+      type: "terminal_projection",
+      status: "completed",
+    }),
+    eventId: "event-b-6",
+    connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
+  });
 
   const snapshot = calculator.snapshot();
   assertMetric(snapshot.display, {
@@ -393,6 +412,7 @@ test("usage snapshot adapter exposes per-session and aggregate trusted TPS", () 
   const decorated = attachTrustedTpsMetrics("user-a", base, { clock });
   assert.equal(decorated.trustedTps?.provider.value, 10);
   assert.equal(decorated.trustedTps?.display.value, 10);
+  assert.equal(decorated.trustedTps?.scope, "active");
   assert.equal(decorated.activeSessions[0]?.trustedTps?.endToEnd.value, 5);
   assert.equal(decorated.byHost[0]?.trustedTps?.display.value, 10);
 
@@ -410,6 +430,81 @@ test("usage snapshot adapter exposes per-session and aggregate trusted TPS", () 
   assert.equal(replaced.trustedTps?.provider.state, "stale");
   assert.equal(replaced.activeSessions[0]?.trustedTps?.endToEnd.value, 5);
   assert.equal(replaced.activeSessions[0]?.trustedTps?.endToEnd.state, "stale");
+  const terminalOnly = attachTrustedTpsMetrics("user-a", {
+    ...base,
+    activeConcurrency: 0,
+    activeSessions: base.activeSessions.map((item) => ({ ...item, active: false })),
+  }, { clock });
+  assert.equal(terminalOnly.trustedTps?.scope, "terminal");
   unsubscribe();
   resetTrustedTpsMetrics();
+});
+
+test("stale epochs and generation changes are rejected after fencing", () => {
+  const calculator = new TurnTpsMetricsAccumulator();
+  calculator.apply(event(1, 0, { type: "dispatch_accepted" }));
+  calculator.apply({
+    ...event(2, 100, {
+      type: "verified_display_tokens",
+      cumulativeOutputTokens: 10,
+    }),
+    eventId: "epoch-b-1",
+    connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
+  });
+  assert.deepEqual(calculator.apply({
+    ...event(3, 200, {
+      type: "verified_display_tokens",
+      cumulativeOutputTokens: 20,
+    }),
+    eventId: "late-epoch-a",
+  }), { accepted: false, reason: "stale_epoch" });
+  assert.deepEqual(calculator.apply({
+    ...event(4, 300, {
+      type: "verified_display_tokens",
+      cumulativeOutputTokens: 30,
+    }),
+    eventId: "wrong-generation",
+    agentGeneration: "generation-b",
+    connectionEpoch: "epoch-b",
+    connectionEpochOrdinal: 2,
+  }), { accepted: false, reason: "generation_mismatch" });
+});
+
+test("provider tokens update atomically and terminal finalOutputTokens decouple E2E", () => {
+  const calculator = new TurnTpsMetricsAccumulator();
+  calculator.apply(event(1, 0, { type: "dispatch_accepted" }));
+  calculator.apply(event(2, 1_000, {
+    type: "verified_provider_usage",
+    outputTokens: 100,
+    providerClockDomain: "provider-a",
+    generationStartedAtProviderMs: 0,
+    generationEndedAtProviderMs: 1_000,
+  }));
+  calculator.apply(event(3, 2_000, {
+    type: "verified_provider_usage",
+    outputTokens: 999,
+    providerClockDomain: "provider-b",
+    generationStartedAtProviderMs: 0,
+    generationEndedAtProviderMs: 1_000,
+  }));
+  calculator.apply(event(4, 3_000, {
+    type: "terminal_projection",
+    status: "completed",
+  }));
+  assert.equal(calculator.snapshot().provider.value, 100);
+  assert.equal(calculator.snapshot().endToEnd.tokens, 100);
+
+  const finalOnly = new TurnTpsMetricsAccumulator();
+  finalOnly.apply(event(1, 0, { type: "dispatch_accepted" }));
+  finalOnly.apply(event(2, 1_000, {
+    type: "terminal_projection",
+    status: "completed",
+    finalOutputTokens: 40,
+  }));
+  const snapshot = finalOnly.snapshot();
+  assert.equal(snapshot.provider.state, "unavailable");
+  assert.equal(snapshot.endToEnd.state, "available");
+  assert.equal(snapshot.endToEnd.tokens, 40);
+  assert.equal(snapshot.endToEnd.value, 40);
 });

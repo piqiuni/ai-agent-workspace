@@ -30,6 +30,7 @@ type UsageTrustedTpsMetrics = {
   provider: UsageTpsMetric;
   display: UsageTpsMetric;
   endToEnd: UsageTpsMetric;
+  scope?: "active" | "terminal";
 };
 ```
 
@@ -53,6 +54,7 @@ adapter.accept({
   turnId,
   agentGeneration,
   connectionEpoch,
+  connectionEpochOrdinal,
   sequence,
   cumulativeOutputTokens,
 });
@@ -67,8 +69,19 @@ Map ordered events to these four inputs:
 - `terminal_projection`
 
 The accumulator rejects duplicate event IDs and non-monotonic sequence/time
-replays. Reconnect snapshots may advance the cumulative token maximum, but the
-same cumulative value is never counted twice.
+replays. `agentGeneration` is required and cannot change within a turn.
+Connection epoch ordinals are monotonic; lower ordinals are rejected after a
+newer epoch. Reconnect snapshots may advance the cumulative token maximum, but
+the same cumulative value is never counted twice.
+
+Terminal projection may carry verified `finalOutputTokens`. End-to-end TPS uses
+that value without requiring a Provider generation interval. Provider TPS
+remains unavailable unless the same provider clock domain has a positive
+generation interval; turn duration and `sampledAt` are never substituted.
+
+Top-level and Host aggregates expose `scope`. They use active session keys when
+present; otherwise terminal values are explicitly marked `terminal` together
+with `contributingTurns`.
 
 ## Integration Ownership
 

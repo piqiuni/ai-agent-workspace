@@ -2,11 +2,11 @@ import type {
   UsageTpsMetric,
   UsageTpsMetricSource,
   UsageTpsUnavailableReason,
+  UsageTrustedTpsScope,
   UsageTrustedTpsMetrics,
 } from "./types.js";
 
 const MAX_SEEN_EVENT_IDS = 4_096;
-const MAX_TRACKED_EPOCHS = 64;
 const MAX_TRACKED_CLIENT_DOMAINS = 32;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
@@ -29,10 +29,12 @@ export interface TpsOrderedEventIdentity {
   eventId: string;
   hostId: string;
   providerId: string;
+  providerInstanceId?: string | null;
   sessionId: string;
   turnId: string;
-  agentGeneration?: string | null;
+  agentGeneration: string;
   connectionEpoch: string;
+  connectionEpochOrdinal: number;
   sequence: number;
   observedAtClientMonotonicMs: number;
   clientClockDomain: string;
@@ -54,6 +56,7 @@ export type TpsOrderedEventPayload =
   | {
       type: "terminal_projection";
       status: "completed" | "failed" | "canceled" | "outcome_unknown";
+      finalOutputTokens?: number | null;
     };
 
 export type TpsOrderedEvent = TpsOrderedEventIdentity & TpsOrderedEventPayload;
@@ -68,6 +71,9 @@ export type TpsIngestRejectReason =
   | "out_of_order"
   | "non_monotonic_client_time"
   | "clock_domain_mismatch"
+  | "generation_mismatch"
+  | "stale_epoch"
+  | "epoch_mismatch"
   | "invalid_event";
 
 export type TpsIngestResult =
@@ -128,9 +134,16 @@ function validEventBase(event: TpsOrderedEvent): boolean {
     identifier(event.eventId)
     && identifier(event.hostId)
     && identifier(event.providerId)
+    && (
+      event.providerInstanceId == null
+      || identifier(event.providerInstanceId, 160)
+    )
     && identifier(event.sessionId)
     && identifier(event.turnId)
+    && identifier(event.agentGeneration)
     && identifier(event.connectionEpoch)
+    && Number.isSafeInteger(event.connectionEpochOrdinal)
+    && event.connectionEpochOrdinal > 0
     && clockDomain(event.clientClockDomain)
     && monotonicTimestamp(event.observedAtClientMonotonicMs)
     && Number.isSafeInteger(event.sequence)
@@ -193,14 +206,18 @@ export function unavailableTrustedTpsMetrics(): UsageTrustedTpsMetrics {
       DEFAULT_E2E_TPS_STALE_MS,
       "missing_dispatch",
     ),
+    scope: "active",
   };
 }
 
 export class TurnTpsMetricsAccumulator {
   private readonly seenEventIds = new Set<string>();
-  private readonly lastSequenceByEpoch = new Map<string, number>();
   private readonly lastClientTimeByDomain = new Map<string, number>();
 
+  private agentGeneration: string | null = null;
+  private activeEpoch: string | null = null;
+  private activeEpochOrdinal = 0;
+  private lastSequence = -1;
   private dispatch: { monotonicMs: number; clockDomain: string } | null = null;
   private providerUsage: ProviderUsageRecord | null = null;
   private providerTokens: number | null = null;
@@ -209,6 +226,7 @@ export class TurnTpsMetricsAccumulator {
     monotonicMs: number;
     clockDomain: string;
     status: string;
+    finalOutputTokens: number | null;
   } | null = null;
   private lastObservedClientMonotonicMs: number | null = null;
   private lastObservedClientClockDomain: string | null = null;
@@ -245,8 +263,19 @@ export class TurnTpsMetricsAccumulator {
 
   apply(event: TpsOrderedEvent): TpsIngestResult {
     if (!validEventBase(event)) return { accepted: false, reason: "invalid_event" };
+    if (
+      event.type === "terminal_projection"
+      && event.finalOutputTokens !== null
+      && event.finalOutputTokens !== undefined
+      && !nonNegativeInteger(event.finalOutputTokens)
+    ) {
+      return { accepted: false, reason: "invalid_event" };
+    }
     if (this.seenEventIds.has(event.eventId)) {
       return { accepted: false, reason: "duplicate_event" };
+    }
+    if (this.agentGeneration !== null && event.agentGeneration !== this.agentGeneration) {
+      return { accepted: false, reason: "generation_mismatch" };
     }
     if (
       event.type === "verified_display_tokens"
@@ -256,9 +285,20 @@ export class TurnTpsMetricsAccumulator {
       return { accepted: false, reason: "clock_domain_mismatch" };
     }
 
-    const priorSequence = this.lastSequenceByEpoch.get(event.connectionEpoch);
-    if (priorSequence !== undefined && event.sequence <= priorSequence) {
-      return { accepted: false, reason: "out_of_order" };
+    if (this.activeEpoch !== null) {
+      if (event.connectionEpochOrdinal < this.activeEpochOrdinal) {
+        return { accepted: false, reason: "stale_epoch" };
+      }
+      if (event.connectionEpochOrdinal === this.activeEpochOrdinal) {
+        if (event.connectionEpoch !== this.activeEpoch) {
+          return { accepted: false, reason: "epoch_mismatch" };
+        }
+        if (event.sequence <= this.lastSequence) {
+          return { accepted: false, reason: "out_of_order" };
+        }
+      } else if (event.connectionEpoch === this.activeEpoch) {
+        return { accepted: false, reason: "epoch_mismatch" };
+      }
     }
     const priorClientTime = this.lastClientTimeByDomain.get(event.clientClockDomain);
     if (
@@ -269,12 +309,10 @@ export class TurnTpsMetricsAccumulator {
     }
 
     this.rememberEvent(event.eventId);
-    boundedMapSet(
-      this.lastSequenceByEpoch,
-      event.connectionEpoch,
-      event.sequence,
-      MAX_TRACKED_EPOCHS,
-    );
+    this.agentGeneration ??= event.agentGeneration;
+    this.activeEpoch = event.connectionEpoch;
+    this.activeEpochOrdinal = event.connectionEpochOrdinal;
+    this.lastSequence = event.sequence;
     boundedMapSet(
       this.lastClientTimeByDomain,
       event.clientClockDomain,
@@ -300,7 +338,6 @@ export class TurnTpsMetricsAccumulator {
         event.generationEndedAtProviderMs,
       );
       if (tokensValid && event.outputTokens !== null) {
-        this.providerTokens = event.outputTokens;
         const previousProviderDomain = this.providerUsage?.providerClockDomain ?? null;
         const nextProviderDomain =
           clockDomain(event.providerClockDomain) ? event.providerClockDomain : null;
@@ -340,6 +377,7 @@ export class TurnTpsMetricsAccumulator {
             clientClockDomain: event.clientClockDomain,
             intervalValid: nextIntervalValid,
           };
+          this.providerTokens = event.outputTokens;
           changed = true;
         }
       }
@@ -371,6 +409,17 @@ export class TurnTpsMetricsAccumulator {
         monotonicMs: event.observedAtClientMonotonicMs,
         clockDomain: event.clientClockDomain,
         status: event.status,
+        finalOutputTokens: event.finalOutputTokens ?? null,
+      };
+      changed = true;
+    } else if (
+      this.terminal.finalOutputTokens === null
+      && event.finalOutputTokens !== null
+      && event.finalOutputTokens !== undefined
+    ) {
+      this.terminal = {
+        ...this.terminal,
+        finalOutputTokens: event.finalOutputTokens,
       };
       changed = true;
     }
@@ -484,7 +533,8 @@ export class TurnTpsMetricsAccumulator {
         "missing_terminal",
       );
     }
-    if (this.providerTokens === null) {
+    const finalTokens = this.terminal.finalOutputTokens ?? this.providerTokens;
+    if (finalTokens === null) {
       return createUnavailableTpsMetric(
         "client_dispatch_terminal",
         this.endToEndStaleAfterMs,
@@ -508,7 +558,7 @@ export class TurnTpsMetricsAccumulator {
     }
     return this.withFreshness(
       {
-        value: roundTps(this.providerTokens / (windowMs / 1_000)),
+        value: roundTps(finalTokens / (windowMs / 1_000)),
         unit: "tokens_per_second",
         state: "available",
         source: "client_dispatch_terminal",
@@ -516,7 +566,7 @@ export class TurnTpsMetricsAccumulator {
         clientClockDomain: this.dispatch.clockDomain,
         observedAtClientMonotonicMs: this.terminal.monotonicMs,
         staleAfterMs: this.endToEndStaleAfterMs,
-        tokens: this.providerTokens,
+        tokens: finalTokens,
         windowMs,
         reason: null,
       },
@@ -621,6 +671,7 @@ function aggregateMetric(
 
 export function aggregateTrustedTpsMetrics(
   metrics: readonly UsageTrustedTpsMetrics[],
+  scope: UsageTrustedTpsScope = "active",
 ): UsageTrustedTpsMetrics {
   return {
     provider: aggregateMetric(
@@ -641,5 +692,6 @@ export function aggregateTrustedTpsMetrics(
       DEFAULT_E2E_TPS_STALE_MS,
       "missing_dispatch",
     ),
+    scope,
   };
 }
