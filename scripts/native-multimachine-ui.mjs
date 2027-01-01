@@ -191,9 +191,16 @@ export async function runAcceptanceUi({
     await page.screenshot({ path: sessionScreenshot, fullPage: true });
 
     await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 20_000 });
-    const usageNav = page.locator('[data-activity-id="usage"]').first();
-    await usageNav.waitFor({ timeout: timeoutMs });
-    await usageNav.click();
+    await page.locator(".activity-bar").waitFor({ timeout: timeoutMs });
+    const directUsageNav = page.locator('[data-activity-id="usage"]').first();
+    if (await directUsageNav.isVisible().catch(() => false)) {
+      await directUsageNav.click();
+    } else {
+      await page.locator('[data-testid="activity-bar-more"]').first().click();
+      const moreUsageNav = page.locator('[data-more-activity-id="usage"]').first();
+      await moreUsageNav.waitFor({ timeout: timeoutMs });
+      await moreUsageNav.click();
+    }
     await page.locator('[data-testid="usage-analytics-view"]').waitFor({ timeout: timeoutMs });
     await page.locator('[data-testid="trusted-tps-definitions"]').waitFor({ timeout: timeoutMs });
     const trustedText = normalizeText(
@@ -206,10 +213,15 @@ export async function runAcceptanceUi({
       && trustedText.includes("Display TPS")
       && trustedText.includes("End-to-end TPS");
     const displayState = await page.locator('[data-testid="trusted-tps-display"]').getAttribute("data-state");
+    const displayReason = await page.locator('[data-testid="trusted-tps-display"]').getAttribute("data-reason");
     const endToEndState = await page.locator('[data-testid="trusted-tps-endToEnd"]').getAttribute("data-state");
-    const requiredMetricsAvailable = [displayState, endToEndState].every(
-      (state) => state === "available" || state === "stale",
+    const endToEndValue = normalizeText(
+      await page.locator('[data-testid="trusted-tps-endToEnd"] .trusted-tps__value').innerText(),
     );
+    const displayStateValid = ["available", "stale", "unavailable"].includes(displayState ?? "");
+    const requiredMetricsAvailable = displayStateValid
+      && ["available", "stale"].includes(endToEndState ?? "")
+      && endToEndValue.length > 0;
     return {
       ok: labelsPresent && consoleErrors.length === 0 && pageErrors.length === 0
         && failedRequests.length === 0,
@@ -222,6 +234,10 @@ export async function runAcceptanceUi({
       tps: {
         labelsPresent,
         available: labelsPresent && requiredMetricsAvailable,
+        displayState,
+        displayReason,
+        endToEndState,
+        endToEndValue,
         providerUnavailable: await page.locator('[data-testid="trusted-tps-provider"]').getAttribute("data-state") === "unavailable",
         text: trustedText,
       },

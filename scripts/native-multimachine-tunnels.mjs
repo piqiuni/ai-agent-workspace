@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createSshRunner, posixQuote } from "./fixtures/ssh-service/remote-harness.mjs";
@@ -98,10 +98,12 @@ export function buildRawTunnelArgs({
   target,
   jump = null,
   localPort,
+  remoteHost = "127.0.0.1",
   remotePort,
   knownHostsPath,
   keyPaths,
   connectTimeout = 8,
+  hostKeyAlias = null,
 }) {
   const args = [
     "-F", SSH_CONFIG_SOURCE,
@@ -116,9 +118,10 @@ export function buildRawTunnelArgs({
     "-o", "IdentitiesOnly=yes",
   ];
   for (const keyPath of [...new Set(keyPaths)]) args.push("-i", keyPath);
+  if (hostKeyAlias) args.push("-o", `HostKeyAlias=${hostKeyAlias}`);
   if (target.port) args.push("-p", String(target.port));
   if (jump) args.push("-J", jumpDestination(jump));
-  args.push("-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`);
+  args.push("-L", `127.0.0.1:${localPort}:${remoteHost}:${remotePort}`);
   args.push(destination(target));
   return args;
 }
@@ -194,7 +197,7 @@ async function stopRemoteFixture(fixture) {
     "  esac",
     "fi",
     'rm -rf -- "$dir"',
-  ].join("; ");
+  ].join("\n");
   const result = fixture.runner.run(["sh", "-c", script], { timeoutMs: 15_000 });
   return { stopped: !result.error && result.status === 0 };
 }
@@ -282,6 +285,153 @@ async function checkTunnel({
   };
 }
 
+function tcpConnectable(port, timeoutMs = 1_000) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      resolve(false);
+    }, timeoutMs);
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function waitForTcpPort(port, child, timeoutMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    if (await tcpConnectable(port, 500)) return true;
+    await delay(150);
+  }
+  return false;
+}
+
+async function checkStagedChainedTunnel({
+  name,
+  jump,
+  target,
+  remotePort,
+  knownHostsPath,
+  marker,
+  timeoutMs,
+  spawnCommand = "ssh",
+}) {
+  const jumpLocalPort = await freeLocalPort();
+  const localPort = await freeLocalPort();
+  const connectTimeout = Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1_000)));
+  const jumpArgs = buildRawTunnelArgs({
+    target: jump,
+    localPort: jumpLocalPort,
+    remoteHost: target.host,
+    remotePort: target.port ?? 22,
+    knownHostsPath: jump.knownHostsPath,
+    keyPaths: [jump.sshKeyPath],
+    connectTimeout,
+  });
+  const jumpChild = spawn(spawnCommand, jumpArgs, {
+    stdio: ["ignore", "ignore", "pipe"],
+    windowsHide: true,
+  });
+  let jumpStderr = "";
+  jumpChild.stderr?.setEncoding("utf8");
+  jumpChild.stderr?.on("data", (chunk) => {
+    if (jumpStderr.length < 8_192) jumpStderr += chunk;
+  });
+  let finalChild = null;
+  let finalStderr = "";
+  let markerMatched = false;
+  let status = 0;
+  const startedAt = Date.now();
+  try {
+    if (!(await waitForTcpPort(jumpLocalPort, jumpChild, timeoutMs))) {
+      status = jumpChild.exitCode ?? 255;
+    } else {
+      const finalArgs = buildRawTunnelArgs({
+        target: {
+          user: target.user,
+          host: "127.0.0.1",
+          port: jumpLocalPort,
+        },
+        localPort,
+        remotePort,
+        knownHostsPath,
+        keyPaths: [target.sshKeyPath],
+        connectTimeout,
+        hostKeyAlias: target.port ? `[${target.host}]:${target.port}` : target.host,
+      });
+      finalChild = spawn(spawnCommand, finalArgs, {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      finalChild.stderr?.setEncoding("utf8");
+      finalChild.stderr?.on("data", (chunk) => {
+        if (finalStderr.length < 8_192) finalStderr += chunk;
+      });
+      while (Date.now() - startedAt < timeoutMs) {
+        if (finalChild.exitCode !== null) {
+          status = finalChild.exitCode;
+          break;
+        }
+        try {
+          const response = await fetch(
+            `http://127.0.0.1:${localPort}/acceptance?nonce=${encodeURIComponent(marker)}`,
+            { signal: AbortSignal.timeout(1_000) },
+          );
+          if (response.ok) {
+            const body = await response.json().catch(() => null);
+            markerMatched = body?.marker === marker;
+            status = markerMatched ? 200 : 502;
+            break;
+          }
+        } catch {
+          /* keep waiting for both forwarding stages */
+        }
+        await delay(150);
+      }
+    }
+  } finally {
+    if (finalChild && finalChild.exitCode === null && finalChild.signalCode === null) {
+      finalChild.kill();
+    }
+    if (jumpChild.exitCode === null && jumpChild.signalCode === null) jumpChild.kill();
+    await Promise.all([
+      finalChild ? waitForExit(finalChild, 5_000) : Promise.resolve({ exited: true }),
+      waitForExit(jumpChild, 5_000),
+    ]);
+  }
+  if (markerMatched) {
+    return {
+      name,
+      ok: true,
+      classification: "ok",
+      seconds: Math.round((Date.now() - startedAt) / 10) / 100,
+      markerMatched: true,
+      transport: "staged-two-hop-forward",
+    };
+  }
+  return {
+    name,
+    ok: false,
+    classification: classifyTunnelFailure(
+      finalStderr || jumpStderr,
+      status !== 0,
+      status !== 0 ? status : null,
+    ),
+    seconds: Math.round((Date.now() - startedAt) / 10) / 100,
+    markerMatched: false,
+    transport: "staged-two-hop-forward",
+  };
+}
+
 async function combinedKnownHosts(primary, chain, runtimeRoot) {
   if (!runtimeRoot) throw new Error("runtime root is required for combined known_hosts");
   await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
@@ -345,17 +495,28 @@ export async function runRawSshTunnelChecks({
       sshTimeoutMs,
     });
     const knownHostsPath = await combinedKnownHosts(primary, chain, runtimeRoot);
-    chained = await checkTunnel({
-      name: "proxyjump",
-      target: chain,
-      jump: primary,
-      remotePort: chainFixture.port,
-      knownHostsPath,
-      keyPaths: [primary.sshKeyPath, chain.sshKeyPath],
-      marker,
-      timeoutMs,
-      spawnCommand: deps.sshBinary,
-    });
+    chained = process.platform === "win32"
+      ? await checkStagedChainedTunnel({
+        name: "proxyjump",
+        target: chain,
+        jump: primary,
+        remotePort: chainFixture.port,
+        knownHostsPath,
+        marker,
+        timeoutMs,
+        spawnCommand: deps.sshBinary,
+      })
+      : await checkTunnel({
+        name: "proxyjump",
+        target: chain,
+        jump: primary,
+        remotePort: chainFixture.port,
+        knownHostsPath,
+        keyPaths: [primary.sshKeyPath, chain.sshKeyPath],
+        marker,
+        timeoutMs,
+        spawnCommand: deps.sshBinary,
+      });
     chained.attempted = true;
     chained.hops = 2;
   } catch (error) {

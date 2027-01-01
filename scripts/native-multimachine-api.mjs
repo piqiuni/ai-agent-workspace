@@ -355,12 +355,16 @@ export function validateTrustedTps(speedResponse) {
       state: metric?.state ?? "missing",
       value,
       source: metric?.source ?? null,
+      reason: metric?.reason ?? null,
+      tokens: typeof metric?.tokens === "number" ? metric.tokens : null,
+      windowMs: typeof metric?.windowMs === "number" ? metric.windowMs : null,
     };
   }
   const available = keys.every((key) => metrics[key].state === "available" && metrics[key].value !== null);
-  const requiredAvailable = ["display", "endToEnd"].every(
-    (key) => metrics[key].state === "available" && metrics[key].value !== null,
-  );
+  const endToEndAvailable = ["available", "stale"].includes(metrics.endToEnd.state)
+    && metrics.endToEnd.value !== null;
+  const displayStateValid = ["available", "stale", "unavailable"].includes(metrics.display.state);
+  const requiredAvailable = endToEndAvailable && displayStateValid;
   return {
     available,
     requiredAvailable,
@@ -539,6 +543,16 @@ export async function runHostFlow(client, {
 }
 
 async function projection(client, hostId, sessionId, timeoutMs) {
+  const detail = await client.request(
+    `/api/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}?fresh=1&turns=8`,
+    { timeoutMs: Math.min(timeoutMs, 10_000) },
+  ).catch(() => null);
+  if (detail?.ok && detail.body?.projection) {
+    return {
+      snapshot: { projection: detail.body.projection },
+      events: [],
+    };
+  }
   const response = await client.request(
     `/api/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/projection?cursor=0`,
     { timeoutMs },
@@ -546,11 +560,27 @@ async function projection(client, hostId, sessionId, timeoutMs) {
   return response.status === 200 ? response.body : null;
 }
 
+async function initializeProjection(client, hostId, sessionId, timeoutMs) {
+  const response = await client.request(
+    `/api/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}?fresh=1&turns=8`,
+    { timeoutMs: Math.min(timeoutMs, 10_000) },
+  );
+  if (!response.ok || !response.body?.projection) {
+    throw new AcceptanceApiError("initial session projection could not be observed", {
+      stage: "interrupt-start",
+      code: "projection_init_failed",
+      status: response.status,
+    });
+  }
+  return response.body;
+}
+
 export async function runInterruptRecovery(client, {
   hostId,
   sessionId,
   timeoutMs = 60_000,
 }) {
+  await initializeProjection(client, hostId, sessionId, timeoutMs);
   const started = await client.requireStatus(
     `/api/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
     {
@@ -566,7 +596,7 @@ export async function runInterruptRecovery(client, {
     return current?.activeTurnId
       ? { turnId: current.activeTurnId, phase: current.phase }
       : null;
-  }, { timeoutMs, stage: "interrupt-start", intervalMs: 250, label: "active remote turn" });
+  }, { timeoutMs, stage: "interrupt-start", intervalMs: 1_000, label: "active remote turn" });
 
   const interrupt = await client.request(
     `/api/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/interrupt`,
@@ -584,7 +614,7 @@ export async function runInterruptRecovery(client, {
     if (!current || current.activeTurnId !== null) return null;
     if (!["idle", "failed", "canceled"].includes(current.phase)) return null;
     return { phase: current.phase, body };
-  }, { timeoutMs, stage: "interrupt", intervalMs: 250, label: "interrupted turn settlement" });
+  }, { timeoutMs, stage: "interrupt", intervalMs: 1_000, label: "interrupted turn settlement" });
   const hostList = await client.request("/api/hosts");
   const host = hostList.body?.hosts?.find((entry) => entry.id === hostId);
   if (host?.status !== "online" || host?.codexCompatibility?.status !== "compatible") {

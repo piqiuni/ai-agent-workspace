@@ -190,10 +190,12 @@ function fakeRuntime(calls, overrides = {}) {
         converged: true,
         tps: { present: true, available: true, metrics: {} },
         message: {
-          receiptKnown: true,
-          settlementTerminal: true,
+          checks: {
+            receiptKnown: true,
+            settlementTerminal: true,
+            finalTextMatches: true,
+          },
           settlementState: "completed",
-          finalTextMatches: true,
           finalText: "ACCEPT-742",
         },
         projection: {
@@ -401,6 +403,17 @@ test("raw SSH tunnel arguments are pinned and distinguish direct from ProxyJump"
   assert.ok(chained.includes("-J"));
   assert.ok(chained.includes("aiaw-test@primary.example:2222"));
   assert.ok(chained.includes(chain.sshKeyPath));
+  const staged = buildRawTunnelArgs({
+    target: { ...chain, host: "127.0.0.1", port: 19100 },
+    localPort: 19005,
+    remoteHost: "106.0.0.1",
+    remotePort: 2222,
+    knownHostsPath: "/tmp/combined-known",
+    keyPaths: [chain.sshKeyPath],
+    hostKeyAlias: `[${chain.host}]:${chain.port}`,
+  });
+  assert.ok(staged.includes("HostKeyAlias=[chain.example]:2200"));
+  assert.ok(staged.includes("127.0.0.1:19005:106.0.0.1:2222"));
 });
 
 test("acceptance API skips local-owner login while preserving session setup", async () => {
@@ -498,6 +511,33 @@ test("API validators require receipt separation, ordered projections, final text
   });
   assert.equal(tps.present, true);
   assert.equal(tps.available, true);
+  const honestPartial = validateTrustedTps({
+    trustedTps: {
+      provider: {
+        value: null,
+        state: "unavailable",
+        source: "provider_usage",
+        reason: "missing_provider_usage",
+      },
+      display: {
+        value: null,
+        state: "unavailable",
+        source: "client_stream",
+        reason: "insufficient_display_interval",
+      },
+      endToEnd: {
+        value: 1.2,
+        state: "available",
+        source: "client_dispatch_terminal",
+        tokens: 43,
+        windowMs: 35_000,
+      },
+    },
+  });
+  assert.equal(honestPartial.present, true);
+  assert.equal(honestPartial.available, false);
+  assert.equal(honestPartial.requiredAvailable, true);
+  assert.equal(honestPartial.metrics.display.reason, "insufficient_display_interval");
   assert.equal(validateTrustedTps({ trustedTps: { provider: null } }).present, false);
 });
 

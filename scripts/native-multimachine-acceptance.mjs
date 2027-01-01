@@ -81,12 +81,12 @@ export function buildAcceptanceGates(report) {
     workspaceVerified: report.workspace?.verified === true,
     sessionCreated: Boolean(report.session?.id),
     interruptRecovered: report.interruptRecovery?.recoveryProved === true,
-    messageReceipt: report.api?.message?.receiptKnown === true,
-    messageSettled: report.api?.message?.settlementTerminal === true
+    messageReceipt: report.api?.message?.checks?.receiptKnown === true,
+    messageSettled: report.api?.message?.checks?.settlementTerminal === true
       && report.api?.message?.settlementState === "completed",
     finalTextConverged: report.api?.converged === true
       && report.ui?.sessionTextConverged === true
-      && report.api?.message?.finalTextMatches === true,
+      && report.api?.message?.checks?.finalTextMatches === true,
     projectionOrdered: report.api?.projection?.checks?.orderedSequences === true,
     idleAfterFinal: report.api?.projection?.checks?.hasIdleSnapshot === true
       && report.api?.projection?.checks?.completedBeforeIdle === true,
