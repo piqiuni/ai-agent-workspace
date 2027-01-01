@@ -21,6 +21,14 @@ into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
 repository `package.json`. `"unknown"` means no readable descriptor was found;
 callers must not treat it as a build identity.
 
+## Web UI asset root
+
+The bundled browser UI is resolved relative to the Gateway installation, not
+the process working directory. Source builds use `web/dist`; packaged resources
+use the sibling `web` directory. `CODEX_HUB_WEB` remains the explicit override,
+relative overrides are resolved from the launch directory, and startup fails
+before listening when the override does not contain `index.html`.
+
 ## Admin diagnostics
 
 - `GET /api/diagnostics/memory` (`requireAdmin`): returns `localIpc`, `memory` (including `idleLocalConnections` local+SSH counts and `acpSessions` pool counts), integer-only `db` storage metrics (`autoVacuumMode`, `pageSize`, `pageCount`, `freelistCount`, `freelistBytes`, `dbBytes`, `walBytes`), and `runtime` event-loop/slow-request snapshot.

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { RemoteSecurityMode } from "./remoteSecurity.js";
+import { resolveWebRoot } from "./webRoot.js";
 
 const root = path.resolve(process.cwd());
 
@@ -9,7 +10,11 @@ export const env = {
   port: Number(process.env.PORT || 8060),
   host: process.env.HOST || "0.0.0.0",
   dataDir: path.resolve(process.env.CODEX_HUB_DATA || path.join(root, "data")),
-  webDir: path.resolve(process.env.CODEX_HUB_WEB || path.join(root, "web", "dist")),
+  webDir: resolveWebRoot({
+    override: process.env.CODEX_HUB_WEB,
+    cwd: root,
+    moduleUrl: import.meta.url,
+  }),
   sessionTtlMs: Number(process.env.CODEX_HUB_SESSION_TTL_MS || 30 * 24 * 3600_000),
   adminUser: process.env.CODEX_HUB_ADMIN_USER || "",
   adminPassword: process.env.CODEX_HUB_ADMIN_PASSWORD || "",
