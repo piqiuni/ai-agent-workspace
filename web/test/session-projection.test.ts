@@ -436,6 +436,33 @@ test("patch projection accepts idle only after terminal final evidence", () => {
   assert.equal(guard.canShowIdle("turn-1"), true);
 });
 
+test("a rejected patch returns the accepted projection prefix for downstream subscribers", () => {
+  const guard = new SessionProjectionStreamGuard({
+    userId: "user-a",
+    hostId: "remote-host",
+    sessionId: "session-1",
+  });
+  guard.onEvent("snapshot", {
+    projection: snapshotMetadata(),
+    projectionEvent: envelope({ sequence: 1, type: "snapshot", phase: "executing" }),
+  });
+  const partial = guard.onEvent("patch", {
+    projectionEvents: [
+      envelope({ sequence: 2, type: "turn.progress", phase: "executing" }),
+      envelope({ sequence: 4, type: "turn.progress", phase: "executing" }),
+    ],
+  });
+  assert.equal(partial.accept, false);
+  assert.equal(partial.resync, true);
+  assert.deepEqual(partial.envelopes.map((entry) => entry.sequence), [2]);
+
+  const next = guard.onEvent("turn", {
+    projection: envelope({ sequence: 3, type: "turn.progress", phase: "executing" }),
+  });
+  assert.equal(next.accept, true);
+  assert.equal(next.envelope?.sequence, 3);
+});
+
 test("projection client rejects lower epoch ordinals", () => {
   const client = new SessionProjectionClient({
     userId: "user-a",

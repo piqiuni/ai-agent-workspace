@@ -2,9 +2,14 @@ import type {
   SessionProjectionEnvelope,
   SessionProjectionEventRecord,
 } from "../sessionProjection/contracts.js";
-import { subscribeSessionProjectionEvents } from "../sessionProjection/registry.js";
+import {
+  subscribeSessionProjectionEvents,
+  subscribeSessionProjectionResets,
+  type SessionProjectionResetIdentity,
+} from "../sessionProjection/registry.js";
 import {
   createTrustedTpsMetricsAdapter,
+  resetTrustedTpsSession,
   trustedTpsReceiptClock,
   type TrustedTpsMetricsAdapter,
   type TrustedTpsReceiptClock,
@@ -15,6 +20,9 @@ import type {
 } from "./trustedTps.js";
 
 const MAX_RETIRED_GENERATIONS = 16;
+const MAX_TRACKED_USERS = 128;
+const MAX_SESSIONS_PER_USER = 128;
+const MAX_TURNS_PER_SESSION = 256;
 
 interface TurnBridgeState {
   baselineOutputTokens: number | null;
@@ -122,11 +130,31 @@ export class SessionProjectionTpsBridge {
     this.sessionsByUser.clear();
   }
 
+  resetSession(identity: SessionProjectionResetIdentity): void {
+    const sessions = this.sessionsByUser.get(identity.userId);
+    const key = JSON.stringify([
+      identity.hostId,
+      identity.providerId,
+      identity.providerInstanceId || "default",
+      identity.sessionId,
+    ]);
+    if (sessions) {
+      sessions.delete(key);
+      if (sessions.size === 0) this.sessionsByUser.delete(identity.userId);
+    }
+    resetTrustedTpsSession(identity.userId, identity);
+  }
+
   private adapterFor(userId: string): TrustedTpsMetricsAdapter {
     let adapter = this.adapters.get(userId);
     if (!adapter) {
-      adapter = createTrustedTpsMetricsAdapter(userId, this.clock);
+      adapter = createTrustedTpsMetricsAdapter(userId, this.clock, "gateway");
       this.adapters.set(userId, adapter);
+      while (this.adapters.size > MAX_TRACKED_USERS) {
+        const oldest = this.adapters.keys().next().value as string | undefined;
+        if (!oldest) break;
+        this.adapters.delete(oldest);
+      }
     }
     return adapter;
   }
@@ -136,6 +164,11 @@ export class SessionProjectionTpsBridge {
     if (!sessions) {
       sessions = new Map();
       this.sessionsByUser.set(userId, sessions);
+    }
+    while (this.sessionsByUser.size > MAX_TRACKED_USERS) {
+      const oldestUser = this.sessionsByUser.keys().next().value as string | undefined;
+      if (!oldestUser) break;
+      this.sessionsByUser.delete(oldestUser);
     }
     return sessions;
   }
@@ -167,6 +200,11 @@ export class SessionProjectionTpsBridge {
         turns: new Map(),
       };
       sessions.set(key, state);
+      while (sessions.size > MAX_SESSIONS_PER_USER) {
+        const oldest = sessions.keys().next().value as string | undefined;
+        if (!oldest) break;
+        sessions.delete(oldest);
+      }
       return state;
     }
 
@@ -219,6 +257,11 @@ export class SessionProjectionTpsBridge {
     if (!turn) {
       turn = { baselineOutputTokens: null, terminalMapped: false };
       state.turns.set(turnId, turn);
+      while (state.turns.size > MAX_TURNS_PER_SESSION) {
+        const oldest = state.turns.keys().next().value as string | undefined;
+        if (!oldest) break;
+        state.turns.delete(oldest);
+      }
     }
     return turn;
   }
@@ -275,7 +318,7 @@ export class SessionProjectionTpsBridge {
       if (turn.terminalMapped) return null;
       turn.terminalMapped = true;
       const terminalCumulative =
-        nonNegativeInteger(envelope.finalOutputTokens) ?? state.latestOutputTokens;
+        nonNegativeInteger(envelope.finalOutputTokens) ?? cumulative;
       const finalOutputTokens =
         turn.baselineOutputTokens !== null && terminalCumulative !== null
           ? Math.max(0, terminalCumulative - turn.baselineOutputTokens)
@@ -306,7 +349,15 @@ export function installSessionProjectionTpsBridge(
   options: SessionProjectionTpsBridgeOptions = {},
 ): () => void {
   const bridge = createSessionProjectionTpsBridge(options);
-  return subscribeSessionProjectionEvents((userId, record) => {
+  const unsubscribeEvents = subscribeSessionProjectionEvents((userId, record) => {
     bridge.ingest(userId, record);
   });
+  const unsubscribeResets = subscribeSessionProjectionResets((identity) => {
+    bridge.resetSession(identity);
+  });
+  return () => {
+    unsubscribeEvents();
+    unsubscribeResets();
+    bridge.reset();
+  };
 }

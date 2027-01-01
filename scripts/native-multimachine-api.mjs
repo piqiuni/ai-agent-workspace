@@ -354,8 +354,12 @@ export function validateTrustedTps(speedResponse) {
     };
   }
   const available = keys.every((key) => metrics[key].state === "available" && metrics[key].value !== null);
+  const requiredAvailable = ["display", "endToEnd"].every(
+    (key) => metrics[key].state === "available" && metrics[key].value !== null,
+  );
   return {
     available,
+    requiredAvailable,
     present: keys.every((key) => metrics[key].present),
     metrics,
   };

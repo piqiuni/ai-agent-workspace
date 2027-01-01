@@ -19,6 +19,7 @@ import {
 const MAX_TRACKED_USERS = 128;
 const MAX_TRACKED_TURNS_PER_USER = 512;
 const MAX_TRACKED_TURNS_TOTAL = 4_096;
+export type TrustedTpsMetricSourceMode = "client" | "gateway";
 
 export interface TrustedTpsReceiptClock {
   readonly clockDomain: string;
@@ -61,13 +62,14 @@ function sessionKey(
 function turnKey(event: Pick<
   TpsOrderedEventInput,
   "hostId" | "providerId" | "providerInstanceId" | "sessionId" | "turnId"
->): string {
+>, sourceMode: TrustedTpsMetricSourceMode): string {
   return JSON.stringify([
     event.hostId,
     event.providerId,
     providerInstanceId(event.providerInstanceId),
     event.sessionId,
     event.turnId,
+    sourceMode,
   ]);
 }
 
@@ -105,13 +107,24 @@ function trimTurns(turns: Map<string, TrackedTurn>): void {
   }
 }
 
+function notifyTrustedTpsListeners(userId: string): void {
+  for (const listener of listenersByUser.get(userId) ?? []) {
+    try {
+      listener();
+    } catch {
+      /* metric observers must not alter event ingestion */
+    }
+  }
+}
+
 export function ingestTrustedTpsEvent(
   userId: string,
   event: TpsOrderedEvent,
+  sourceMode: TrustedTpsMetricSourceMode = "client",
 ): TpsIngestResult {
   if (!userId.trim() || userId.length > 512) return { accepted: false, reason: "invalid_event" };
   const turns = touchUser(userId);
-  const key = turnKey(event);
+  const key = turnKey(event, sourceMode);
   let entry = turns.get(key);
   const created = entry === undefined;
   if (!entry) {
@@ -126,7 +139,7 @@ export function ingestTrustedTpsEvent(
         event.providerInstanceId,
         event.sessionId,
       ),
-      accumulator: new TurnTpsMetricsAccumulator(),
+      accumulator: new TurnTpsMetricsAccumulator({ sourceMode }),
       ingestOrder: 0,
     };
     turns.set(key, entry);
@@ -143,16 +156,39 @@ export function ingestTrustedTpsEvent(
     turns.set(key, entry);
     trimTurns(turns);
     if (result.changed) {
-      for (const listener of listenersByUser.get(userId) ?? []) {
-        try {
-          listener();
-        } catch {
-          /* metric observers must not alter event ingestion */
-        }
-      }
+      notifyTrustedTpsListeners(userId);
     }
   }
   return result;
+}
+
+export function resetTrustedTpsSession(
+  userId: string,
+  identity: {
+    hostId: string;
+    providerId: string;
+    providerInstanceId?: string | null;
+    sessionId: string;
+  },
+): boolean {
+  const turns = trackedByUser.get(userId);
+  if (!turns) return false;
+  const targetSessionKey = sessionKey(
+    identity.hostId,
+    identity.providerId,
+    identity.providerInstanceId,
+    identity.sessionId,
+  );
+  let removed = false;
+  for (const [key, entry] of turns) {
+    if (entry.sessionKey !== targetSessionKey) continue;
+    turns.delete(key);
+    trackedTurnCount -= 1;
+    removed = true;
+  }
+  if (turns.size === 0) trackedByUser.delete(userId);
+  if (removed) notifyTrustedTpsListeners(userId);
+  return removed;
 }
 
 export function subscribeTrustedTpsMetrics(
@@ -189,6 +225,7 @@ export interface TrustedTpsMetricsAdapter {
 export function createTrustedTpsMetricsAdapter(
   userId: string,
   clock: TrustedTpsReceiptClock = trustedTpsReceiptClock,
+  sourceMode: TrustedTpsMetricSourceMode = "client",
 ): TrustedTpsMetricsAdapter {
   return {
     clockDomain: clock.clockDomain,
@@ -196,11 +233,15 @@ export function createTrustedTpsMetricsAdapter(
       const observedAtClientMonotonicMs =
         receipt?.monotonicMs ?? clock.nowMonotonicMs();
       const clientClockDomain = receipt?.clockDomain ?? clock.clockDomain;
-      return ingestTrustedTpsEvent(userId, {
-        ...event,
-        observedAtClientMonotonicMs,
-        clientClockDomain,
-      });
+      return ingestTrustedTpsEvent(
+        userId,
+        {
+          ...event,
+          observedAtClientMonotonicMs,
+          clientClockDomain,
+        },
+        sourceMode,
+      );
     },
   };
 }

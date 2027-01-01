@@ -86,6 +86,23 @@ with `contributingTurns`.
 ## Integration Ownership
 
 `TurnTpsMetricsAccumulator` and the adapter contract are independent of the
-session projection implementation. The `#739` owner supplies ordered events;
-the usage route already reads the adapter store and decorates
-`/api/usage/speed`. No consumer needs to copy the three formulas.
+session projection implementation. The single production bridge subscribes to
+accepted `#739` records and maps each envelope to at most one TPS event; the
+usage route reads that store and decorates `/api/usage/speed`.
+
+Those REST values are gateway-observed: the bridge stamps its own monotonic
+clock and labels them `gateway_stream` / `gateway_dispatch_terminal`. A
+`turn.started` event is a gateway-visible boundary, not proof of when an
+independent browser submitted the prompt. Provider TPS remains unavailable
+without a provider-clock generation interval.
+
+The normal session UI uses the browser receipt clock instead. Before an HTTP
+send, the browser records a bounded Host+session dispatch token with
+`performance.now()`; a failed request cancels that token. After the
+`SessionProjectionStreamGuard` accepts a new turn snapshot, the first pending
+token is consumed as the E2E start. Display token intervals and terminal
+receipts are stamped only when accepted envelopes arrive in the browser.
+Missing dispatch markers, terminal usage, or token intervals stay
+`unavailable`; they are never replaced with zero or with the Gateway clock.
+The inspector shows client Display/E2E and uses the API only for Provider
+fallback.

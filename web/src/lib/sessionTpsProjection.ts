@@ -7,6 +7,7 @@ import type {
   SessionProjectionEnvelope,
   SessionProjectionPhase,
 } from './sessionProjection';
+import { consumeSessionDispatch } from './sessionDispatch';
 
 const DISPLAY_STALE_MS = 5_000;
 const E2E_STALE_MS = 120_000;
@@ -140,6 +141,7 @@ export class SessionTpsProjection {
   private lastSequence = -1;
   private currentTurnId: string | null = null;
   private latestOutputTokens: number | null = null;
+  private explicitDispatchReceiptMs: number | null = null;
 
   constructor(input: {
     identity?: SessionTpsIdentity;
@@ -155,6 +157,12 @@ export class SessionTpsProjection {
 
   get currentTurn(): string | null {
     return this.currentTurnId;
+  }
+
+  noteDispatchAccepted(monotonicMs: number = this.clock.nowMonotonicMs()): void {
+    if (Number.isFinite(monotonicMs) && monotonicMs >= 0) {
+      this.explicitDispatchReceiptMs = monotonicMs;
+    }
   }
 
   accept(envelope: SessionProjectionEnvelope): SessionTpsAcceptResult {
@@ -197,6 +205,7 @@ export class SessionTpsProjection {
     this.lastSequence = -1;
     this.currentTurnId = null;
     this.latestOutputTokens = null;
+    this.explicitDispatchReceiptMs = null;
   }
 
   private identityMatches(envelope: SessionProjectionEnvelope): boolean {
@@ -370,7 +379,20 @@ export class SessionTpsProjection {
         state.displayBaseOutputTokens = previousOutputTokens;
       }
       if (state.dispatchReceiptMs === null) {
-        state.dispatchReceiptMs = receiptMs;
+        const dispatchReceipt =
+          this.explicitDispatchReceiptMs
+          ?? (this.identity.hostId && this.identity.sessionId
+            ? consumeSessionDispatch(
+              this.identity.hostId,
+              this.identity.sessionId,
+              receiptMs,
+            )
+            : null);
+        this.explicitDispatchReceiptMs = null;
+        state.dispatchReceiptMs =
+          dispatchReceipt !== null && dispatchReceipt <= receiptMs
+            ? dispatchReceipt
+            : null;
         state.dispatchBaselineOutputTokens =
           state.displayBaseOutputTokens ?? previousOutputTokens;
       }
@@ -395,8 +417,7 @@ export class SessionTpsProjection {
     if (state.terminalFinalOutputTokens === null) {
       const terminalCumulative =
         nonNegativeInteger(envelope.finalOutputTokens)
-        ?? cumulative
-        ?? this.latestOutputTokens;
+        ?? cumulative;
       state.terminalFinalOutputTokens =
         state.dispatchBaselineOutputTokens !== null && terminalCumulative !== null
           ? Math.max(0, terminalCumulative - state.dispatchBaselineOutputTokens)

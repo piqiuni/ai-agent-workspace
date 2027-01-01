@@ -24,6 +24,16 @@ const projectors = new Map<string, OrderedSessionProjector>();
 const eventListeners = new Set<
   (userId: string, record: SessionProjectionEventRecord) => void
 >();
+export interface SessionProjectionResetIdentity {
+  userId: string;
+  hostId: string;
+  providerId: ProviderId;
+  providerInstanceId: string;
+  sessionId: string;
+}
+const resetListeners = new Set<
+  (identity: SessionProjectionResetIdentity) => void
+>();
 
 function notifyEventListeners(
   userId: string,
@@ -45,6 +55,32 @@ export function subscribeSessionProjectionEvents(
   return () => {
     eventListeners.delete(listener);
   };
+}
+
+export function subscribeSessionProjectionResets(
+  listener: (identity: SessionProjectionResetIdentity) => void,
+): () => void {
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
+  };
+}
+
+function notifyResetListeners(projector: OrderedSessionProjector): void {
+  const identity: SessionProjectionResetIdentity = {
+    userId: projector.identity.userId,
+    hostId: projector.identity.hostId,
+    providerId: projector.identity.providerId,
+    providerInstanceId: projector.identity.providerInstanceId,
+    sessionId: projector.identity.sessionId,
+  };
+  for (const listener of [...resetListeners]) {
+    try {
+      listener(identity);
+    } catch {
+      /* lifecycle subscribers are observational and must not break setup */
+    }
+  }
 }
 
 function key(
@@ -125,7 +161,10 @@ export function sessionProjectorFor(input: {
     }
     return existing;
   }
-  if (existing) projectors.delete(mapKey);
+  if (existing) {
+    projectors.delete(mapKey);
+    notifyResetListeners(existing);
+  }
   const created = new OrderedSessionProjector({
     userId: input.userId,
     hostId: input.host.id,
@@ -138,9 +177,12 @@ export function sessionProjectorFor(input: {
   }, (record) => notifyEventListeners(input.userId, record));
   projectors.set(mapKey, created);
   while (projectors.size > SESSION_PROJECTION_MAX_ENTRIES) {
-    const oldest = projectors.keys().next().value as string | undefined;
+    const oldest = projectors.entries().next().value as
+      | [string, OrderedSessionProjector]
+      | undefined;
     if (!oldest) break;
-    projectors.delete(oldest);
+    projectors.delete(oldest[0]);
+    notifyResetListeners(oldest[1]);
   }
   return created;
 }
@@ -262,5 +304,6 @@ export function sessionProjectionResponse(
 }
 
 export function clearSessionProjectionRegistryForTests(): void {
+  for (const projector of projectors.values()) notifyResetListeners(projector);
   projectors.clear();
 }

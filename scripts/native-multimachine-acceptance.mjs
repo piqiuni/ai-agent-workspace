@@ -92,7 +92,8 @@ export function buildAcceptanceGates(report) {
       && report.api?.projection?.checks?.completedBeforeIdle === true,
     detailConverged: report.api?.detail?.ok === true && report.api?.sse?.ok === true,
     trustedTpsPresent: report.api?.tps?.present === true,
-    trustedTpsAvailable: report.api?.tps?.available === true,
+    trustedTpsAvailable:
+      (report.api?.tps?.requiredAvailable ?? report.api?.tps?.available) === true,
     uiTpsLabels: report.ui?.tps?.labelsPresent === true && report.ui?.tps?.available === true,
     uiConsoleClean: report.ui?.consoleErrors?.length === 0
       && report.ui?.pageErrors?.length === 0

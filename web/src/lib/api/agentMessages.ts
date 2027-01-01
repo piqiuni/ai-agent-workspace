@@ -1,4 +1,8 @@
 import { jsonBody, request } from './core';
+import {
+  beginSessionDispatch,
+  cancelSessionDispatch,
+} from '../sessionDispatch';
 
 export type AgentMessageMode = 'queue' | 'steer' | 'interrupt';
 export type AgentMessageReceiptState =
@@ -143,15 +147,24 @@ export const agentMessagesApi = {
   },
 
   async send(input: SubmitAgentMessageInput) {
-    return request<{
-      ok: true;
-      channel: 'live-agent-message';
-      replayed: boolean;
-      message: AgentMessageRecord;
-    }>('/agent-messages', {
-      method: 'POST',
-      ...jsonBody(input),
-    });
+    const dispatch =
+      input.mode === 'queue'
+        ? beginSessionDispatch(input.target.hostId, input.target.sessionId)
+        : null;
+    try {
+      return await request<{
+        ok: true;
+        channel: 'live-agent-message';
+        replayed: boolean;
+        message: AgentMessageRecord;
+      }>('/agent-messages', {
+        method: 'POST',
+        ...jsonBody(input),
+      });
+    } catch (error) {
+      cancelSessionDispatch(dispatch);
+      throw error;
+    }
   },
 
   get(messageId: string) {

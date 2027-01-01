@@ -39,7 +39,9 @@ export type UsageTrustedTpsScope = 'active' | 'terminal';
 export type UsageTpsMetricSource =
   | 'provider_usage'
   | 'client_stream'
-  | 'client_dispatch_terminal';
+  | 'client_dispatch_terminal'
+  | 'gateway_stream'
+  | 'gateway_dispatch_terminal';
 export type UsageTpsUnavailableReason =
   | 'missing_provider_usage'
   | 'invalid_provider_interval'

@@ -243,11 +243,11 @@ test("projector records flow through one bridge into /api/usage/speed without pr
       assert.equal(snapshot.trustedTps.provider.value, null);
       assert.equal(snapshot.trustedTps.provider.state, "unavailable");
       assert.equal(snapshot.trustedTps.provider.reason, "missing_provider_usage");
-      assert.equal(snapshot.trustedTps.display.source, "client_stream");
+      assert.equal(snapshot.trustedTps.display.source, "gateway_stream");
       assert.equal(snapshot.trustedTps.display.value, 20);
       assert.equal(snapshot.trustedTps.display.tokens, 20);
       assert.equal(snapshot.trustedTps.display.windowMs, 1_000);
-      assert.equal(snapshot.trustedTps.endToEnd.source, "client_dispatch_terminal");
+      assert.equal(snapshot.trustedTps.endToEnd.source, "gateway_dispatch_terminal");
       assert.equal(snapshot.trustedTps.endToEnd.tokens, 30);
       assert.equal(snapshot.trustedTps.endToEnd.windowMs, 3_500);
       assert.equal(snapshot.trustedTps.endToEnd.value, 8.571);
@@ -342,6 +342,89 @@ test("reconnect snapshots advance cumulative tokens once and preserve the turn b
       assert.equal(snapshot.trustedTps.display.value, 6.667);
       assert.equal(snapshot.trustedTps.endToEnd.tokens, 30);
       assert.equal(snapshot.trustedTps.endToEnd.value, 4.918);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    unsubscribe();
+    resetTrustedTpsMetrics();
+    resetSpeedTracker();
+  }
+});
+
+test("projector eviction resets the bridge high-water state for a recreated session", async () => {
+  clearSessionProjectionRegistryForTests();
+  resetTrustedTpsMetrics();
+  resetSpeedTracker();
+  let monotonicMs = 0;
+  const tpsClock: TrustedTpsReceiptClock = {
+    clockDomain: "gateway:eviction-test",
+    nowMonotonicMs: () => monotonicMs,
+  };
+  const unsubscribe = installSessionProjectionTpsBridge({ clock: tpsClock });
+  try {
+    let projector = sessionProjectorFor({
+      userId,
+      host,
+      providerId: "codex",
+      sessionId,
+      connectionEpoch: "epoch-old",
+    });
+    projector.observeSnapshot({
+      epoch: "epoch-old",
+      session: summary("idle"),
+      turns: [],
+      usage: usage(100, 1_000),
+      at: 1_000,
+    });
+    projector.observeTurnStarted({ turnId, at: 1_100 });
+
+    clearSessionProjectionRegistryForTests();
+    projector = sessionProjectorFor({
+      userId,
+      host,
+      providerId: "codex",
+      sessionId,
+      connectionEpoch: "epoch-restart",
+    });
+    monotonicMs = 2_000;
+    projector.observeSnapshot({
+      epoch: "epoch-restart",
+      session: summary("idle"),
+      turns: [],
+      usage: usage(200, 2_000),
+      at: 2_000,
+    });
+    monotonicMs = 3_000;
+    projector.observeTurnStarted({ turnId, at: 2_100 });
+    monotonicMs = 4_000;
+    projector.observeUsage({ usage: usage(210, 2_200), at: 2_200 });
+    monotonicMs = 5_000;
+    projector.observeUsage({ usage: usage(220, 2_300), at: 2_300 });
+    monotonicMs = 6_000;
+    projector.observeTurnCompleted({ turnId, status: "completed", at: 2_300 });
+    monotonicMs = 6_100;
+    projector.observeItem({
+      turnId,
+      phase: "completed",
+      item: textItem("final-restart", "agentMessage", "Restarted final"),
+      at: 2_400,
+    });
+
+    const { server, base } = await openServer(tpsClock);
+    try {
+      const response = await fetch(`${base}/api/usage/speed`, {
+        headers: { Cookie: `ch_session=${token}` },
+      });
+      const snapshot = await response.json() as {
+        trustedTps: {
+          display: { tokens: number | null; value: number | null };
+          endToEnd: { tokens: number | null; value: number | null };
+        };
+      };
+      assert.equal(snapshot.trustedTps.display.tokens, 10);
+      assert.equal(snapshot.trustedTps.endToEnd.tokens, 20);
+      assert.ok((snapshot.trustedTps.endToEnd.value ?? 0) > 0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

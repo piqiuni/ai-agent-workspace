@@ -422,7 +422,7 @@ export class SessionProjectionStreamGuard {
               accept: false,
               resync: decision.resync,
               envelope,
-              envelopes: [],
+              envelopes: accepted,
               status: null,
             };
           }

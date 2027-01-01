@@ -19,6 +19,10 @@ import {
   SessionTpsProjection,
   type SessionTpsAcceptResult,
 } from "../src/lib/sessionTpsProjection";
+import {
+  beginSessionDispatch,
+  clearSessionDispatchesForTests,
+} from "../src/lib/sessionDispatch";
 import { unavailableTrustedTpsMetrics } from "../src/lib/trustedTps";
 import { setLocale } from "../src/i18n/store";
 import "../src/i18n/usageCatalogs";
@@ -132,6 +136,8 @@ function metric(
 }
 
 function fixedCadenceFixture() {
+  clearSessionDispatchesForTests();
+  beginSessionDispatch(HOST_ID, SESSION_ID, 1_000);
   let now = 1_000;
   let clockCalls = 0;
   let acceptedEnvelopes = 0;
@@ -293,12 +299,60 @@ test("guard accepts projection envelopes, browser TPS uses receipt clocks, and s
   const final = fixture.projection.snapshot(8_200);
   assert.equal(final.display.state, "available");
   assert.equal(final.display.value, 10);
-  assert.equal(final.endToEnd.value, 4.918);
+  assert.equal(final.endToEnd.value, 4.225);
   assert.equal(final.endToEnd.tokens, 30);
-  assert.equal(final.endToEnd.windowMs, 6_100);
+  assert.equal(final.endToEnd.windowMs, 7_100);
   assert.equal(final.endToEnd.clientClockDomain, "browser:fixed-test");
   assert.equal(final.endToEnd.clockDomain, "browser:fixed-test");
   assert.equal(fixture.clockCalls(), fixture.acceptedEnvelopes());
+});
+
+test("missing terminal usage stays unavailable instead of becoming a verified zero", () => {
+  const fixture = fixedCadenceFixture();
+  fixture.feed("snapshot", {
+    projection: snapshotMetadata(),
+    projectionEvent: envelope({
+      sequence: 1,
+      type: "snapshot",
+      phase: "idle",
+      turnId: null,
+      usage: usageInputs(0),
+    }),
+  });
+  fixture.setNow(2_000);
+  fixture.feed("turn", {
+    projection: envelope({
+      sequence: 2,
+      type: "turn.started",
+      phase: "executing",
+    }),
+  });
+  fixture.setNow(3_000);
+  fixture.feed("item", {
+    projection: envelope({
+      sequence: 3,
+      type: "item.completed",
+      phase: "finalizing",
+      evidence: "final_assistant",
+      itemType: "agentMessage",
+    }),
+  });
+  fixture.setNow(4_000);
+  const terminal = fixture.feed("turn", {
+    projection: envelope({
+      sequence: 4,
+      type: "turn.completed",
+      phase: "idle",
+      terminal: true,
+      evidence: "final_assistant",
+      finalOutputTokens: null,
+      usage: null,
+    }),
+  });
+  const metrics = terminal.tps!.metrics;
+  assert.equal(metrics.endToEnd.value, null);
+  assert.equal(metrics.endToEnd.tokens, null);
+  assert.equal(metrics.endToEnd.reason, "missing_provider_usage");
 });
 
 test("duplicates, old epochs, and reconnects never double-count; generation changes reset evidence", () => {

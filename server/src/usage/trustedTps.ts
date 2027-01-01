@@ -18,6 +18,7 @@ export interface TrustedTpsFreshnessOptions {
   providerStaleAfterMs?: number;
   displayStaleAfterMs?: number;
   endToEndStaleAfterMs?: number;
+  sourceMode?: "client" | "gateway";
 }
 
 export interface TrustedTpsSnapshotClock {
@@ -233,6 +234,8 @@ export class TurnTpsMetricsAccumulator {
   private readonly providerStaleAfterMs: number;
   private readonly displayStaleAfterMs: number;
   private readonly endToEndStaleAfterMs: number;
+  private readonly displaySource: UsageTpsMetricSource;
+  private readonly endToEndSource: UsageTpsMetricSource;
 
   constructor(options: TrustedTpsFreshnessOptions = {}) {
     this.providerStaleAfterMs = normalizedStaleMs(
@@ -247,6 +250,12 @@ export class TurnTpsMetricsAccumulator {
       options.endToEndStaleAfterMs,
       DEFAULT_E2E_TPS_STALE_MS,
     );
+    this.displaySource =
+      options.sourceMode === "gateway" ? "gateway_stream" : "client_stream";
+    this.endToEndSource =
+      options.sourceMode === "gateway"
+        ? "gateway_dispatch_terminal"
+        : "client_dispatch_terminal";
   }
 
   get latestObservedClientMonotonicMs(): number | null {
@@ -479,7 +488,7 @@ export class TurnTpsMetricsAccumulator {
     const display = this.display;
     if (!display) {
       return createUnavailableTpsMetric(
-        "client_stream",
+        this.displaySource,
         this.displayStaleAfterMs,
         "missing_display_samples",
       );
@@ -489,7 +498,7 @@ export class TurnTpsMetricsAccumulator {
     if (tokens <= 0 || windowMs <= 0) {
       return {
         ...createUnavailableTpsMetric(
-          "client_stream",
+          this.displaySource,
           this.displayStaleAfterMs,
           "insufficient_display_interval",
         ),
@@ -505,7 +514,7 @@ export class TurnTpsMetricsAccumulator {
         value: roundTps(tokens / (windowMs / 1_000)),
         unit: "tokens_per_second",
         state: "available",
-        source: "client_stream",
+        source: this.displaySource,
         clockDomain: display.clockDomain,
         clientClockDomain: display.clockDomain,
         observedAtClientMonotonicMs: display.lastReceiptMs,
@@ -521,14 +530,14 @@ export class TurnTpsMetricsAccumulator {
   private endToEndMetric(now?: TrustedTpsSnapshotClock): UsageTpsMetric {
     if (!this.dispatch) {
       return createUnavailableTpsMetric(
-        "client_dispatch_terminal",
+        this.endToEndSource,
         this.endToEndStaleAfterMs,
         "missing_dispatch",
       );
     }
     if (!this.terminal) {
       return createUnavailableTpsMetric(
-        "client_dispatch_terminal",
+        this.endToEndSource,
         this.endToEndStaleAfterMs,
         "missing_terminal",
       );
@@ -536,14 +545,14 @@ export class TurnTpsMetricsAccumulator {
     const finalTokens = this.terminal.finalOutputTokens ?? this.providerTokens;
     if (finalTokens === null) {
       return createUnavailableTpsMetric(
-        "client_dispatch_terminal",
+        this.endToEndSource,
         this.endToEndStaleAfterMs,
         "missing_provider_usage",
       );
     }
     if (this.terminal.clockDomain !== this.dispatch.clockDomain) {
       return createUnavailableTpsMetric(
-        "client_dispatch_terminal",
+        this.endToEndSource,
         this.endToEndStaleAfterMs,
         "clock_domain_mismatch",
       );
@@ -551,7 +560,7 @@ export class TurnTpsMetricsAccumulator {
     const windowMs = this.terminal.monotonicMs - this.dispatch.monotonicMs;
     if (windowMs <= 0) {
       return createUnavailableTpsMetric(
-        "client_dispatch_terminal",
+        this.endToEndSource,
         this.endToEndStaleAfterMs,
         "invalid_timing",
       );
@@ -561,7 +570,7 @@ export class TurnTpsMetricsAccumulator {
         value: roundTps(finalTokens / (windowMs / 1_000)),
         unit: "tokens_per_second",
         state: "available",
-        source: "client_dispatch_terminal",
+        source: this.endToEndSource,
         clockDomain: this.dispatch.clockDomain,
         clientClockDomain: this.dispatch.clockDomain,
         observedAtClientMonotonicMs: this.terminal.monotonicMs,
@@ -618,7 +627,11 @@ function aggregateMetric(
   const contributors = metrics.filter((metric) => metric.value !== null);
   if (contributors.length === 0) {
     return {
-      ...createUnavailableTpsMetric(source, fallbackStaleAfterMs, unavailableReason),
+      ...createUnavailableTpsMetric(
+        metrics[0]?.source ?? source,
+        fallbackStaleAfterMs,
+        unavailableReason,
+      ),
       contributingTurns: 0,
     };
   }
@@ -633,6 +646,7 @@ function aggregateMetric(
       .filter((domain): domain is string => Boolean(domain)),
   );
   const stale = contributors.some((metric) => metric.state === "stale");
+  const sources = new Set(contributors.map((metric) => metric.source));
   const sameClientDomain = clientDomains.size === 1;
   const observedTimes = contributors
     .map((metric) => metric.observedAtClientMonotonicMs)
@@ -644,7 +658,7 @@ function aggregateMetric(
     ),
     unit: "tokens_per_second",
     state: stale ? "stale" : "available",
-    source,
+    source: sources.size === 1 ? [...sources][0]! : source,
     clockDomain: clockDomains.size === 1 ? [...clockDomains][0]! : clockDomains.size > 1 ? "mixed" : null,
     clientClockDomain:
       clientDomains.size === 1

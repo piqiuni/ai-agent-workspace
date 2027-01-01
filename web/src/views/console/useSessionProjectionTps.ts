@@ -58,11 +58,13 @@ export function useSessionProjectionTps(resetKey: string): SessionProjectionTpsS
     });
     let active = true;
     let staleTimer: number | null = null;
+    let staleTimerObservedAt: number | null = null;
     const clearStaleTimer = (): void => {
       if (staleTimer !== null && typeof window !== 'undefined') {
         window.clearTimeout(staleTimer);
       }
       staleTimer = null;
+      staleTimerObservedAt = null;
     };
     const accept = (envelopes: ProjectionStreamResult["envelopes"]): void => {
       let latest: UsageTrustedTpsMetrics | null = null;
@@ -72,22 +74,29 @@ export function useSessionProjectionTps(resetKey: string): SessionProjectionTpsS
       }
       if (!latest || !active) return;
       setLastSnapshot({ key: resetKey, metrics: latest });
-      clearStaleTimer();
       if (
         latest.display.state === 'available'
         && latest.scope !== 'terminal'
+        && latest.display.observedAtClientMonotonicMs !== null
         && typeof window !== 'undefined'
       ) {
-        staleTimer = window.setTimeout(() => {
-          staleTimer = null;
-          if (active) setLastSnapshot({ key: resetKey, metrics: projection.snapshot() });
-        }, latest.display.staleAfterMs + 25);
+        if (staleTimerObservedAt !== latest.display.observedAtClientMonotonicMs) {
+          clearStaleTimer();
+          staleTimerObservedAt = latest.display.observedAtClientMonotonicMs;
+          staleTimer = window.setTimeout(() => {
+            staleTimer = null;
+            staleTimerObservedAt = null;
+            if (active) setLastSnapshot({ key: resetKey, metrics: projection.snapshot() });
+          }, latest.display.staleAfterMs + 25);
+        }
+      } else {
+        clearStaleTimer();
       }
     };
     return {
       onEvent: (event, value) => {
         const result = guard.onEvent(event, value);
-        if (result.accept && result.envelopes.length > 0) accept(result.envelopes);
+        if (result.envelopes.length > 0) accept(result.envelopes);
         return result;
       },
       canShowIdle: (turnId) => guard.canShowIdle(turnId),

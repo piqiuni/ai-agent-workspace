@@ -202,8 +202,11 @@ export async function runAcceptanceUi({
       trustedText.includes("Provider TPS")
       && trustedText.includes("Display TPS")
       && trustedText.includes("End-to-end TPS");
-    const tpsUnavailable =
-      /Unavailable|暂无可用数据/i.test(trustedText);
+    const displayState = await page.locator('[data-testid="trusted-tps-display"]').getAttribute("data-state");
+    const endToEndState = await page.locator('[data-testid="trusted-tps-endToEnd"]').getAttribute("data-state");
+    const requiredMetricsAvailable = [displayState, endToEndState].every(
+      (state) => state === "available" || state === "stale",
+    );
     return {
       ok: labelsPresent && consoleErrors.length === 0 && pageErrors.length === 0
         && failedRequests.length === 0,
@@ -214,7 +217,8 @@ export async function runAcceptanceUi({
       initialSettlement: message?.settlement?.state ?? null,
       tps: {
         labelsPresent,
-        available: labelsPresent && !tpsUnavailable,
+        available: labelsPresent && requiredMetricsAvailable,
+        providerUnavailable: await page.locator('[data-testid="trusted-tps-provider"]').getAttribute("data-state") === "unavailable",
         text: trustedText,
       },
       sessionTextConverged,
