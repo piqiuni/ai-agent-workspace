@@ -12,6 +12,7 @@ import {
   listWorkspaces,
   type HostRow,
 } from "../db.js";
+import { listManagedCodexThreadIds } from "../codexInput.js";
 import { connectionFor } from "../hub.js";
 import { isHostDisabled } from "../hostDisabled.js";
 import {
@@ -20,6 +21,8 @@ import {
 } from "../hostProviderEnablement.js";
 import { discoverIndexedSessions } from "../sessionIndex.js";
 import { redactSensitiveText } from "../sessions/redaction.js";
+import { mapThread } from "../sessions.js";
+import { stateOf } from "../routes/conversationIndexState.js";
 import type { HostConnection } from "../rpc/host-connection.js";
 import {
   AGENT_MESSAGE_CHANNEL,
@@ -35,6 +38,7 @@ const TARGET_LIMIT = 100;
 const ID_LIMIT = 500;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const LIVE_MESSAGE_PROVIDERS = new Set<ProviderId>(["codex"]);
+const SUPPLEMENTAL_TARGET_LIMIT = 32;
 
 export interface RawAgentMessageTarget {
   userId?: string;
@@ -157,6 +161,55 @@ function candidateFor(
   };
 }
 
+export async function supplementalManagedCodexTargets({
+  userId,
+  host,
+  providerId,
+  workspaces,
+  discoveredNativeIds,
+  connection,
+}: {
+  userId: string;
+  host: HostRow;
+  providerId: ProviderId;
+  workspaces: ReturnType<typeof listWorkspaces>;
+  discoveredNativeIds: ReadonlySet<string>;
+  connection: Pick<HostConnection, "request">;
+}): Promise<AgentMessageTargetCandidate[]> {
+  if (providerId !== "codex") return [];
+  const managedIds = listManagedCodexThreadIds(host, SUPPLEMENTAL_TARGET_LIMIT)
+    .filter((threadId) => !discoveredNativeIds.has(threadId));
+  const targets: AgentMessageTargetCandidate[] = [];
+  for (const threadId of managedIds) {
+    try {
+      const response = await connection.request<{ thread?: unknown }>(
+        "thread/read",
+        { threadId },
+        5_000,
+      );
+      const raw = response?.thread;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const mapped = mapThread(raw);
+      if (mapped.id !== threadId) continue;
+      const indexed = stateOf(
+        userId,
+        "codex",
+        host,
+        threadId,
+        mapped as unknown as Record<string, unknown>,
+        workspaces,
+      );
+      if (indexed.archived || indexed.ephemeral || indexed.sideChat) continue;
+      const target = candidateFor(host, indexed, userId);
+      if (target) targets.push(target);
+    } catch {
+      // A persisted ownership row can outlive a Provider thread. Only a
+      // thread/read-verified live target may be offered for messaging.
+    }
+  }
+  return targets;
+}
+
 export async function listAgentMessageTargets(
   userId: string,
   options: {
@@ -221,7 +274,7 @@ export async function listAgentMessageTargets(
   const allowed = new Set(
     contexts.map(({ host, providerId }) => `${host.id}\u0000${providerId}`),
   );
-  const targets = discovered.sessions
+  const discoveredTargets = discovered.sessions
     .filter((session) => allowed.has(`${session.hostId}\u0000${session.provider}`))
     .map((session) => {
       const host = byHost.get(session.hostId);
@@ -229,6 +282,37 @@ export async function listAgentMessageTargets(
     })
     .filter((target): target is AgentMessageTargetCandidate => Boolean(target))
     .slice(0, TARGET_LIMIT);
+  const discoveredNativeIds = new Map<string, Set<string>>();
+  for (const session of discovered.sessions) {
+    const ids = discoveredNativeIds.get(session.hostId) ?? new Set<string>();
+    ids.add(session.nativeId);
+    discoveredNativeIds.set(session.hostId, ids);
+  }
+  const supplemental = (
+    await Promise.all(
+      contexts.filter(({ providerId }) => providerId === "codex").map(async ({ host, providerId }) => {
+        try {
+          return await supplementalManagedCodexTargets({
+            userId,
+            host,
+            providerId,
+            workspaces,
+            discoveredNativeIds: discoveredNativeIds.get(host.id) ?? new Set<string>(),
+            connection: connectionFor(userId, host),
+          });
+        } catch {
+          return [];
+        }
+      }),
+    )
+  ).flat().slice(0, SUPPLEMENTAL_TARGET_LIMIT);
+  const supplementalIds = new Set(
+    supplemental.map((target) => target.identity.sessionId),
+  );
+  const targets = [
+    ...supplemental,
+    ...discoveredTargets.filter((target) => !supplementalIds.has(target.identity.sessionId)),
+  ].slice(0, TARGET_LIMIT);
 
   return {
     channel: AGENT_MESSAGE_CHANNEL,

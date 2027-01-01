@@ -46,6 +46,12 @@ const updatePermission = db.prepare(`
   UPDATE codex_input_ownership SET permission_mode = ?
   WHERE user_id = ? AND host_id = ? AND thread_id = ?
 `);
+const listManagedThreads = db.prepare(`
+  SELECT thread_id FROM codex_input_ownership
+  WHERE user_id = ? AND host_id = ?
+  ORDER BY rowid DESC
+  LIMIT ?
+`);
 const reserve = db.prepare(`
   UPDATE codex_input_ownership SET state = 'reserved', operation_id = ?
   WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ?
@@ -130,6 +136,12 @@ export function registerManagedCodexInput(
   if (permission && permission !== "unknown") {
     updatePermission.run(permission, host.userId, host.id, threadId);
   }
+}
+
+export function listManagedCodexThreadIds(host: Host, limit = 32): string[] {
+  const boundedLimit = Math.min(Math.max(Number.isSafeInteger(limit) ? limit : 32, 1), 100);
+  return (listManagedThreads.all(host.userId, host.id, boundedLimit) as Array<{ thread_id: string }>)
+    .map((row) => row.thread_id);
 }
 
 export function setCodexInputPermission(

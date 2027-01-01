@@ -44,7 +44,10 @@ const {
 const {
   clearAgentMessageTrackersForTests,
 } = await import("../src/agentMessages/tracker.js");
-const { resolveAgentMessageTarget } = await import("../src/agentMessages/targets.js");
+const {
+  resolveAgentMessageTarget,
+  supplementalManagedCodexTargets,
+} = await import("../src/agentMessages/targets.js");
 const {
   createAgentMessagesRouter,
 } = await import("../src/routes/agentMessages.js");
@@ -302,6 +305,42 @@ test("message API exposes live discovery separately from read-only @host context
       base.target.agentGeneration,
     );
   });
+});
+
+test("new managed Codex threads are message targets before rollout discovery", async () => {
+  const base = fixture();
+  registerManagedCodexInput(base.host, base.target.sessionId, "workspace");
+  const requests: Array<{ method: string; threadId: unknown }> = [];
+  const targets = await supplementalManagedCodexTargets({
+    userId: base.userId,
+    host: base.host,
+    providerId: "codex",
+    workspaces: [],
+    discoveredNativeIds: new Set(),
+    connection: {
+      async request<T>(method: string, params?: unknown): Promise<T> {
+        const threadId = (params as { threadId?: unknown } | undefined)?.threadId;
+        requests.push({ method, threadId });
+        return {
+          thread: {
+            id: base.target.sessionId,
+            name: "Fresh managed thread",
+            cwd: "/remote/workspace",
+            status: { type: "idle" },
+            updatedAt: 1_800_000_000,
+          },
+        } as T;
+      },
+    },
+  });
+  assert.deepEqual(requests, [{
+    method: "thread/read",
+    threadId: base.target.sessionId,
+  }]);
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].identity.sessionId, base.target.sessionId);
+  assert.equal(targets[0].title, "Fresh managed thread");
+  assert.equal(targets[0].status, "idle");
 });
 
 test("queue receipt is idempotent and never claims turn completion", async () => {
