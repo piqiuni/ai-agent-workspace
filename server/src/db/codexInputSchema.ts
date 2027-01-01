@@ -21,8 +21,8 @@ export function ensureCodexInputSchema(database: DatabaseSync): void {
   if (!columns.has("permission_mode")) {
     try {
       database.exec(
-        `ALTER TABLE codex_input_ownership ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'default'
-          CHECK (permission_mode IN ('default', 'readonly', 'workspace', 'full'))`,
+        `ALTER TABLE codex_input_ownership ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'unknown'
+          CHECK (permission_mode IN ('unknown', 'default', 'readonly', 'workspace', 'full'))`,
       );
     } catch (error) {
       if (!/duplicate column name:\s*permission_mode/i.test(String((error as Error).message ?? error))) {

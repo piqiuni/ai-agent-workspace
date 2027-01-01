@@ -134,6 +134,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Windows finite command lifecycle
+        env:
+          SOVREL_WINDOWS_SSH_ACCEPTANCE_TARGET: ${{ vars.SOVREL_WINDOWS_SSH_ACCEPTANCE_TARGET }}
+          SOVREL_WINDOWS_SSH_ACCEPTANCE_PORT: ${{ vars.SOVREL_WINDOWS_SSH_ACCEPTANCE_PORT }}
+          SOVREL_WINDOWS_SSH_ACCEPTANCE_BINARIES: ${{ vars.SOVREL_WINDOWS_SSH_ACCEPTANCE_BINARIES }}
+        run: |
+          npm run build:server
+          node --import tsx --test server/test/issue-735-finite-process-lifecycle.test.ts
+
       # tauri::generate_context!() fails to compile if the frontendDist directory
       # does not exist; only the web bundle is needed for the Rust tests.
       - name: Build web assets

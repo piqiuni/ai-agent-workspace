@@ -21,7 +21,7 @@
     "build:p2p-transport": "npm run build --workspace @sovrel/p2p-transport",
     "test:p2p-transport": "npm test --workspace @sovrel/p2p-transport",
     "typecheck:p2p-transport": "npm run typecheck --workspace @sovrel/p2p-transport",
-    "build:server": "npm run build:contracts && tsc -p server/tsconfig.json",
+    "build:server": "npm run build:contracts && tsc -p server/tsconfig.json && node scripts/build-windows-finite-executor.mjs",
     "build:relay": "npm --prefix relay run build",
     "build:mobile-noise": "node scripts/build-mobile-noise.mjs",
     "validate:mobile-noise-bundle": "node scripts/validate-mobile-noise-bundle.mjs",

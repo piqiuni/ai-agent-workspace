@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 
 import type { HostConfig } from "../src/db.js";
 import { terminateProcessTreeAndWait } from "../src/providers/processTree.js";
@@ -137,6 +139,7 @@ test("#735 timeout waits for a bounded cleanup result before settling", async ()
   const child = new FakeChild();
   let settled = false;
   let cleanupCalls = 0;
+  const cleanup = Promise.withResolvers<boolean>();
   const promise = runFiniteProcess(
     {
       command: "fixture",
@@ -149,10 +152,9 @@ test("#735 timeout waits for a bounded cleanup result before settling", async ()
       runtime: {
         spawnFn: spawnReturning(child),
         cleanupTimeoutMs: 200,
-        terminateTree: async () => {
+        terminateTree: () => {
           cleanupCalls += 1;
-          await new Promise<void>((resolve) => setTimeout(resolve, 35));
-          return false;
+          return cleanup.promise;
         },
       },
     },
@@ -162,7 +164,10 @@ test("#735 timeout waits for a bounded cleanup result before settling", async ()
   });
 
   await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  child.emit("close", null, null);
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(settled, false);
+  cleanup.resolve(false);
   const result = await promise;
   assert.equal(cleanupCalls, 1);
   assert.equal(result.timedOut, true);
@@ -299,6 +304,55 @@ test("#735 finite command matrix preserves exit, stdout, stderr, and bounded out
   }
 });
 
+test("#735 file-backed output captures stdout and applies byte bounds", async () => {
+  const captured = await runFiniteProcess(
+    {
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('file-backed-output')"],
+      shell: false,
+      windowsHide: true,
+    },
+    {
+      timeoutMs: 2_000,
+      runtime: { outputMode: "files", postExitDrainMs: 0 },
+    },
+  );
+  assert.equal(captured.ok, true);
+  assert.equal(captured.stdout, "file-backed-output");
+
+  const argv = 'space "quoted" and trailing\\';
+  const quoted = await runFiniteProcess(
+    {
+      command: process.execPath,
+      args: ["-e", "process.stdout.write(process.argv[1])", argv],
+      shell: false,
+      windowsHide: true,
+    },
+    {
+      timeoutMs: 2_000,
+      runtime: { outputMode: "files", postExitDrainMs: 0 },
+    },
+  );
+  assert.equal(quoted.ok, true);
+  assert.equal(quoted.stdout, argv);
+
+  const bounded = await runFiniteProcess(
+    {
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('x'.repeat(128))"],
+      shell: false,
+      windowsHide: true,
+    },
+    {
+      timeoutMs: 2_000,
+      limits: { stdoutLimitBytes: 8 },
+      runtime: { outputMode: "files", postExitDrainMs: 0 },
+    },
+  );
+  assert.equal(bounded.stdout, "xxxxxxxx");
+  assert.equal(bounded.stdoutOverflow, true);
+});
+
 test("#735 production cleanup waits until a live child tree is gone", async () => {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
     stdio: "ignore",
@@ -329,9 +383,45 @@ test("#735 POSIX remote wrapper enforces the same finite deadline", () => {
   assert.match(wrapped, /command -v timeout/);
   assert.match(wrapped, /exec timeout -s KILL 1\.250s sh -c /);
   assert.match(wrapped, /command -v setsid/);
+  assert.match(wrapped, /exec 3<&0/);
+  assert.match(wrapped, /<&3 & child=\$!/);
   assert.match(wrapped, /kill -KILL -- -\$\$/);
+  assert.match(wrapped, /SOVREL_REMOTE_DEADLINE_UNAVAILABLE/);
   assert.ok(wrapped.includes("printf %s"));
 });
+
+test(
+  "#735 setsid deadline fallback preserves stdin",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const setsid = ["/usr/bin/setsid", "/bin/setsid"].find((value) => fs.existsSync(value));
+    const sleep = ["/usr/bin/sleep", "/bin/sleep"].find((value) => fs.existsSync(value));
+    const cat = ["/usr/bin/cat", "/bin/cat"].find((value) => fs.existsSync(value));
+    const sh = ["/usr/bin/sh", "/bin/sh"].find((value) => fs.existsSync(value));
+    if (!setsid || !sleep || !cat || !sh) {
+      t.skip("POSIX watchdog binaries are unavailable");
+      return;
+    }
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-watchdog-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(setsid, path.join(bin, "setsid"));
+    fs.symlinkSync(sleep, path.join(bin, "sleep"));
+    fs.symlinkSync(cat, path.join(bin, "cat"));
+    fs.symlinkSync(sh, path.join(bin, "sh"));
+    const output = path.join(root, "stdin.txt");
+    const wrapped = wrapRemoteDeadlineCommand(`cat > '${output}'`, 2_000);
+    const result = spawnSync(sh, ["-c", wrapped], {
+      input: "stdin-preserved",
+      encoding: "utf8",
+      env: { PATH: bin },
+      timeout: 5_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(output, "utf8"), "stdin-preserved");
+  },
+);
 
 const windowsSshTarget =
   process.env.SOVREL_WINDOWS_SSH_ACCEPTANCE_TARGET?.trim() ?? "";

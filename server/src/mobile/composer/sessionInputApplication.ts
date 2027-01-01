@@ -28,7 +28,8 @@ import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/ch
 import { runRemote } from "../../rpc/host-connection.js";
 import { RpcError } from "../../rpc/transport.js";
 import { WorkspaceScopeError } from "../../hostPathScope.js";
-import { codexInputPermission, InputWriteError, withCodexInput } from "../../codexInput.js";
+import { InputWriteError, withCodexInput } from "../../codexInput.js";
+import { effectiveCodexInputPermission } from "./sessionInputPermission.js";
 import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 import { cachedSession } from "../../sessions.js";
 import {
@@ -412,8 +413,9 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
   }
   if (citationContext) items.unshift({ type: "text", text: citationContext.text });
   const mode = String(body.mode ?? "auto");
-  const effectivePermission = String(body.permission ?? codexInputPermission(host, threadId)
-    ?? runtimeDefaults?.permission ?? "default");
+  const effectivePermission = effectiveCodexInputPermission({
+    host, threadId, requested: body.permission, runtimeDefault: runtimeDefaults?.permission,
+  });
   const clientId = newClientMessageId();
   const hasAttachments = items.some(
     (item) => String((item as Record<string, unknown>).type ?? "") !== "text",

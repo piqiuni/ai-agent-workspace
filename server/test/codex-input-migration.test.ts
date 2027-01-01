@@ -52,10 +52,11 @@ test("legacy Codex input ownership rows migrate to durable operation states", ()
 
   const script = `
     const { db } = await import('./server/src/db.ts');
-    const { codexInputStatus } = await import('./server/src/codexInput.ts');
+    const { codexInputPermission, codexInputStatus } = await import('./server/src/codexInput.ts');
+    const permission = codexInputPermission({ userId: 'user-a', id: 'host-a' }, 'thread-a');
     const status = codexInputStatus({ userId: 'user-a', id: 'host-a' }, 'thread-a');
     const columns = db.prepare('PRAGMA table_info(codex_input_ownership)').all().map((c) => c.name);
-    console.log(JSON.stringify({ status, columns }));
+    console.log(JSON.stringify({ status, permission, columns }));
     db.close();
   `;
   const output = execFileSync(
@@ -69,6 +70,7 @@ test("legacy Codex input ownership rows migrate to durable operation states", ()
   );
   const result = JSON.parse(output.trim()) as {
     status: { state: string; operationId?: string };
+    permission: string;
     columns: string[];
   };
 
@@ -78,6 +80,7 @@ test("legacy Codex input ownership rows migrate to durable operation states", ()
     state: "outcome_unknown",
     operationId: "operation-from-old-schema",
   });
+  assert.equal(result.permission, "unknown");
   assert.ok(result.columns.includes("state"));
   assert.ok(result.columns.includes("operation_id"));
   assert.ok(result.columns.includes("owner_epoch"));

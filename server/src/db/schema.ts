@@ -327,8 +327,8 @@ CREATE TABLE IF NOT EXISTS codex_input_ownership (
     CHECK (state IN ('ready', 'reserved', 'dispatching', 'switching', 'outcome_unknown')),
   operation_id TEXT,
   owner_epoch INTEGER NOT NULL DEFAULT 0,
-  permission_mode TEXT NOT NULL DEFAULT 'default'
-    CHECK (permission_mode IN ('default', 'readonly', 'workspace', 'full')),
+  permission_mode TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (permission_mode IN ('unknown', 'default', 'readonly', 'workspace', 'full')),
   PRIMARY KEY (user_id, host_id, thread_id)
 );
 CREATE TABLE IF NOT EXISTS conversation_forks (

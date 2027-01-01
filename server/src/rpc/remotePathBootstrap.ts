@@ -108,8 +108,13 @@ export function wrapRemoteDeadlineCommand(
   }
   const seconds = Math.max(0.001, timeoutMs / 1_000).toFixed(3);
   const setsidScript = [
-    `(${trimmed}) & child=$!`,
-    `(sleep ${seconds}; kill -KILL -- -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) & guard=$!`,
+    "exec 3<&0",
+    `(${trimmed}) <&3 & child=$!`,
+    "exec 3<&-",
+    "(trap 'kill \"$sleeper\" 2>/dev/null; exit 0' TERM INT; " +
+      `sleep ${seconds} & sleeper=$!; wait "$sleeper"; ` +
+      "kill -KILL -- -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) " +
+      "</dev/null >/dev/null 2>&1 & guard=$!",
     'wait "$child"; code=$?',
     'kill "$guard" 2>/dev/null || true',
     'wait "$guard" 2>/dev/null || true',
@@ -118,9 +123,9 @@ export function wrapRemoteDeadlineCommand(
   return (
     "if command -v timeout >/dev/null 2>&1; then " +
     `exec timeout -s KILL ${seconds}s sh -c ${quote(trimmed)}; ` +
-    "elif command -v setsid >/dev/null 2>&1; then " +
+    "elif command -v setsid >/dev/null 2>&1 && command -v sleep >/dev/null 2>&1; then " +
     `exec setsid sh -c ${quote(setsidScript)}; ` +
-    `else ${trimmed}; fi`
+    "else printf '%s\\n' 'SOVREL_REMOTE_DEADLINE_UNAVAILABLE: timeout or setsid is required' >&2; exit 125; fi"
   );
 }
 

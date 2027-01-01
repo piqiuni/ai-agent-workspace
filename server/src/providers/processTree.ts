@@ -143,7 +143,7 @@ export async function terminateProcessTreeAndWait(
   const platform = options.platform ?? process.platform;
   const pid = child.pid;
   const confirmTimeoutMs = Math.max(50, options.confirmTimeoutMs ?? 2_000);
-  if (childHasExited(child)) return true;
+  if (platform === "win32" && childHasExited(child)) return true;
 
   if (platform === "win32") {
     if (typeof pid === "number" && pid > 0) {

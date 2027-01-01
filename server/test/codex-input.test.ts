@@ -24,6 +24,7 @@ const {
   reconcileUnknownCodexInput,
   registerManagedCodexInput,
   recoverAbandonedCodexInputOperations,
+  setCodexInputPermission,
   withCodexInput,
 } = await import("../src/codexInput.js");
 import type { CodexHandoffConnection } from "../src/codexInput.js";
@@ -67,6 +68,13 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
   createUser({ id: "b", username: "owner-b", passwordHash: "fixture", role: "member" });
   const host = insertHost("a", "host-a", { name: "A", kind: "local" });
   const otherHost = insertHost("b", "host-b", { name: "B", kind: "local" });
+  const permissionHost = insertHost("a", "host-permission", { name: "P", kind: "local" });
+  registerManagedCodexInput(permissionHost, "thread-permission");
+  assert.equal(codexInputPermission(permissionHost, "thread-permission"), "unknown");
+  registerManagedCodexInput(permissionHost, "thread-permission", "workspace");
+  assert.equal(codexInputPermission(permissionHost, "thread-permission"), "workspace");
+  assert.equal(setCodexInputPermission(permissionHost, "thread-permission", "readonly"), true);
+  assert.equal(codexInputPermission(permissionHost, "thread-permission"), "readonly");
   const thread = "thread-a";
   registerManagedCodexInput(host, thread, "workspace");
   assert.equal(codexInputPermission(host, thread), "workspace");

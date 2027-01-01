@@ -29,7 +29,11 @@ import {
   type ForkTargetInput,
 } from "../conversationForks.js";
 import { connectionFor } from "../hub.js";
-import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
+import {
+  codexInputPermission,
+  registerManagedCodexInput,
+  withCodexInput,
+} from "../codexInput.js";
 import {
   CodexCommandRunnerUnavailableError,
   preflightCodexCommandRunner,
@@ -274,7 +278,11 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const thread = result.thread as Record<string, unknown> | undefined;
       targetNativeId = String(thread?.id ?? "");
       if (!targetNativeId) throw new Error("Codex did not return the forked thread ID");
-      registerManagedCodexInput(targetHost, targetNativeId);
+      registerManagedCodexInput(
+        targetHost,
+        targetNativeId,
+        codexInputPermission(sourceHost, source.nativeId) ?? undefined,
+      );
       const mapped = mapThread(thread);
       session = {
         ...mapped,

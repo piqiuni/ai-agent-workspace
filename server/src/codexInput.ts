@@ -4,7 +4,12 @@ import { RpcError } from "./rpc/transport.js";
 
 type Channel = "structured" | "pty";
 type State = "ready" | "reserved" | "dispatching" | "switching" | "outcome_unknown";
-export type CodexInputPermission = "default" | "readonly" | "workspace" | "full";
+export type CodexInputPermission =
+  | "unknown"
+  | "default"
+  | "readonly"
+  | "workspace"
+  | "full";
 type Row = {
   channel: Channel;
   state: State;
@@ -36,6 +41,10 @@ const lookup = db.prepare(`
 const register = db.prepare(`
   INSERT OR IGNORE INTO codex_input_ownership (user_id, host_id, thread_id, permission_mode)
   SELECT user_id, id, ?, ? FROM hosts WHERE user_id = ? AND id = ?
+`);
+const updatePermission = db.prepare(`
+  UPDATE codex_input_ownership SET permission_mode = ?
+  WHERE user_id = ? AND host_id = ? AND thread_id = ?
 `);
 const reserve = db.prepare(`
   UPDATE codex_input_ownership SET state = 'reserved', operation_id = ?
@@ -115,9 +124,21 @@ recoverAbandonedCodexInputOperations();
 export function registerManagedCodexInput(
   host: Host,
   threadId: string,
-  permission: CodexInputPermission = "default",
+  permission?: CodexInputPermission,
 ): void {
-  register.run(threadId, permission, host.userId, host.id);
+  register.run(threadId, permission ?? "unknown", host.userId, host.id);
+  if (permission && permission !== "unknown") {
+    updatePermission.run(permission, host.userId, host.id, threadId);
+  }
+}
+
+export function setCodexInputPermission(
+  host: Host,
+  threadId: string,
+  permission: CodexInputPermission,
+): boolean {
+  if (permission === "unknown") return false;
+  return Number(updatePermission.run(permission, host.userId, host.id, threadId).changes) > 0;
 }
 
 export function codexInputPermission(
