@@ -250,6 +250,21 @@ test("Gateway environment drops inherited hub settings before isolation", () => 
       "CODEX_HUB_WEB",
     ],
   );
+
+  const unrelatedLaunch = gatewayEnvironment(
+    { PATH: "C:\\tools", CODEX_HUB_WEB: "C:\\real-user-web" },
+    {
+      gatewayDir: "C:\\temp\\gateway",
+      dataDir: "C:\\temp\\hub-data",
+      port: 19_001,
+      codexHome: "C:\\temp\\local-codex-home",
+      webDir: null,
+      secret: "ephemeral-fixture-secret",
+    },
+  );
+  assert.equal("CODEX_HUB_WEB" in unrelatedLaunch, false);
+  assert.equal(unrelatedLaunch.CODEX_HOME, "C:\\temp\\local-codex-home");
+  assert.equal(unrelatedLaunch.CODEX_HUB_SECRET, "ephemeral-fixture-secret");
 });
 
 test("package metadata fails closed when the filename has no version", async (t) => {
