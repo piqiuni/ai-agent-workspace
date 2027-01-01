@@ -139,7 +139,7 @@ test("SSH runner refuses default user state and builds isolated args", async () 
     assert.ok(argv.includes("-i") && argv.includes(keyPath));
     assert.ok(argv.includes("--"));
     assert.ok(argv.includes("aiaw-test@127.0.0.1"));
-    assert.deepEqual(argv.slice(-2), ["python3", "/tmp/remote_hmr_fixture.py"]);
+    assert.equal(argv.at(-1), "'python3' '/tmp/remote_hmr_fixture.py'");
     assert.ok(!argv.some((value) => String(value).includes(".codex")));
   } finally {
     await rm(base, { recursive: true, force: true });

@@ -45,6 +45,10 @@ export function posixQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
+function remoteCommand(argv) {
+  return argv.map((entry) => posixQuote(entry)).join(" ");
+}
+
 function tail(text, limit = MAX_OUTPUT_BYTES) {
   const value = String(text ?? "");
   return value.length > limit ? value.slice(-limit) : value;
@@ -260,17 +264,17 @@ export function createSshRunner({
     posixPaths: true,
     target,
     argv(argv) {
-      return ["ssh", ...options, "--", target, ...argv];
+      return ["ssh", ...options, "--", target, remoteCommand(argv)];
     },
     run(argv, runOptions = {}) {
-      const sshArgs = [...options, "--", target, ...argv];
+      const sshArgs = ["ssh", ...options, "--", target, remoteCommand(argv)];
       if (process.platform === "win32") {
-        return normalize(spawnSyncCaptured("ssh", sshArgs, {
+        return normalize(spawnSyncCaptured(sshArgs[0], sshArgs.slice(1), {
           timeoutMs: runOptions.timeoutMs ?? 15_000,
           maxBuffer: MAX_FILE_BYTES,
         }));
       }
-      return normalize(spawnSync("ssh", sshArgs, {
+      return normalize(spawnSync(sshArgs[0], sshArgs.slice(1), {
         encoding: "utf8",
         windowsHide: true,
         timeout: runOptions.timeoutMs ?? 15_000,
@@ -278,7 +282,7 @@ export function createSshRunner({
       }));
     },
     spawn(argv, spawnOptions = {}) {
-      return spawn("ssh", [...options, "--", target, ...argv], {
+      return spawn("ssh", [...options, "--", target, remoteCommand(argv)], {
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
         ...spawnOptions,
