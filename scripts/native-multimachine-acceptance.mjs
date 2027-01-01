@@ -274,6 +274,7 @@ export async function runNativeMultimachineAcceptance(options, {
       explicitWebOverride: false,
       staticUi: gateway.staticUi,
       setupRequired: gateway.auth?.setupRequired === true,
+      authMode: gateway.auth?.authMode ?? "session",
       processId: gateway.process?.id ?? null,
     };
 
@@ -324,6 +325,7 @@ export async function runNativeMultimachineAcceptance(options, {
     }));
     report.ui = {
       ok: ui.ok,
+      authMode: ui.authMode ?? null,
       messageId: ui.messageId,
       finalTextBytes: ui.finalTextBytes,
       receipt: ui.receipt,

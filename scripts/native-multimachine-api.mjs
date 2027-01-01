@@ -122,6 +122,10 @@ export function createAcceptanceApiClient(
         status: setup.status,
       });
     }
+    const localOwnerMode = setup.body?.localOwnerMode === true;
+    if (localOwnerMode) {
+      return { setupRequired: false, authMode: "local-owner" };
+    }
     const required = setup.body?.required === true;
     if (required) {
       await requireStatus(
@@ -137,7 +141,7 @@ export function createAcceptanceApiClient(
       [200],
       "gateway-auth",
     );
-    return { setupRequired: required };
+    return { setupRequired: required, authMode: "session" };
   }
 
   async function streamSse(route, { predicate, timeoutMs = defaultTimeoutMs, headers = {} }) {

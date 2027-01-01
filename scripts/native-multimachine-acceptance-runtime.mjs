@@ -217,7 +217,12 @@ export function createDefaultAcceptanceRuntime({ env = process.env, deps = {} } 
         process: gateway.runtime,
         staticUi,
         client,
-        auth: { username, password, setupRequired: auth.setupRequired },
+        auth: {
+          username,
+          password,
+          setupRequired: auth.setupRequired,
+          authMode: auth.authMode,
+        },
         stop: async () => stopPackagedGateway(gateway.child),
       };
     },

@@ -17,6 +17,7 @@ import {
 } from "./native-multimachine-acceptance.mjs";
 import {
   AcceptanceApiError,
+  createAcceptanceApiClient,
   validateMessageResponse,
   validateProjectionResponse,
   validateTrustedTps,
@@ -400,6 +401,48 @@ test("raw SSH tunnel arguments are pinned and distinguish direct from ProxyJump"
   assert.ok(chained.includes("-J"));
   assert.ok(chained.includes("aiaw-test@primary.example:2222"));
   assert.ok(chained.includes(chain.sshKeyPath));
+});
+
+test("acceptance API skips local-owner login while preserving session setup", async () => {
+  const calls = [];
+  const localOwner = createAcceptanceApiClient("http://acceptance.test", {
+    fetcher: async (url, init) => {
+      calls.push(`${init.method ?? "GET"} ${new URL(url).pathname}`);
+      return new Response(JSON.stringify({ required: false, localOwnerMode: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  assert.deepEqual(
+    await localOwner.setupAndLogin({ username: "local-owner", password: "fixture-password" }),
+    { setupRequired: false, authMode: "local-owner" },
+  );
+  assert.deepEqual(calls, ["GET /api/auth/setup-status"]);
+
+  calls.length = 0;
+  const session = createAcceptanceApiClient("http://acceptance.test", {
+    fetcher: async (url, init) => {
+      const pathname = new URL(url).pathname;
+      calls.push(`${init.method ?? "GET"} ${pathname}`);
+      const body = pathname === "/api/auth/setup-status"
+        ? { required: true, localOwnerMode: false }
+        : { ok: true };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  assert.deepEqual(
+    await session.setupAndLogin({ username: "acceptance", password: "fixture-password" }),
+    { setupRequired: true, authMode: "session" },
+  );
+  assert.deepEqual(calls, [
+    "GET /api/auth/setup-status",
+    "POST /api/auth/setup",
+    "POST /api/auth/login",
+  ]);
 });
 
 test("API validators require receipt separation, ordered projections, final text, and all TPS inputs", () => {

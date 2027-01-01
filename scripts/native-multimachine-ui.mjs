@@ -51,7 +51,8 @@ export async function runAcceptanceUi({
   timeoutMs = 60_000,
   deps = {},
 }) {
-  if (!auth?.username || !auth?.password) {
+  const authMode = auth?.authMode ?? "session";
+  if (authMode === "session" && (!auth?.username || !auth?.password)) {
     throw new AcceptanceApiError("Gateway browser login material is unavailable", {
       stage: "ui",
       code: "auth_material_missing",
@@ -76,16 +77,18 @@ export async function runAcceptanceUi({
         /* localStorage can be unavailable in a transient document */
       }
     });
-    const login = await context.request.post(`${baseUrl}/api/auth/login`, {
-      data: { username: auth.username, password: auth.password },
-      timeout: 15_000,
-    });
-    if (!login.ok()) {
-      throw new AcceptanceApiError(`browser login failed: HTTP ${login.status()}`, {
-        stage: "ui",
-        code: "ui_login_failed",
-        status: login.status(),
+    if (authMode === "session") {
+      const login = await context.request.post(`${baseUrl}/api/auth/login`, {
+        data: { username: auth.username, password: auth.password },
+        timeout: 15_000,
       });
+      if (!login.ok()) {
+        throw new AcceptanceApiError(`browser login failed: HTTP ${login.status()}`, {
+          stage: "ui",
+          code: "ui_login_failed",
+          status: login.status(),
+        });
+      }
     }
     page = await context.newPage();
     page.setDefaultTimeout(15_000);
@@ -210,6 +213,7 @@ export async function runAcceptanceUi({
     return {
       ok: labelsPresent && consoleErrors.length === 0 && pageErrors.length === 0
         && failedRequests.length === 0,
+      authMode,
       messageId,
       finalText: dialogFinalText,
       finalTextBytes: Buffer.byteLength(dialogFinalText, "utf8"),
