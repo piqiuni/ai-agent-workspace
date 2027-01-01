@@ -1108,7 +1108,8 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid` | `turns`, `itemsView`, `fresh=1` | `{ session, turns: [Turn], nextCursor }` |
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
-| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
+| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | legacy plus `event: snapshot / turn / item / status / usage / session_event / request-state / request / request-invalidated / error`, each progress event carrying `projection` |
+| GET | `/api/hosts/:id/sessions/:sid/projection` | `cursor?` | `{ snapshot, events, nextCursor, cursorReset }` from the same ordered projection as SSE |
 | GET | `/api/hosts/:id/codex/observer` | optional `threadId` | SSE `observer-descriptor` / `codex-observed`; read-only, no replay |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |

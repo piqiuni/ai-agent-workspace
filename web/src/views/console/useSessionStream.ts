@@ -53,6 +53,9 @@ import type {
   ClaudeSetupState,
   ClaudeTranscriptDetail,
 } from '../../lib/claudeTerminalReadiness';
+import {
+  SessionProjectionStreamGuard,
+} from '../../lib/sessionProjection';
 import { useT } from '../../i18n/store';
 import { createSessionHistory } from './sessionHistory';
 import {
@@ -301,6 +304,7 @@ export function useSessionStream({
     const itemBatcher = createItemBatcher<Item>((turnId, item) =>
       store.upsertItem(turnId, item),
     );
+    const projectionGuard = new SessionProjectionStreamGuard({ hostId, sessionId });
 
     const streamCallbacks: StreamCallbacks = {
       onPhase: (phase, attempt, detail) => {
@@ -325,6 +329,17 @@ export function useSessionStream({
       },
       onEvent: (event, data) => {
         if (!active) return;
+        const projection = projectionGuard.onEvent(event, data);
+        const projectionEnvelope = projection.envelope;
+        if (!projection.accept) {
+          if (projection.resync) handle?.retry({ resetCursor: true });
+          return;
+        }
+        if (projection.status) {
+          setSession((current) =>
+            current?.id === sessionId ? { ...current, status: projection.status! } : current,
+          );
+        }
         if (event === 'meta') {
           const record = asRecord(data);
           const sessionRecord = record ? asRecord(record.session) : null;
@@ -440,10 +455,14 @@ export function useSessionStream({
           if (turnStatus && !isRunningStatus(turnStatus)) {
             // Terminal turn: clear the running clock + send indicator even if
             // the trailing `status` event never arrives (cancel / drop).
-            setRunningStarts((current) =>
-              current.get(key) == null ? current : new Map(current).set(key, null),
-            );
-            dispatchSendActivity(false, hostId, sessionId);
+            const terminalAllowed =
+              !projectionEnvelope || !turnId || projectionGuard.canShowIdle(turnId);
+            if (terminalAllowed) {
+              setRunningStarts((current) =>
+                current.get(key) == null ? current : new Map(current).set(key, null),
+              );
+              dispatchSendActivity(false, hostId, sessionId);
+            }
           }
           if (indexedBaseline && turnStatus) {
             const activityAt =
@@ -493,6 +512,13 @@ export function useSessionStream({
         if (event === 'status') {
           const status = readStatusEvent(data);
           if (!status) return;
+          if (
+            status.status === 'idle'
+            && projectionEnvelope
+            && !projectionGuard.canShowIdle(projectionEnvelope.turnId)
+          ) {
+            return;
+          }
           setSession((current) =>
             current?.id === sessionId
               ? normalizeSessionOwnership({
@@ -520,6 +546,23 @@ export function useSessionStream({
                     null,
                 ),
             );
+          }
+          return;
+        }
+        if (event === 'session_event') {
+          const phase = projectionEnvelope?.phase;
+          const status = projection.status;
+          if (status) {
+            setSession((current) =>
+              current?.id === sessionId ? { ...current, status } : current,
+            );
+            patchSessionStatus(hostId, sessionId, status);
+            if (status !== 'running') {
+              markUsageDirty();
+            }
+          }
+          if (phase === 'idle' || phase === 'failed' || phase === 'canceled') {
+            dispatchSendActivity(false, hostId, sessionId);
           }
           return;
         }

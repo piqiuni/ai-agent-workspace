@@ -7,6 +7,7 @@ import {
   type SessionSummary,
 } from '../../lib/api';
 import { Markdown } from '../../lib/markdown';
+import { SessionProjectionStreamGuard } from '../../lib/sessionProjection';
 import { resolveAgyConversationId } from '../../lib/sessionStream';
 import { connectAgyStream, connectSessionStream, type StreamHandle } from '../../lib/sse';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
@@ -126,6 +127,7 @@ export function QuickWindowTranscript({
     let streamed = false;
     let handle: StreamHandle | null = null;
     let fallbackTimer: number | null = null;
+    const projectionGuard = new SessionProjectionStreamGuard({ hostId: sessionHostId, sessionId });
     setLoadingTranscript(true);
 
     const clearFallback = () => {
@@ -147,6 +149,12 @@ export function QuickWindowTranscript({
       },
       onEvent: (eventName: string, data: unknown) => {
         if (!active) return;
+        const projection = projectionGuard.onEvent(eventName, data);
+        if (!projection.accept) {
+          if (projection.resync) handle?.retry({ resetCursor: true });
+          return;
+        }
+        if (projection.status) setStreamingStatus(projection.status);
         if (eventName === 'snapshot') {
           const snapshot = readSnapshot(data);
           if (snapshot) {
@@ -176,7 +184,16 @@ export function QuickWindowTranscript({
         }
         if (eventName === 'status') {
           const nextStatus = readStatusEvent(data);
-          if (nextStatus) setStreamingStatus(nextStatus.status);
+          if (
+            nextStatus
+            && !(
+              nextStatus.status === 'idle'
+              && projection.envelope
+              && !projectionGuard.canShowIdle(projection.envelope.turnId)
+            )
+          ) {
+            setStreamingStatus(nextStatus.status);
+          }
         }
       },
     };

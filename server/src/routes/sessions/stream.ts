@@ -4,7 +4,6 @@ import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
 import { cachedSummary, invalidateSessionCache, mapItem, mapThread, readSession, type SessionSummary } from "../../sessions.js";
 import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
-import { BoundedCache } from "../../boundedCache.js";
 import { getSessionSpeed, recordSpeedEvent } from "../../usage/speedTracker.js";
 import { getConversationState, type HostRow } from "../../db.js";
 import { conversationIdentityKey } from "../../contracts.js";
@@ -36,34 +35,12 @@ import {
 import { startRemoteAgySseStream } from "../remoteAgySse.js";
 import { trackSseStream } from "../../runtimeMetrics.js";
 import { hostOr404 } from "./shared.js";
+import { legacyStreamBuffer } from "../../sessionProjection/legacyStreamBuffer.js";
+import { SessionStreamProjectionBridge } from "../../sessionProjection/legacyBridge.js";
+import { sessionProjectorFor } from "../../sessionProjection/registry.js";
+import { codexProjectionStreamInput } from "../../sessionProjection/codexStreamInput.js";
 
 export const sessionStreamRouter = express.Router();
-
-interface StreamBuffer {
-  nextId: number;
-  events: Array<{ id: number; raw: string }>;
-  bytes: number;
-}
-
-const STREAM_BUFFER_LIMITS = {
-  entries: 64,
-  bytes: 4 * 1024 * 1024,
-  events: 200,
-};
-
-const streamBuffers = new BoundedCache<string, StreamBuffer>({
-  maxEntries: STREAM_BUFFER_LIMITS.entries,
-  maxBytes: STREAM_BUFFER_LIMITS.bytes,
-  sizeOf: (buffer) => buffer.bytes + 256,
-});
-
-function streamBuffer(key: string): StreamBuffer {
-  const existing = streamBuffers.get(key);
-  if (existing) return existing;
-  const created: StreamBuffer = { nextId: 0, events: [], bytes: 0 };
-  streamBuffers.set(key, created);
-  return created;
-}
 
 export type EnrichedCodexStreamSession = SessionSummary & {
   customTitle?: string | null;
@@ -228,7 +205,10 @@ export function computeStreamPollDelayMs(input: {
   unchangedTicks: number;
   lastSnapshotElapsedMs: number;
 }): number {
-  const active = input.status === "running" || input.externalBusy;
+  const active =
+    input.status === "running"
+    || input.status === "waiting"
+    || input.externalBusy;
   const baseDelay = active
     ? 2_500
     : Math.min(60_000, 8_000 * 2 ** Math.min(Math.max(0, input.unchangedTicks), 3));
@@ -426,6 +406,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   }
 
   const connection = connectionFor(user.id, context.host);
+  const projector = sessionProjectorFor({
+    userId: user.id,
+    host: context.host,
+    providerId: "codex",
+    sessionId: threadId,
+    connectionEpoch: connection.connectionEpoch,
+  });
+  const projectionBridge = new SessionStreamProjectionBridge(
+    projector,
+    connection.connectionEpoch ?? projector.currentEpoch,
+  );
 
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -434,7 +425,8 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   });
 
   const bufferKey = `${user.id}:${hostId}:${threadId}`;
-  const buffer = streamBuffer(bufferKey);
+  const buffer = legacyStreamBuffer(bufferKey);
+  buffer.selectEpoch(projector.currentEpoch);
   const lastEventId = Number(req.headers["last-event-id"] ?? 0);
   if (Number.isFinite(lastEventId) && lastEventId > 0) {
     for (const entry of buffer.events) {
@@ -443,18 +435,18 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   }
   let closed = false;
   let timer: NodeJS.Timeout | null = null;
+  const sendRaw = (event: string, data: unknown): void => {
+    if (closed) return;
+    buffer.selectEpoch(projector.currentEpoch);
+    const entry = buffer.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(entry.raw);
+  };
   const send = (event: string, data: unknown): void => {
     if (closed) return;
-    buffer.nextId += 1;
-    const raw = `id: ${buffer.nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    buffer.events.push({ id: buffer.nextId, raw });
-    buffer.bytes += raw.length;
-    while (buffer.events.length > STREAM_BUFFER_LIMITS.events) {
-      const removed = buffer.events.shift();
-      if (removed) buffer.bytes = Math.max(0, buffer.bytes - removed.raw.length);
+    projectionBridge.syncEpoch(connection.connectionEpoch);
+    for (const projected of projectionBridge.project(event, data)) {
+      sendRaw(projected.event, projected.data);
     }
-    streamBuffers.touch(bufferKey);
-    res.write(raw);
   };
 
   const rawCachedMeta = cachedSummary(hostId, threadId);
@@ -465,7 +457,14 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   // Approvals are live handles, not transcript history. Rebuild them from
   // current state on each SSE attachment instead of replaying old handles.
   const sendRequestState = (event: string, data: unknown): void => {
-    if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (closed) return;
+    projectionBridge.syncEpoch(connection.connectionEpoch);
+    buffer.selectEpoch(projector.currentEpoch);
+    for (const projected of projectionBridge.project(event, data)) {
+      res.write(
+        `event: ${projected.event}\ndata: ${JSON.stringify(projected.data)}\n\n`,
+      );
+    }
   };
   const handleHostEvent = (event: HostEvent): void => {
     if (!("method" in event)) return;
@@ -501,19 +500,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       sendRequestState("request-invalidated", { id: params.requestId });
       return;
     }
-    if (method.startsWith("item/")) {
-      const item = params.item as Record<string, unknown> | undefined;
-      if (item && typeof item === "object") {
-        if (isHarnessContextItem(item)) return;
-        send("item", {
-          turnId: String(params.turnId ?? ""),
-          item: mapItem(item, hostId, metaSession?.cwd ?? null),
-        });
-        return;
-      }
+    const streamInput = codexProjectionStreamInput(method, params);
+    if (streamInput?.event === "item") {
+      if (isHarnessContextItem(streamInput.data.item)) return;
+      send("item", {
+        ...streamInput.data,
+        item: mapItem(streamInput.data.item, hostId, metaSession?.cwd ?? null),
+      });
+      return;
     }
-    if (method.startsWith("turn/")) {
-      const started = method === "turn/started";
+    if (streamInput?.event === "turn") {
+      const { started, ...turnInput } = streamInput.data;
       recordSpeedEvent({
         userId: user.id,
         hostId,
@@ -524,7 +521,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
         active: started,
         ...(started ? { lifecycle: true, activeReason: "thinking" as const } : {}),
       });
-      send("turn", { turnId: String(params.turnId ?? ""), status: method.slice(5) });
+      send("turn", turnInput);
       return;
     }
     send("notification", { method, params });
@@ -777,7 +774,11 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   const schedule = (): void => {
     if (timer) { clearTimeout(timer); timer = null; }
     const delay = computeStreamPollDelayMs({
-      status: lastStatus,
+      status:
+        projector.currentPhase === "executing"
+        || projector.currentPhase === "finalizing"
+          ? "running"
+          : lastStatus,
       externalBusy: lastExternalBusy,
       unchangedTicks,
       lastSnapshotElapsedMs,

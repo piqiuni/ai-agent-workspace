@@ -4,6 +4,7 @@ import { sessionListRouter, invalidateSessionListCache } from "./sessions/list.j
 import { sessionStateRouter } from "./sessions/state.js";
 import { sessionStreamRouter } from "./sessions/stream.js";
 import { hasClaudeSessionInputHandler, sessionInputRouter } from "./sessions/input.js";
+import { sessionProjectionRouter } from "../sessionProjection/router.js";
 
 export const sessionsRouter = express.Router();
 
@@ -49,6 +50,7 @@ sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Respon
 sessionsRouter.use(sessionListRouter);
 sessionsRouter.use(sessionStateRouter);
 sessionsRouter.use(sessionStreamRouter);
+sessionsRouter.use(sessionProjectionRouter);
 sessionsRouter.use(sessionInputRouter);
 
 export { invalidateSessionListCache };

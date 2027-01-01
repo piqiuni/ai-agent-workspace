@@ -251,4 +251,5 @@ test("#674 computeStreamPollDelayMs backs off 8s->16s->32s->60s when idle and re
   assert.equal(computeStreamPollDelayMs({ status: "idle", externalBusy: false, unchangedTicks: 3, lastSnapshotElapsedMs: 120 }), 60_000);
   assert.equal(computeStreamPollDelayMs({ status: "idle", externalBusy: false, unchangedTicks: 9, lastSnapshotElapsedMs: 120 }), 60_000);
   assert.equal(computeStreamPollDelayMs({ status: "running", externalBusy: false, unchangedTicks: 9, lastSnapshotElapsedMs: 120 }), 2_500);
+  assert.equal(computeStreamPollDelayMs({ status: "waiting", externalBusy: false, unchangedTicks: 9, lastSnapshotElapsedMs: 120 }), 2_500);
 });
