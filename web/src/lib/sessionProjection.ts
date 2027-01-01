@@ -9,6 +9,14 @@ export type SessionProjectionPhase =
   | 'failed'
   | 'canceled';
 
+export interface SessionProjectionUsageInputs {
+  outputTokens: number | null;
+  totalTokens: number | null;
+  lastDurationMs: number | null;
+  model: string | null;
+  sampledAt: number | null;
+}
+
 export interface SessionProjectionEnvelope {
   schemaVersion: typeof SESSION_PROJECTION_EVENT_SCHEMA;
   eventId: string;
@@ -29,6 +37,7 @@ export interface SessionProjectionEnvelope {
   terminalEvidence: string;
   itemId: string | null;
   itemType: string | null;
+  usageInputs?: SessionProjectionUsageInputs | null;
   finalOutputTokens?: number | null;
 }
 
@@ -161,6 +170,7 @@ export class SessionProjectionClient {
   private phase: SessionProjectionPhase = 'unknown';
   private activeTurnId: string | null = null;
   private readonly retiredEpochs = new Set<string>();
+  private readonly retiredGenerations = new Set<string>();
 
   constructor(identity: SessionProjectionClientIdentity = {}) {
     this.expectedUserId = identity.userId ?? null;
@@ -217,6 +227,29 @@ export class SessionProjectionClient {
         duplicate: false,
         resync: expectedMatches && identityMatches,
       };
+    }
+    if (this.retiredGenerations.has(envelope.agentGeneration)) {
+      return { accept: false, duplicate: true, resync: false };
+    }
+    if (this.generation && this.generation !== envelope.agentGeneration) {
+      this.retiredGenerations.add(this.generation);
+      if (this.retiredGenerations.size > 16) {
+        const oldest = this.retiredGenerations.values().next().value as string | undefined;
+        if (oldest) this.retiredGenerations.delete(oldest);
+      }
+      this.retiredEpochs.clear();
+      this.epoch = envelope.connectionEpoch;
+      this.epochOrdinal = metadataOrdinal;
+      this.generation = envelope.agentGeneration;
+      this.hostId = envelope.hostId;
+      this.sessionId = envelope.sessionId;
+      this.lastSequence = envelope.sequence;
+      this.watermark = metadata.watermark;
+      this.settledTurns = new Set(metadata.settledTurnIds);
+      this.finalTurns = new Set(metadata.finalAssistantTurnIds);
+      this.phase = metadata.phase;
+      this.activeTurnId = metadata.activeTurnId;
+      return { accept: true, duplicate: false, resync: false };
     }
     if (this.retiredEpochs.has(envelope.connectionEpoch)) {
       return { accept: false, duplicate: true, resync: false };
@@ -360,6 +393,7 @@ export interface ProjectionStreamResult {
   accept: boolean;
   resync: boolean;
   envelope: SessionProjectionEnvelope | null;
+  envelopes: SessionProjectionEnvelope[];
   status: 'idle' | 'running' | 'waiting' | 'error' | null;
 }
 
@@ -378,7 +412,7 @@ export class SessionProjectionStreamGuard {
         ? payload.projectionEvents
         : [];
       if (projectionEvents.length > 0) {
-        let accepted: SessionProjectionEnvelope | null = null;
+        const accepted: SessionProjectionEnvelope[] = [];
         for (const raw of projectionEvents) {
           const envelope = readSessionProjectionEnvelope(raw);
           if (!envelope) continue;
@@ -388,19 +422,22 @@ export class SessionProjectionStreamGuard {
               accept: false,
               resync: decision.resync,
               envelope,
+              envelopes: [],
               status: null,
             };
           }
-          accepted = envelope;
+          accepted.push(envelope);
         }
-        if (accepted) {
+        if (accepted.length > 0) {
+          const last = accepted.at(-1)!;
           return {
             accept: true,
             resync: false,
-            envelope: accepted,
+            envelope: last,
+            envelopes: accepted,
             status: projectionUiStatus(
-              accepted.phase,
-              this.client.canShowIdle(accepted.turnId),
+              last.phase,
+              this.client.canShowIdle(last.turnId),
             ),
           };
         }
@@ -408,7 +445,13 @@ export class SessionProjectionStreamGuard {
     }
     const envelope = readSessionProjectionEnvelope(value);
     if (!envelope) {
-      return { accept: true, resync: false, envelope: null, status: null };
+      return {
+        accept: true,
+        resync: false,
+        envelope: null,
+        envelopes: [],
+        status: null,
+      };
     }
     const metadata = event === 'snapshot' ? readSessionProjectionMetadata(value) : null;
     const decision =
@@ -420,6 +463,7 @@ export class SessionProjectionStreamGuard {
         accept: false,
         resync: decision.resync,
         envelope,
+        envelopes: [],
         status: null,
       };
     }
@@ -427,6 +471,7 @@ export class SessionProjectionStreamGuard {
       accept: true,
       resync: false,
       envelope,
+      envelopes: [envelope],
       status: projectionUiStatus(
         envelope.phase,
         this.client.canShowIdle(envelope.turnId),

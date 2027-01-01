@@ -37,6 +37,7 @@ import {
   mergeTurn,
   mergeUsage,
   normalizeTurn,
+  notifySessionProjectorRecord,
   toolish,
   type InternalTurn,
   type SessionProjectorIdentity,
@@ -67,17 +68,14 @@ export class OrderedSessionProjector {
   private waitingTools = false;
   private hasOlder = false;
 
-  constructor(identity: SessionProjectorIdentity) {
+  constructor(identity: SessionProjectorIdentity, private readonly onRecord?: (record: SessionProjectionEventRecord) => void) {
     this.identity = {
       ...identity,
       providerInstanceId: identity.providerInstanceId || "default",
     };
     this.connectionEpoch = this.identity.connectionEpoch;
-    this.connectionEpochOrdinal =
-      Number.isSafeInteger(identity.connectionEpochOrdinal)
-      && (identity.connectionEpochOrdinal ?? 0) > 0
-        ? identity.connectionEpochOrdinal!
-        : 1;
+    this.connectionEpochOrdinal = Number.isSafeInteger(identity.connectionEpochOrdinal)
+      && (identity.connectionEpochOrdinal ?? 0) > 0 ? identity.connectionEpochOrdinal! : 1;
   }
 
   get currentEpoch(): string {
@@ -182,6 +180,7 @@ export class OrderedSessionProjector {
       this.events.shift();
       this.eventByteTotal -= this.eventByteSizes.shift() ?? 0;
     }
+    notifySessionProjectorRecord(this.onRecord, event);
     return event;
   }
 

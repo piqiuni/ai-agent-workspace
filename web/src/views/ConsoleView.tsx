@@ -206,12 +206,13 @@ export function ConsoleView({
   );
 
   const sessionStream = useSessionStream({
+    userId: user.id,
     store, streamRef, tabSessionsByHost, selectedHostId, selectedClaude, streamRetryKey,
     markReadSession, markIndexedSessionRead, patchSessionSummary, patchSessionStatus,
     patchSessionSwarmSummary, setSession, setRunningStarts, setError,
   });
   const {
-    structure, approvals, acpUsage, acpConfigOptions, swarmEvent, swarmSnapshot, sessionLoading,
+    structure, approvals, acpUsage, trustedTps, acpConfigOptions, swarmEvent, swarmSnapshot, sessionLoading,
     hasServerOlder, loadingOlderHistory, loadFullHistory, claudeCapability, claudeDetail, claudeSetup,
     removeApproval, reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
@@ -610,6 +611,7 @@ export function ConsoleView({
     swarmEvent: inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent,
     hostSessions: inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : [],
     liveUsage: inspectorFollowsSecondary ? secondarySplit.acpUsage : acpUsage,
+    trustedTps: inspectorFollowsSecondary ? secondarySplit.trustedTps : trustedTps,
     terminalHandoff, onHandoffPasted: () => setTerminalHandoff(null),
   };
 

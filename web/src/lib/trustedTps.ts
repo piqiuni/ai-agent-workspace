@@ -1,4 +1,5 @@
 import type {
+  UsageSpeedSnapshot,
   UsageTpsMetric,
   UsageTpsMetricSource,
   UsageTpsUnavailableReason,
@@ -125,4 +126,33 @@ export function aggregateTrustedTpsMetrics(
     ),
     scope,
   };
+}
+
+/**
+ * Client Display/E2E evidence is authoritative for the session inspector.
+ * Server snapshots may only supply Provider TPS, which is the one metric whose
+ * calculation stays entirely inside a Provider clock domain.
+ */
+export function mergeTrustedTpsWithServerProvider(
+  client: UsageTrustedTpsMetrics | null | undefined,
+  server: UsageTrustedTpsMetrics | null | undefined,
+): UsageTrustedTpsMetrics {
+  const fallback = unavailableTrustedTpsMetrics();
+  return {
+    provider: server?.provider ?? client?.provider ?? fallback.provider,
+    display: client?.display ?? fallback.display,
+    endToEnd: client?.endToEnd ?? fallback.endToEnd,
+    scope: client?.scope,
+  };
+}
+
+export function pickSessionTrustedTps(
+  snapshot: UsageSpeedSnapshot | null | undefined,
+  hostId: string | null | undefined,
+  sessionId: string | null | undefined,
+): UsageTrustedTpsMetrics | null {
+  if (!snapshot || !hostId || !sessionId) return null;
+  return snapshot.activeSessions.find(
+    (entry) => entry.hostId === hostId && entry.sessionId === sessionId,
+  )?.trustedTps ?? null;
 }

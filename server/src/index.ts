@@ -110,6 +110,7 @@ import { cliNativeConfigsRouter } from "./routes/cliNativeConfigs.js";
 import { secretBundlesRouter } from "./routes/secretBundles.js";
 import { pluginsRouter } from "./routes/plugins.js";
 import { usageRouter } from "./routes/usage.js";
+import { installSessionProjectionTpsBridge } from "./usage/sessionProjectionTpsBridge.js";
 import { relayQuotaRouter } from "./routes/relayQuota.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
 import { createExternalMcpRouter, createMcpTokensRouter } from "./mcpServer/router.js";
@@ -182,8 +183,8 @@ const app = express();
 app.disable("x-powered-by");
 app.use(securityHeaders);
 const PRODUCT_VERSION = productVersion();
-// A started turn from a previous Gateway process has no observable terminal
-// event. It is unknown, never a successful completion.
+const stopSessionProjectionTpsBridge = installSessionProjectionTpsBridge();
+// A started turn from a previous Gateway process has no observable terminal event.
 recoverAbandonedTurnActivity();
 recoverAbandonedDelegationRuntimeRuns();
 recoverAbandonedDelegationReviewControllers();
@@ -743,6 +744,7 @@ const shutdown = (): void => {
   closeAllProjectDocumentIndexes();
   stopMemoryReclaimLoop();
   stopRuntimeMetrics();
+  stopSessionProjectionTpsBridge();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

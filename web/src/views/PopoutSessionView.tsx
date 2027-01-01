@@ -95,6 +95,7 @@ export function PopoutSessionView({
   );
 
   const sessionStream = useSessionStream({
+    userId: user.id,
     store,
     streamRef,
     tabSessionsByHost,

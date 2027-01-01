@@ -11,6 +11,7 @@ export {
   recentSessionProjection,
   sessionProjectionResponse,
   sessionProjectorFor,
+  subscribeSessionProjectionEvents,
 } from "./registry.js";
 export {
   SessionStreamProjectionBridge,

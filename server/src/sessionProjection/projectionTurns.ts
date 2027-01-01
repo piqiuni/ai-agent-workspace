@@ -13,6 +13,7 @@ import {
   isFailedTurnStatus,
   isFinalAssistantItem,
   isRunningTurnStatus,
+  type SessionProjectionEventRecord,
 } from "./contracts.js";
 
 export interface SessionProjectorIdentity {
@@ -81,6 +82,26 @@ export function compactItems(items: TranscriptItem[]): TranscriptItem[] {
     kept[kept.length - 1] = items[lastFinalIndex]!;
   }
   return kept.map(boundedItem);
+}
+
+export function notifySessionProjectorRecord(
+  listener: ((record: SessionProjectionEventRecord) => void) | undefined,
+  record: SessionProjectionEventRecord,
+): void {
+  if (!listener) return;
+  try {
+    listener({
+      ...record,
+      envelope: {
+        ...record.envelope,
+        usageInputs: record.envelope.usageInputs
+          ? { ...record.envelope.usageInputs }
+          : null,
+      },
+    });
+  } catch {
+    /* projection observers must never alter durable in-memory ordering */
+  }
 }
 
 export function normalizeTurn(raw: TranscriptTurn): InternalTurn {

@@ -18,6 +18,7 @@ import {
   type ServiceInfo,
   type SessionStatus,
   type SessionSummary,
+  type UsageTrustedTpsMetrics,
 } from '../../lib/api';
 import {
   resolveSessionStream,
@@ -42,6 +43,7 @@ import type { WorkspaceTabsController } from './useWorkspaceTabs';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 
 export interface UseSecondarySplitSessionOptions {
+  userId?: string | null;
   secondaryTab: WorkspaceTab | null;
   hosts: Host[];
   services: ServiceInfo[];
@@ -80,6 +82,7 @@ export interface SecondarySplitSessionState {
   structure: TurnView[];
   approvals: ApprovalEvent[];
   acpUsage: AcpUsage | null;
+  trustedTps: UsageTrustedTpsMetrics | null;
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
@@ -99,6 +102,7 @@ export interface SecondarySplitSessionState {
  * secondary split pane so it never interferes with the primary pane's stream.
  */
 export function useSecondarySplitSession({
+  userId = null,
   secondaryTab,
   hosts,
   services,
@@ -159,6 +163,7 @@ export function useSecondarySplitSession({
   );
 
   const stream = useSessionStream({
+    userId,
     store,
     streamRef,
     tabSessionsByHost,
@@ -195,6 +200,7 @@ export function useSecondarySplitSession({
     structure: stream.structure,
     approvals: stream.approvals,
     acpUsage: stream.acpUsage,
+    trustedTps: stream.trustedTps,
     swarmEvent: stream.swarmEvent,
     swarmSnapshot: stream.swarmSnapshot,
     sessionLoading: stream.sessionLoading,
@@ -458,6 +464,7 @@ export function useConsoleSplitStage({
     [splitPane.secondaryTabId, tabItems],
   );
   const secondarySplit = useSecondarySplitSession({
+    userId,
     secondaryTab,
     hosts,
     services,

@@ -15,11 +15,37 @@ import {
   SESSION_PROJECTION_DETAIL_TRUST_MS,
   SESSION_PROJECTION_MAX_ENTRIES,
   type ProjectedSessionSnapshot,
+  type SessionProjectionEventRecord,
   type SessionProjectionResponse,
 } from "./contracts.js";
 import { OrderedSessionProjector } from "./projector.js";
 
 const projectors = new Map<string, OrderedSessionProjector>();
+const eventListeners = new Set<
+  (userId: string, record: SessionProjectionEventRecord) => void
+>();
+
+function notifyEventListeners(
+  userId: string,
+  record: SessionProjectionEventRecord,
+): void {
+  for (const listener of [...eventListeners]) {
+    try {
+      listener(userId, record);
+    } catch {
+      /* subscribers are observational and must not break projection writes */
+    }
+  }
+}
+
+export function subscribeSessionProjectionEvents(
+  listener: (userId: string, record: SessionProjectionEventRecord) => void,
+): () => void {
+  eventListeners.add(listener);
+  return () => {
+    eventListeners.delete(listener);
+  };
+}
 
 function key(
   userId: string,
@@ -109,7 +135,7 @@ export function sessionProjectorFor(input: {
     agentGeneration: generation,
     connectionEpoch: epoch,
     connectionEpochOrdinal: 1,
-  });
+  }, (record) => notifyEventListeners(input.userId, record));
   projectors.set(mapKey, created);
   while (projectors.size > SESSION_PROJECTION_MAX_ENTRIES) {
     const oldest = projectors.keys().next().value as string | undefined;

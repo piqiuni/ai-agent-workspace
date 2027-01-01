@@ -9,6 +9,7 @@ import {
   type MediaRef,
   type ServiceInfo,
   type SessionSummary,
+  type UsageTrustedTpsMetrics,
 } from '../../lib/api';
 import {
   extractAgyConversationId,
@@ -72,6 +73,7 @@ export interface ConsoleArtifactsProps {
   swarmEvent?: AgySwarmUpdateEvent | null;
   hostSessions?: readonly SessionSummary[];
   liveUsage?: AcpUsage | null;
+  trustedTps?: UsageTrustedTpsMetrics | null;
   terminalHandoff:
     | (TerminalDraftHandoff & { hostId: string; sessionId: string })
     | null;
@@ -120,6 +122,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     swarmEvent = null,
     hostSessions = [],
     liveUsage = null,
+    trustedTps = null,
     terminalHandoff,
     onHandoffPasted,
   } = props;
@@ -375,6 +378,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
               }
               onOpenSession={selectSession}
               liveUsage={liveUsage}
+              trustedTps={trustedTps}
               onClose={() => setArtifactOpen(false)}
             />
           )}
