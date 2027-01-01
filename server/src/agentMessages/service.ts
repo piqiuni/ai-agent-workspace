@@ -386,6 +386,7 @@ export async function submitAgentMessage(
         text,
         mode: deliveryMode,
         permission: "readonly",
+        persistPermission: false,
       },
       signal: sendSignal,
     });

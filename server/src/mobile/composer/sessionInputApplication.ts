@@ -415,6 +415,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
   const mode = String(body.mode ?? "auto");
   const effectivePermission = effectiveCodexInputPermission({
     host, threadId, requested: body.permission, runtimeDefault: runtimeDefaults?.permission,
+    persist: body.persistPermission !== false,
   });
   const clientId = newClientMessageId();
   const hasAttachments = items.some(

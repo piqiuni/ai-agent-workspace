@@ -255,8 +255,10 @@ test("queue receipt is idempotent and never claims turn completion", async () =>
         },
       };
     },
-    async sendMessage() {
+    async sendMessage(request: { body: Record<string, unknown> }) {
       sends += 1;
+      assert.equal(request.body.permission, "readonly");
+      assert.equal(request.body.persistPermission, false);
       return {
         ok: true as const,
         payload: { ok: true, mode: "queue", queued: true, turnId: "turn-active" },

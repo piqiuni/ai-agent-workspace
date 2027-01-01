@@ -16,11 +16,16 @@ export function effectiveCodexInputPermission(input: {
   host: HostRow;
   threadId: string;
   requested: unknown;
+  persist?: boolean;
   runtimeDefault?: string | null;
 }): string {
   const requested = typeof input.requested === "string" ? input.requested : null;
   const persisted = codexInputPermission(input.host, input.threadId);
-  if (requested && KNOWN_PERMISSIONS.has(requested as CodexInputPermission)) {
+  if (
+    input.persist !== false
+    && requested
+    && KNOWN_PERMISSIONS.has(requested as CodexInputPermission)
+  ) {
     setCodexInputPermission(input.host, input.threadId, requested as CodexInputPermission);
   }
   return requested
