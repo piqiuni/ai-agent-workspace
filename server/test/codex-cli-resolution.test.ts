@@ -163,7 +163,7 @@ function fakeWebSocketTransport(): never {
     setHandlers() {},
     async request<T>(method: string): Promise<T> {
       assert.equal(method, "initialize");
-      return { userAgent: "codex-cli 0.172.0" } as T;
+      return { userAgent: "codex-cli 0.172.0", codexHome: "/tmp/codex-home" } as T;
     },
     notify() {},
     respond() {},

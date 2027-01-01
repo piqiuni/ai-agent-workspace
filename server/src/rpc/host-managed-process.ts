@@ -27,6 +27,8 @@ export interface HostConnectionRuntime {
   now: () => number;
   availablePort: () => Promise<number>;
   createWebSocketTransport: (url: string, headers: Record<string, string>) => WebSocketTransport;
+  /** Test hook for deterministic provider initialization deadlines. */
+  initTimeoutMs?: number;
 }
 
 const SSH_CLEANUP_CONNECT_TIMEOUT_SECONDS = 15;

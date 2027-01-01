@@ -743,6 +743,21 @@ stable OpenSSH authentication or host-key text and returns a fixed message; raw
 stderr is never exposed or persisted. Managed-websocket SSH startup captures the
 same bounded tail from its server and tunnel processes.
 
+Non-Agent Hosts also expose `codexCompatibility`. It is the last bounded
+app-server compatibility check, not an independently probed cache:
+
+- `status: "checking"` while `initialize` is in flight;
+- `status: "compatible"` only after the response identifies Codex with one
+  unambiguous version and an absolute `codexHome`;
+- `status: "incompatible"` with a stable `errorCode`, sanitized `message`, and
+  concrete `nextAction` when initialization fails or the response is unusable.
+
+`codexCompatibility` never contains `codexHome` or raw provider stderr. A Host
+does not become `online` or report a connected Codex runtime while the report is
+checking or incompatible. `transportConnected` can remain `true` on an
+incompatible result so clients can distinguish a working SSH/WebSocket
+transport from a provider-protocol failure.
+
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
 use the Gateway process's OS metrics; SSH Hosts run a bounded read-only
 `/proc`/`df` command on the remote machine. Agent Hosts run the same bounded

@@ -18,6 +18,7 @@ const {
 } = await import("../src/db.js");
 const { HostConnection } = await import("../src/rpc/host-connection.js");
 const { closeHostConnections, connectionFor } = await import("../src/hub.js");
+const { describeHost } = await import("../src/routes/hosts.js");
 const { createCodexNativeStructuredAdapter } = await import("../src/codexNativeAdapter.js");
 const {
   checkHostCapabilityEvidence,
@@ -142,7 +143,7 @@ test("HostConnection.open() publishes real all-unknown initialize evidence witho
     kind: "ws",
     wsUrl: stub.url,
   });
-  const connection = new HostConnection(host);
+  const connection = connectionFor(userId, host);
   try {
     await connection.ensureConnected();
     await waitFor(() => stub.methods.includes("initialized"));
@@ -150,6 +151,15 @@ test("HostConnection.open() publishes real all-unknown initialize evidence witho
     assert.equal(stub.methods.includes("codex/native/capabilities"), false);
     assert.equal(stub.methods.includes("methods/list"), false);
     assert.ok(connection.connectionEpoch);
+    const described = describeHost(userId, host.id, host.config, host.updatedAt);
+    assert.equal(
+      (described.codexCompatibility as { status?: string }).status,
+      "compatible",
+    );
+    assert.equal(
+      (described.codexCompatibility as { version?: string }).version,
+      "0.172.0",
+    );
 
     const evidence = getValidHostCapabilityEvidence(userId, host.id, "codex", {
       expectedConfigVersion: host.updatedAt,

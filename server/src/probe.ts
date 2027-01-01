@@ -39,6 +39,13 @@ function messageOf(error: unknown): string {
  * refused and timeout failures stay `unreachable`/`timeout`.
  */
 export function classifyProbeFailure(error: unknown, status: string): ProbeFailure {
+  if (
+    error
+    && typeof error === "object"
+    && (error as { hostErrorKind?: unknown }).hostErrorKind === "protocol-error"
+  ) {
+    return { kind: "protocol-error", detail: "provider rejected the connection" };
+  }
   const message = messageOf(error);
   if (
     /host key verification failed|remote host identification has changed|host key for [^\r\n]+ has changed|no [a-z0-9-]+ host key is known for/i.test(

@@ -454,7 +454,7 @@ class AppServerHandler(BaseHTTPRequestHandler):
                 {
                     "id": request_id,
                     "result": {
-                        "userAgent": "fake-codex-app-server/0.1.0",
+                        "userAgent": "codex-cli 0.172.0",
                         "codexHome": str(app.codex_home),
                     },
                 },

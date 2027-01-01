@@ -201,6 +201,7 @@ export function describeHost(
       errorKind: null,
       error: null,
       serverVersion: null,
+      codexCompatibility: null,
     };
   }
   if (config.kind === "agent") {
@@ -222,6 +223,7 @@ export function describeHost(
       errorKind,
       error: redactAbsolutePaths(state.error),
       serverVersion: agentVersionFor(userId, hostId),
+      codexCompatibility: null,
     };
   }
   const connection = connectionFor(userId, { id: hostId, userId, config, createdAt: 0, updatedAt: 0 });
@@ -246,6 +248,7 @@ export function describeHost(
     errorKind: connection.state.errorKind,
     error: redactAbsolutePaths(connection.state.error),
     serverVersion: connection.state.serverVersion,
+    codexCompatibility: connection.state.providerCompatibility,
   };
 }
 

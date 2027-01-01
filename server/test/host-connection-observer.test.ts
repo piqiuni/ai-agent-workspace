@@ -28,7 +28,7 @@ async function startServer(): Promise<{
       if (message.method === "initialize" && message.id !== undefined) {
         socket.send(JSON.stringify({
           id: message.id,
-          result: { userAgent: "codex-observer-test", codexHome: "/tmp/observer-home" },
+          result: { userAgent: "codex-cli 0.172.0", codexHome: "/tmp/observer-home" },
         }));
       }
     });
