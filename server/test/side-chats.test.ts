@@ -100,6 +100,9 @@ test("Codex side chat forks with side boundary and closes its ephemeral thread",
   const connection = {
     request: async (method: string, params: Record<string, unknown>) => {
       calls.push({ method, params });
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") {
         return {
           data: [

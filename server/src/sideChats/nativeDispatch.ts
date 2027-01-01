@@ -11,6 +11,10 @@ import {
 } from "../sideChatContract.js";
 import { connectionFor } from "../hub.js";
 import { registerManagedCodexInput } from "../codexInput.js";
+import {
+  preflightCodexCommandRunner,
+  type CodexRuntimePermission,
+} from "../providers/codex/commandRunnerCapability.js";
 import { mapThread, type SessionSummary } from "../sessions.js";
 import {
   acpSessionFor,
@@ -48,6 +52,10 @@ export const SIDE_CHAT_RW_FIX_POLICY = [
 ].join("\n");
 
 const MAX_NATIVE_STATES = 128;
+
+function codexSideChatPermission(permission: SideChatPermission): CodexRuntimePermission {
+  return permission === "workspace-write" ? "workspace" : "readonly";
+}
 const MAX_NATIVE_MESSAGES = 40;
 const NATIVE_STATE_TTL_MS = 30 * 60_000;
 
@@ -362,6 +370,12 @@ export async function createCodexSideChat(
   if (turn.running && !turn.turnId) {
     throw new SideChatError("The parent Codex turn has no completed turn to fork from yet", 409, "conflict");
   }
+  await preflightCodexCommandRunner({
+    request: connection,
+    host,
+    permission: codexSideChatPermission(permission),
+    cwd: targetRoot,
+  });
   const params: Record<string, unknown> = {
     threadId: identity.nativeId, cwd: targetRoot, excludeTurns: false,
     ephemeral: storage === "ephemeral", threadSource: "tui_side_chat",
@@ -491,6 +505,16 @@ export async function sendNativeFollowUp(
   const effectivePermission = state.permission ?? permission;
   const messageId = randomUUID();
   const userMsg: SideChatStreamMessage = { id: messageId, role: "user", text, createdAt: Date.now(), status: "done" };
+  const codexConnection =
+    providerId === "codex" ? runtime.connection ?? connectionFor(userId, host) : null;
+  if (codexConnection) {
+    await preflightCodexCommandRunner({
+      request: codexConnection,
+      host,
+      permission: codexSideChatPermission(effectivePermission),
+      cwd: state.targetRoot,
+    });
+  }
   if (providerId === "claude-code") {
     const busy = isClaudeParentBusy(host, parentIdentity.nativeId, { paseoDir: runtime.paseoDir, now: runtime.now });
     if (busy.busy) return { messageId, busyFallbackReason: busy.reason ?? "parent_busy", priorMessages: [...state.messages] };
@@ -517,7 +541,7 @@ export async function sendNativeFollowUp(
   emit(state, "user_message", { message: userMsg });
   emit(state, "status", { status: "running" });
   if (providerId === "codex") {
-    const connection = runtime.connection ?? connectionFor(userId, host);
+    const connection = codexConnection!;
     if (!state.upstreamUnsub) attachCodexListener(state, connection);
     const turnRes = await connection.request<{ turn?: { id?: string } }>("turn/start", {
       threadId: childIdentity.nativeId, clientUserMessageId: randomUUID(), input: [{ type: "text", text }],

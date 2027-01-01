@@ -156,6 +156,9 @@ test("sideChat permission defaults to readonly and supports workspace-write poli
   let seenSandbox: unknown = null;
   const mockConn = {
     request: async (method: string, params?: Record<string, unknown>) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") return { data: [] };
       if (method === "thread/fork") {
         seenSandbox = params?.sandbox;

@@ -8,10 +8,8 @@ import { citationFailureResponse } from "../../mentions/injectContext.js";
 import { resolveOutboundMentionContext } from "../../mentions/injectWorkspaceMentions.js";
 import { ContextError } from "../../pm/context/types.js";
 import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
-import {
-  interruptLocalCodexEphemeralTurn,
-  sendLocalCodexEphemeralMessage,
-} from "../../providers/codex/ephemeralTurn.js";
+import { interruptLocalCodexEphemeralTurn, sendLocalCodexEphemeralMessage } from "../../providers/codex/ephemeralTurn.js";
+import { preflightCodexCommandRunner } from "../../providers/codex/commandRunnerCapability.js";
 import {
   interruptLocalAgyResume,
   sendLocalAgyResumeMessage,
@@ -52,6 +50,7 @@ import {
   failure,
   inputFailure,
   permissionPolicies,
+  codexRuntimePermissionForSessionInput,
 } from "./sessionInputErrors.js";
 import type {
   ClaudeSessionInputContext,
@@ -473,6 +472,11 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
 
   const connection = connectionFor(userId, host);
   try {
+    const permission = String(body.permission ?? runtimeDefaults?.permission ?? "default");
+    await preflightCodexCommandRunner({
+      request: connection, host, cwd: codexCwd,
+      permission: codexRuntimePermissionForSessionInput(permission),
+    });
     const result = await withCodexInput(
       host,
       threadId,
@@ -550,7 +554,6 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
         if (body.effort || runtimeDefaults?.effort) {
           turnParams.effort = String(body.effort ?? runtimeDefaults?.effort);
         }
-        const permission = String(body.permission ?? runtimeDefaults?.permission ?? "");
         if (permission === "full") {
           turnParams.approvalPolicy = "never";
           turnParams.sandboxPolicy = { type: "dangerFullAccess" };

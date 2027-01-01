@@ -13,6 +13,7 @@ process.env.CODEX_HUB_DATA = temp;
 const { db, createUser, insertHost } = await import("../src/db.js");
 const { RpcError } = await import("../src/rpc/transport.js");
 const { HostConnection } = await import("../src/rpc/host-connection.js");
+const { connectionFor, respondToRequest } = await import("../src/hub.js");
 const {
   assertStructuredApprovalOwner,
   codexInputStatus,
@@ -769,4 +770,74 @@ test("unknown input reconciliation requires exact confirmation and live idle sta
     SELECT owner_epoch FROM codex_input_ownership
     WHERE host_id = ? AND thread_id = 'thread-reconcile'
   `).get(owner.id)?.owner_epoch), 1);
+});
+
+test("generic approval responses bind the pending request's thread and reject replay", async () => {
+  createUser({
+    id: "hub-approval-owner",
+    username: "hub-approval-owner",
+    passwordHash: "fixture",
+    role: "member",
+  });
+  const host = insertHost("hub-approval-owner", "host-hub-approval", {
+    name: "Hub approval host",
+    kind: "local",
+  });
+  const connection = connectionFor("hub-approval-owner", host);
+  const pending = [{
+    id: "request-hub-approval",
+    hostId: host.id,
+    userId: "hub-approval-owner",
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-bound-to-request" },
+    at: 1,
+  }];
+  const dispatched: Array<{
+    requestId: string;
+    expectedThreadId?: string;
+  }> = [];
+  connection.listPendingRequests = () => pending.map((request) => request as never);
+  connection.respond = (requestId, _result, expectedThreadId) => {
+    dispatched.push({ requestId, expectedThreadId });
+    return expectedThreadId === "thread-bound-to-request" ? "accepted" : "stale";
+  };
+
+  assert.equal(
+    respondToRequest(
+      "hub-approval-owner",
+      host.id,
+      "request-hub-approval",
+      { decision: "accept" },
+    ),
+    "accepted",
+  );
+  assert.deepEqual(dispatched, [{
+    requestId: "request-hub-approval",
+    expectedThreadId: "thread-bound-to-request",
+  }]);
+
+  assert.equal(
+    respondToRequest(
+      "hub-approval-owner",
+      host.id,
+      "request-hub-approval",
+      { decision: "accept" },
+      "wrong-thread",
+    ),
+    "stale",
+  );
+  assert.equal(dispatched.length, 1);
+
+  pending.length = 0;
+  assert.equal(
+    respondToRequest(
+      "hub-approval-owner",
+      host.id,
+      "request-hub-approval",
+      { decision: "accept" },
+    ),
+    "stale",
+  );
+  assert.equal(dispatched.length, 1);
+  await connection.closeAsync();
 });

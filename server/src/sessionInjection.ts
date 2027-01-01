@@ -6,6 +6,10 @@ import {
   sendLocalCodexEphemeralMessage,
   type EphemeralCodexRuntime,
 } from "./providers/codex/ephemeralTurn.js";
+import {
+  CodexCommandRunnerUnavailableError,
+  preflightCodexCommandRunner,
+} from "./providers/codex/commandRunnerCapability.js";
 import { RpcError } from "./rpc/transport.js";
 import { TurnLeaseBusyError } from "./sessions/turnLease.js";
 
@@ -119,6 +123,9 @@ export async function injectSessionText(
       });
     } catch (error) {
       if (error instanceof SessionInjectionError) throw error;
+      if (error instanceof CodexCommandRunnerUnavailableError) {
+        fail(error.status, error.code, error.message);
+      }
       if (error instanceof TurnLeaseBusyError) {
         fail(409, "session_busy_external", error.message);
       }
@@ -131,6 +138,11 @@ export async function injectSessionText(
 
   const connection = runtime.connection ?? connectionFor(userId, host);
   try {
+    await preflightCodexCommandRunner({
+      request: connection,
+      host,
+      permission: "readonly",
+    });
     return await withCodexInput(host, sessionId, "structured", async (dispatch, managed) => {
       const running = await activeTurnId(connection, sessionId);
       if (running) {
@@ -175,6 +187,9 @@ export async function injectSessionText(
     });
   } catch (error) {
     if (error instanceof SessionInjectionError) throw error;
+    if (error instanceof CodexCommandRunnerUnavailableError) {
+      fail(error.status, error.code, error.message);
+    }
     if (error instanceof TurnLeaseBusyError) {
       fail(409, "session_busy_external", error.message);
     }

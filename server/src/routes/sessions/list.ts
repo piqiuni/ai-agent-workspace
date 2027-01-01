@@ -18,6 +18,10 @@ import {
   hostSupportsAcp,
 } from "../../providers/acp.js";
 import { startLocalEphemeralCodexThread } from "../../providers/codex/ephemeralTurn.js";
+import {
+  CodexCommandRunnerUnavailableError,
+  preflightCodexCommandRunner,
+} from "../../providers/codex/commandRunnerCapability.js";
 import { listSessions, mapThread } from "../../sessions.js";
 import { rememberSummary } from "../../sessions/cache.js";
 import { registerManagedCodexInput } from "../../codexInput.js";
@@ -471,6 +475,12 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       sessionId = started.sessionId;
     } else {
       const connection = connectionFor(context.userId, context.host);
+      await preflightCodexCommandRunner({
+        request: connection,
+        host: context.host,
+        permission: runtimePermission as "default" | "readonly" | "workspace" | "full",
+        cwd: workspaceCwd,
+      });
       const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
       thread = result?.thread;
       sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
@@ -501,6 +511,10 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     invalidateSessionIndexSnapshots(context.userId);
     res.status(201).json({ provider, sessionId, session });
   } catch (error) {
+    if (error instanceof CodexCommandRunnerUnavailableError) {
+      res.status(error.status).json(error.toHttpBody());
+      return;
+    }
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
   }
 });

@@ -52,6 +52,9 @@ const {
   subscribeEphemeralCodexEvents,
   waitForEphemeralCodexWorkerExit,
 } = await import("../src/providers/codex/ephemeralTurn.js");
+const { CodexCommandRunnerUnavailableError } = await import(
+  "../src/providers/codex/commandRunnerCapability.js"
+);
 const { injectSessionText, SessionInjectionError } = await import("../src/sessionInjection.js");
 const { registerClaudeSessionInputHandler } = await import("../src/routes/sessions/input.js");
 const { enrichCodexStreamSummary } = await import("../src/routes/sessions/stream.js");
@@ -179,6 +182,9 @@ function createMockAppServerChild(options: {
       else if (msg.method === "turn/start") respond({ turn: { id: `turn-${receivedRequests.length}` } });
       else if (msg.method === "turn/steer") respond({});
       else if (msg.method === "turn/interrupt") respond({});
+      else if (msg.method === "command/exec") {
+        respond({ exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" });
+      }
       else respond({});
     }
   });
@@ -349,6 +355,9 @@ test("ephemeralTurn bridges streaming events, approvals, steer, queued follow-up
           activeCtrl = createMockAppServerChild({
             onRequest: (req, respond) => {
               if (req.method === "initialize") respond({ userAgent: "codex/0.172.0" });
+              else if (req.method === "command/exec") {
+                respond({ exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" });
+              }
               else if (req.method === "thread/resume") respond({ thread: { id: threadId } });
               else if (req.method === "turn/start") {
                 turnCounter += 1;
@@ -504,6 +513,9 @@ test("ephemeralTurn interrupts active turn, exits cleanly, and refuses external 
         activeCtrl = createMockAppServerChild({
           onRequest: (req, respond, _err, ctrl) => {
             if (req.method === "initialize") respond({ userAgent: "codex/0.172.0" });
+            else if (req.method === "command/exec") {
+              respond({ exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" });
+            }
             else if (req.method === "thread/resume") respond({ thread: { id: threadId } });
             else if (req.method === "turn/start") respond({ turn: { id: "turn-int-1" } });
             else if (req.method === "turn/interrupt") {
@@ -547,6 +559,9 @@ test("startLocalEphemeralCodexThread parks a new thread and promotes it on first
         ctrl = createMockAppServerChild({
           onRequest: (req, respond) => {
             if (req.method === "initialize") respond({ userAgent: "codex/0.172.0" });
+            else if (req.method === "command/exec") {
+              respond({ exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" });
+            }
             else if (req.method === "thread/start") {
               respond({ thread: { id: "new-thread-1", cwd: tempDir, status: { type: "idle" } } });
             } else if (req.method === "turn/start") {
@@ -967,3 +982,124 @@ test(
     }
   },
 );
+
+test("a failed constrained-runner preflight blocks before resume or model dispatch", async () => {
+  const threadId = "thread-preflight-blocked";
+  let control: MockRpcChildController | null = null;
+  const runtime = {
+    codexBinOverride: "fixture-codex",
+    commandRunnerPreflightTimeoutMs: 200,
+    spawnFn: () => {
+      control = createMockAppServerChild({
+        onRequest(request, respond, respondError) {
+          if (request.method === "initialize") {
+            respond({ userAgent: "codex_cli_rs/0.172.0" });
+            return;
+          }
+          if (request.method === "command/exec") {
+            respondError(-32000, "timed out connecting runner pipe-in");
+            return;
+          }
+          respond({});
+        },
+      });
+      return control.child;
+    },
+  };
+
+  await assert.rejects(
+    sendLocalCodexEphemeralMessage({
+      userId,
+      host: localHost,
+      threadId,
+      clientId: crypto.randomUUID(),
+      items: [{ type: "text", text: "This prompt must never be dispatched" }],
+      approvalPolicy: "on-request",
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      runtime,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof CodexCommandRunnerUnavailableError);
+      assert.equal(error.code, "command_runner_unavailable");
+      assert.equal(error.reasonCode, "runner_pipe_unavailable");
+      assert.equal(error.permissionMode, "workspace");
+      return true;
+    },
+  );
+
+  assert.ok(control);
+  const requests = (control as MockRpcChildController).receivedRequests;
+  const preflight = requests.find((entry) => entry.method === "command/exec");
+  assert.deepEqual(preflight?.params, {
+    command: [
+      process.platform === "win32" ? "cmd.exe" : "/bin/sh",
+      ...(process.platform === "win32"
+        ? ["/d", "/s", "/c", "echo SOVREL_COMMAND_RUNNER_OK"]
+        : ["-c", "printf '%s' 'SOVREL_COMMAND_RUNNER_OK'"]),
+    ],
+    sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+  });
+  assert.equal(requests.some((entry) => entry.method === "thread/resume"), false);
+  assert.equal(requests.some((entry) => entry.method === "turn/start"), false);
+  assert.equal(hasActiveEphemeralCodexWorker(localHost.id, threadId), false);
+});
+
+test("a healthy sandbox preflight completes before the turn is dispatched", async () => {
+  const threadId = "thread-preflight-passed";
+  let control: MockRpcChildController | null = null;
+  const runtime = {
+    codexBinOverride: "fixture-codex",
+    commandRunnerPreflightTimeoutMs: 200,
+    spawnFn: () => {
+      const childControl = createMockAppServerChild({
+        onRequest(request, respond) {
+          if (request.method === "initialize") {
+            respond({ userAgent: "codex_cli_rs/0.172.0" });
+            return;
+          }
+          if (request.method === "command/exec") {
+            respond({ exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" });
+            return;
+          }
+          if (request.method === "thread/resume") {
+            respond({ thread: { id: threadId } });
+            return;
+          }
+          if (request.method === "turn/start") {
+            respond({ turn: { id: "turn-preflight-passed" } });
+            setTimeout(() => {
+              childControl.sendNotification("turn/completed", {
+                threadId,
+                turn: { id: "turn-preflight-passed", status: "completed" },
+              });
+            }, 10);
+            return;
+          }
+          respond({});
+        },
+      });
+      control = childControl;
+      return childControl.child;
+    },
+  };
+
+  const started = await sendLocalCodexEphemeralMessage({
+    userId,
+    host: localHost,
+    threadId,
+    clientId: crypto.randomUUID(),
+    items: [{ type: "text", text: "This prompt may be dispatched" }],
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "readOnly" },
+    runtime,
+  });
+  assert.deepEqual(started, { mode: "start", turnId: "turn-preflight-passed" });
+  await waitForEphemeralCodexWorkerExit(localHost.id, threadId);
+
+  assert.ok(control);
+  const methods = (control as MockRpcChildController).receivedRequests
+    .map((entry) => entry.method)
+    .filter((method): method is string => typeof method === "string");
+  assert.ok(methods.indexOf("command/exec") >= 0);
+  assert.ok(methods.indexOf("command/exec") < methods.indexOf("turn/start"));
+});

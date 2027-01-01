@@ -30,6 +30,10 @@ import {
 } from "../conversationForks.js";
 import { connectionFor } from "../hub.js";
 import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
+import {
+  CodexCommandRunnerUnavailableError,
+  preflightCodexCommandRunner,
+} from "../providers/codex/commandRunnerCapability.js";
 import { mapThread } from "../sessions.js";
 import { invalidateSessionListCache } from "./sessions.js";
 import { invalidateSessionIndexSnapshots } from "./conversations.js";
@@ -279,6 +283,12 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       };
     } else if (target.providerId === "codex") {
       const connection = connectionFor(user.id, targetHost);
+      await preflightCodexCommandRunner({
+        request: connection,
+        host: targetHost,
+        permission: "default",
+        cwd: targetRoot,
+      });
       const started = await connection.request<{ thread?: unknown }>(
         "thread/start",
         targetRoot ? { cwd: targetRoot } : {},
@@ -352,6 +362,13 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       targetNativeId,
       error: message.slice(0, 1_000),
     });
+    if (error instanceof CodexCommandRunnerUnavailableError) {
+      res.status(error.status).json({
+        ...error.toHttpBody(),
+        fork: publicFork(failed, true),
+      });
+      return;
+    }
     res.status(502).json({
       error: message,
       code: "upstream_failed",

@@ -25,6 +25,10 @@ import {
   sendLocalCodexEphemeralMessage,
   startLocalEphemeralCodexThread,
 } from "../providers/codex/ephemeralTurn.js";
+import {
+  preflightCodexCommandRunner,
+  type CodexRuntimePermission,
+} from "../providers/codex/commandRunnerCapability.js";
 import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js";
 import { mapThread } from "../sessions.js";
 import { rememberSummary } from "./cache.js";
@@ -67,6 +71,7 @@ export interface HandoffSendExistingParams {
   effort?: string | null;
   mode?: string | null;
   permission?: string | null;
+  skipCommandRunnerPreflight?: boolean;
 }
 
 export interface HandoffCreateAndSendParams {
@@ -104,6 +109,12 @@ function codexPermissionPolicies(permission: string | null | undefined) {
     };
   }
   return {};
+}
+
+function codexPermission(permission: string | null | undefined): CodexRuntimePermission {
+  return permission === "readonly" || permission === "workspace" || permission === "full"
+    ? permission
+    : "default";
 }
 
 const defaultTranscriptReader = createDefaultTranscriptReader();
@@ -226,6 +237,14 @@ export async function dispatchToExistingSession(
     return { sessionId, turnId: outcome.turnId };
   }
   const connection = connectionFor(userId, host);
+  if (!params.skipCommandRunnerPreflight) {
+    await preflightCodexCommandRunner({
+      request: connection,
+      host,
+      permission: codexPermission(permission),
+      cwd,
+    });
+  }
   await connection.request("thread/resume", { threadId: sessionId }, 30_000);
   const turnParams: Record<string, unknown> = { threadId: sessionId, clientUserMessageId: clientId, input: items };
   if (model) turnParams.model = model;
@@ -290,6 +309,12 @@ export async function createAndDispatchSession(
     registerManagedCodexInput(host, sessionId);
   } else {
     const connection = connectionFor(userId, host);
+    await preflightCodexCommandRunner({
+      request: connection,
+      host,
+      permission: codexPermission(permission),
+      cwd,
+    });
     const created = await connection.request<{ thread?: unknown }>("thread/start", startParams, 90_000);
     const mapped = mapThread(created?.thread);
     sessionId = mapped.id?.trim() ?? "";
@@ -300,6 +325,7 @@ export async function createAndDispatchSession(
   }
   const sent = await dispatchToExistingSession({
     userId, host, provider: "codex", sessionId, text, cwd, model, effort, permission,
+    skipCommandRunnerPreflight: true,
   });
   return { sessionId, turnId: sent.turnId, title };
 }
