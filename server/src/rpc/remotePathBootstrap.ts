@@ -1,4 +1,5 @@
 import path from "node:path";
+import { quote } from "./ssh.js";
 
 /**
  * Standard POSIX user-space binary directories omitted by non-login SSH shells
@@ -86,6 +87,46 @@ export function wrapRemoteShellCommand(command: string): string {
     return command;
   }
   return `${REMOTE_PATH_BOOTSTRAP_PREFIX} ${trimmed}`;
+}
+
+/**
+ * Enforce the finite-command deadline on the POSIX worker as well as the local
+ * OpenSSH child. Disconnecting the local client is not enough to terminate a
+ * command that detached itself from the SSH channel. `timeout` starts the
+ * wrapped shell in a separate process group and sends KILL to the whole group.
+ */
+export function wrapRemoteDeadlineCommand(
+  command: string,
+  timeoutMs: number,
+): string {
+  const trimmed = command.trim();
+  if (!trimmed || trimmed.includes("\u0000")) {
+    throw new Error("remote shell command is empty or contains a null byte");
+  }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
+    throw new RangeError("timeoutMs must be a non-negative safe integer");
+  }
+  const seconds = Math.max(0.001, timeoutMs / 1_000).toFixed(3);
+  const setsidScript = [
+    "exec 3<&0",
+    `(${trimmed}) <&3 & child=$!`,
+    "exec 3<&-",
+    "(trap 'kill \"$sleeper\" 2>/dev/null; exit 0' TERM INT; " +
+      `sleep ${seconds} & sleeper=$!; wait "$sleeper"; ` +
+      "kill -KILL -- -$$ 2>/dev/null || kill -KILL $$ 2>/dev/null) " +
+      "</dev/null >/dev/null 2>&1 & guard=$!",
+    'wait "$child"; code=$?',
+    'kill "$guard" 2>/dev/null || true',
+    'wait "$guard" 2>/dev/null || true',
+    'exit "$code"',
+  ].join("; ");
+  return (
+    "if command -v timeout >/dev/null 2>&1; then " +
+    `exec timeout -s KILL ${seconds}s sh -c ${quote(trimmed)}; ` +
+    "elif command -v setsid >/dev/null 2>&1 && command -v sleep >/dev/null 2>&1; then " +
+    `exec setsid sh -c ${quote(setsidScript)}; ` +
+    "else printf '%s\\n' 'SOVREL_REMOTE_DEADLINE_UNAVAILABLE: timeout or setsid is required' >&2; exit 125; fi"
+  );
 }
 
 export function isSshCommandExecutable(command: string): boolean {

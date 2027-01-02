@@ -1,29 +1,24 @@
 import crypto from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import net from "node:net";
 import type { HostConfig } from "../db.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { prepareWindowsSpawn } from "../providers/windowsShim.js";
+import {
+  runFiniteProcess,
+  type FiniteProcessLimits,
+  type FiniteProcessResult,
+  type FiniteProcessSpec,
+} from "./finite-process.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
-import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
+import {
+  wrapRemoteDeadlineCommand,
+  wrapRemoteShellCommand,
+} from "./remotePathBootstrap.js";
 
-const MAX_REMOTE_STDOUT = 512 * 1024;
-const MAX_REMOTE_STDERR = 64 * 1024;
+export type RemoteAsyncResult = FiniteProcessResult;
 
-export interface RemoteAsyncResult {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-  code: number | null;
-  timedOut: boolean;
-  stdoutOverflow?: boolean;
-}
-
-export interface RemoteAsyncLimits {
-  /** Byte budget for stdout. Defaults to the probe budget. */
-  stdoutLimitBytes?: number;
-  /** Fail and terminate instead of returning a truncated stdout prefix. */
-  failOnStdoutOverflow?: boolean;
+export interface RemoteAsyncLimits extends FiniteProcessLimits {
   /** Skip POSIX PATH/nvm.sh bootstrap for fast self-contained commands (e.g. telemetry). */
   skipPathBootstrap?: boolean;
   /** Opt in to POSIX OpenSSH ControlMaster connection reuse. */
@@ -77,9 +72,15 @@ export function runRemote(
       code: result.status,
     };
   }
+  const remote = wrapRemoteShellCommand(remoteCommand(config, command));
   const result = spawnSync(
     "ssh",
-    [...sshArgs(config), wrapRemoteShellCommand(remoteCommand(config, command))],
+    [
+      ...sshArgs(config),
+      config.platform === "win32"
+        ? remote
+        : wrapRemoteDeadlineCommand(remote, timeoutMs),
+    ],
     { timeout: timeoutMs, encoding: "utf8", windowsHide: true },
   );
   return {
@@ -90,157 +91,16 @@ export function runRemote(
   };
 }
 
-/**
- * Non-blocking variant of runRemote for read-only probes. Telemetry must not
- * freeze the Gateway's event loop for a full SSH connect budget, so this
- * collects output asynchronously and keeps the connection timeout separate
- * from the overall command deadline.
- */
-async function execRemoteSpecAsync(
-  config: HostConfig,
-  spec: {
-    command: string;
-    args: string[];
-    shell: boolean;
-    windowsHide: boolean;
-    input?: string | Buffer;
-  },
+function execRemoteSpecAsync(
+  spec: FiniteProcessSpec,
   timeoutMs: number,
   signal?: AbortSignal,
   limits: RemoteAsyncLimits = {},
 ): Promise<RemoteAsyncResult> {
-  const stdoutLimitBytes = limits.stdoutLimitBytes ?? MAX_REMOTE_STDOUT;
-  if (!Number.isSafeInteger(stdoutLimitBytes) || stdoutLimitBytes <= 0) {
-    throw new RangeError("stdoutLimitBytes must be a positive safe integer");
-  }
-  const failOnStdoutOverflow = limits.failOnStdoutOverflow === true;
-  if (signal?.aborted) {
-    return { ok: false, stdout: "", stderr: "remote command cancelled", code: null, timedOut: true };
-  }
-
-  return new Promise<RemoteAsyncResult>((resolve) => {
-    const stdoutChunks: Buffer[] = [];
-    let stdoutBytes = 0;
-    let stderr = "";
-    let timedOut = false;
-    let stdoutOverflow = false;
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let child: ReturnType<typeof spawn> | null = null;
-
-    const finish = (code: number | null, error?: Error): void => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8");
-      signal?.removeEventListener("abort", onAbort);
-      resolve({
-        ok:
-          !error &&
-          !timedOut &&
-          !(failOnStdoutOverflow && stdoutOverflow) &&
-          code === 0,
-        stdout,
-        stderr: error ? error.message : stderr,
-        code,
-        timedOut,
-        ...(stdoutOverflow ? { stdoutOverflow: true } : {}),
-      });
-    };
-    const onAbort = (): void => {
-      timedOut = true;
-      try {
-        child?.kill("SIGTERM");
-      } catch {
-        /* best-effort cancellation */
-      }
-      finish(null);
-      setTimeout(() => {
-        try {
-          child?.kill("SIGKILL");
-        } catch {
-          /* the probe was already abandoned */
-        }
-      }, 1_000);
-    };
-
-    const terminateChild = (): void => {
-      try {
-        child?.kill("SIGTERM");
-      } catch (error) {
-        logManagedDiagnostic(`probe_sigterm_failed code=${managedDiagnosticCode(error)}`);
-      }
-      const killTimer = setTimeout(() => {
-        try {
-          child?.kill("SIGKILL");
-        } catch (error) {
-          logManagedDiagnostic(`probe_sigkill_failed code=${managedDiagnosticCode(error)}`);
-        }
-      }, 1_000);
-      killTimer.unref?.();
-    };
-
-    try {
-      child = spawn(spec.command, spec.args, {
-        stdio: [spec.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-        shell: spec.shell,
-        windowsHide: true,
-        env: config.kind === "ssh"
-          ? undefined
-          : { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
-      });
-      if (spec.input !== undefined) {
-        child.stdin?.on("error", () => {});
-        child.stdin?.end(spec.input);
-      }
-    } catch (error) {
-      resolve({
-        ok: false,
-        stdout: "",
-        stderr: (error as Error).message,
-        code: null,
-        timedOut: false,
-      });
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    timer = setTimeout(() => {
-      timedOut = true;
-      terminateChild();
-      finish(null);
-    }, timeoutMs);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdoutBytes >= stdoutLimitBytes) {
-        stdoutOverflow = true;
-        if (failOnStdoutOverflow) {
-          terminateChild();
-          finish(null);
-        }
-        return;
-      }
-      const remaining = stdoutLimitBytes - stdoutBytes;
-      if (chunk.length <= remaining) {
-        stdoutChunks.push(chunk);
-        stdoutBytes += chunk.length;
-        return;
-      }
-      stdoutOverflow = true;
-      if (!failOnStdoutOverflow) {
-        const prefix = chunk.subarray(0, remaining);
-        stdoutChunks.push(prefix);
-        stdoutBytes += prefix.length;
-        return;
-      }
-      terminateChild();
-      finish(null);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < MAX_REMOTE_STDERR) stderr += chunk.toString("utf8");
-    });
-    child.once("error", (error) => finish(null, error));
-    child.once("close", (code) => finish(code));
+  return runFiniteProcess(spec, {
+    timeoutMs,
+    signal,
+    limits,
   });
 }
 
@@ -253,6 +113,12 @@ export async function runRemoteAsync(
   limits: RemoteAsyncLimits = {},
 ): Promise<RemoteAsyncResult> {
   ensureHostEnabled(config);
+  const remote =
+    config.kind === "ssh"
+      ? limits.skipPathBootstrap
+        ? remoteCommand(config, command)
+        : wrapRemoteShellCommand(remoteCommand(config, command))
+      : "";
   const spec =
     config.kind === "ssh"
       ? {
@@ -261,15 +127,19 @@ export async function runRemoteAsync(
             ...sshArgs(config, connectTimeoutSeconds, {
               controlMaster: Boolean(limits.controlMaster),
             }),
-            limits.skipPathBootstrap
-              ? remoteCommand(config, command)
-              : wrapRemoteShellCommand(remoteCommand(config, command)),
+            config.platform === "win32"
+              ? remote
+              : wrapRemoteDeadlineCommand(remote, timeoutMs),
           ],
           shell: false,
           windowsHide: true,
         }
-      : { ...prepareWindowsSpawn(command[0]!, command.slice(1)), windowsHide: true };
-  return execRemoteSpecAsync(config, spec, timeoutMs, signal, limits);
+      : {
+          ...prepareWindowsSpawn(command[0]!, command.slice(1)),
+          windowsHide: true,
+          env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
+        };
+  return execRemoteSpecAsync(spec, timeoutMs, signal, limits);
 }
 
 /**
@@ -295,7 +165,6 @@ export async function runRemoteRawAsync(
     throw new Error("raw SSH command is empty or invalid");
   }
   return execRemoteSpecAsync(
-    config,
     {
       command: "ssh",
       args: [...sshArgs(config, connectTimeoutSeconds), trimmed],
@@ -320,9 +189,15 @@ export function runRemoteInput(
   if (config.kind !== "ssh") {
     return { ok: false, stdout: "", stderr: "not an ssh host" };
   }
+  const remote = wrapRemoteShellCommand(remoteCommand(config, command));
   const result = spawnSync(
     "ssh",
-    [...sshArgs(config), wrapRemoteShellCommand(remoteCommand(config, command))],
+    [
+      ...sshArgs(config),
+      config.platform === "win32"
+        ? remote
+        : wrapRemoteDeadlineCommand(remote, timeoutMs),
+    ],
     { timeout: timeoutMs, input, encoding: "utf8", windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
   );
   return { ok: result.status === 0, stdout: result.stdout || "", stderr: result.stderr || "" };

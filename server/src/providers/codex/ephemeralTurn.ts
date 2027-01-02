@@ -29,6 +29,10 @@ import {
   type EphemeralSpawnConfig,
 } from "./ephemeralStdio.js";
 import { inspectLocalCodexExternalBusy } from "./writerLock.js";
+import {
+  codexRuntimePermissionFromPolicy,
+  preflightCodexCommandRunner,
+} from "./commandRunnerCapability.js";
 
 export {
   setEphemeralObservedForwarder,
@@ -44,6 +48,7 @@ export interface EphemeralCodexRuntime extends EphemeralSpawnConfig {
   inspectExternalBusy?: typeof inspectLocalCodexExternalBusy;
   interruptExitTimeoutMs?: number;
   requestTimeoutMs?: number;
+  commandRunnerPreflightTimeoutMs?: number;
   pendingThreadIdleMs?: number;
   onObservedNotification?: (userId: string, hostId: string, observed: ObservedCodexEvent) => void;
 }
@@ -62,6 +67,7 @@ export interface EphemeralTurnStartOptions {
   sandboxPolicy?: Record<string, unknown>;
   cwd?: string | null;
   dispatch?: <T>(operation: () => Promise<T>) => Promise<T>;
+  beforeWrite?: () => void;
   runtime?: EphemeralCodexRuntime;
 }
 
@@ -75,6 +81,7 @@ interface QueuedFollowUp {
   clientId: string;
   turnParams: Record<string, unknown>;
   model: string | null;
+  beforeWrite?: () => void;
 }
 
 interface EphemeralPendingRequestEntry {
@@ -260,6 +267,13 @@ class EphemeralCodexWorker {
     const aborted = this.interrupted || status === "interrupted";
     if (!aborted && this.queuedMessages.length > 0 && !this.shuttingDown) {
       const next = this.queuedMessages.shift()!;
+      try {
+        next.beforeWrite?.();
+      } catch {
+        this.queuedMessages.length = 0;
+        void this.finishAndExit();
+        return;
+      }
       this.model = next.model ?? this.model;
       void this.client
         .request<{ turn?: { id?: string } }>(
@@ -367,6 +381,19 @@ export async function startLocalEphemeralCodexThread(options: {
   const cwd = typeof options.params.cwd === "string" ? options.params.cwd : null;
   const client = await spawnAndInitializeEphemeralClient(options.host, cwd, runtime);
   try {
+    const sandboxPolicy =
+      options.params.sandboxPolicy
+      && typeof options.params.sandboxPolicy === "object"
+      && !Array.isArray(options.params.sandboxPolicy)
+        ? options.params.sandboxPolicy as Record<string, unknown>
+        : undefined;
+    await preflightCodexCommandRunner({
+      request: client,
+      host: options.host,
+      permission: codexRuntimePermissionFromPolicy(options.params.sandbox, sandboxPolicy),
+      cwd,
+      timeoutMs: runtime.commandRunnerPreflightTimeoutMs,
+    });
     const result = await client.request<{ thread?: unknown }>(
       "thread/start",
       options.params,
@@ -425,10 +452,19 @@ export async function sendLocalCodexEphemeralMessage(
   if (options.effort) turnParams.effort = options.effort;
   if (options.approvalPolicy) turnParams.approvalPolicy = options.approvalPolicy;
   if (options.sandboxPolicy) turnParams.sandboxPolicy = options.sandboxPolicy;
+  const permission = codexRuntimePermissionFromPolicy(undefined, options.sandboxPolicy);
 
   const existing = activeWorkers.get(key);
   if (existing && !existing.shuttingDown) {
+    await preflightCodexCommandRunner({
+      request: existing.client,
+      host: options.host,
+      permission,
+      cwd: options.cwd,
+      timeoutMs: runtime.commandRunnerPreflightTimeoutMs,
+    });
     if (existing.activeTurnId && (mode === "steer" || options.hasAttachments)) {
+      options.beforeWrite?.();
       await dispatch(() =>
         existing.client.request("turn/steer", {
           threadId: options.threadId,
@@ -443,6 +479,7 @@ export async function sendLocalCodexEphemeralMessage(
       clientId: options.clientId,
       turnParams,
       model: options.model ?? null,
+      ...(options.beforeWrite ? { beforeWrite: options.beforeWrite } : {}),
     });
     return { mode: "queue", queued: true, turnId: existing.activeTurnId };
   }
@@ -493,6 +530,13 @@ export async function sendLocalCodexEphemeralMessage(
         ? parked.client
         : await spawnAndInitializeEphemeralClient(options.host, options.cwd, runtime);
 
+    await preflightCodexCommandRunner({
+      request: client,
+      host: options.host,
+      permission,
+      cwd: options.cwd,
+      timeoutMs: runtime.commandRunnerPreflightTimeoutMs,
+    });
     worker = new EphemeralCodexWorker(
       options.userId,
       options.host,
@@ -522,6 +566,7 @@ export async function sendLocalCodexEphemeralMessage(
       }
     }
 
+    options.beforeWrite?.();
     const turn = await dispatch(() =>
       worker!.client.request<{ turn?: { id?: string } }>(
         "turn/start",
@@ -568,6 +613,7 @@ export async function interruptLocalCodexEphemeralTurn(options: {
   threadId: string;
   turnId?: string;
   dispatch?: <T>(operation: () => Promise<T>) => Promise<T>;
+  beforeWrite?: () => void;
   runtime?: EphemeralCodexRuntime;
 }): Promise<{ turnId: string }> {
   const runtime = options.runtime ?? {};
@@ -598,6 +644,7 @@ export async function interruptLocalCodexEphemeralTurn(options: {
   worker.interrupted = true;
   worker.queuedMessages.length = 0;
   try {
+    options.beforeWrite?.();
     await dispatch(() =>
       worker.client.request("turn/interrupt", { threadId: options.threadId, turnId: target }, 60_000),
     );

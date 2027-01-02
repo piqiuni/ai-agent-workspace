@@ -34,6 +34,47 @@ export interface UsageSpeedBucket {
 export type UsageSpeedActivityState = 'streaming' | 'thinking' | 'idle';
 export type UsageTpsMode = 'end_to_end' | 'post_ttft';
 
+export type UsageTpsMetricState = 'available' | 'stale' | 'unavailable';
+export type UsageTrustedTpsScope = 'active' | 'terminal';
+export type UsageTpsMetricSource =
+  | 'provider_usage'
+  | 'client_stream'
+  | 'client_dispatch_terminal'
+  | 'gateway_stream'
+  | 'gateway_dispatch_terminal';
+export type UsageTpsUnavailableReason =
+  | 'missing_provider_usage'
+  | 'invalid_provider_interval'
+  | 'missing_display_samples'
+  | 'insufficient_display_interval'
+  | 'missing_dispatch'
+  | 'missing_terminal'
+  | 'clock_domain_mismatch'
+  | 'invalid_timing'
+  | 'source_stale';
+
+export interface UsageTpsMetric {
+  value: number | null;
+  unit: 'tokens_per_second';
+  state: UsageTpsMetricState;
+  source: UsageTpsMetricSource;
+  clockDomain: string | null;
+  clientClockDomain: string | null;
+  observedAtClientMonotonicMs: number | null;
+  staleAfterMs: number;
+  tokens: number | null;
+  windowMs: number | null;
+  reason: UsageTpsUnavailableReason | null;
+  contributingTurns?: number;
+}
+
+export interface UsageTrustedTpsMetrics {
+  provider: UsageTpsMetric;
+  display: UsageTpsMetric;
+  endToEnd: UsageTpsMetric;
+  scope?: UsageTrustedTpsScope;
+}
+
 export interface UsageSpeedSessionItem {
   hostId: string;
   hostName: string;
@@ -49,6 +90,7 @@ export interface UsageSpeedSessionItem {
   outputTokens60s: number;
   totalTokens60s: number;
   lastEventAt: number;
+  trustedTps?: UsageTrustedTpsMetrics;
 }
 
 export interface UsageSpeedHostItem {
@@ -62,6 +104,7 @@ export interface UsageSpeedHostItem {
   outputTokens60s: number;
   totalTokens60s: number;
   providers: UsageProviderId[];
+  trustedTps?: UsageTrustedTpsMetrics;
 }
 
 export interface UsageSpeedSnapshot {
@@ -82,6 +125,7 @@ export interface UsageSpeedSnapshot {
   sparkline: UsageSpeedBucket[];
   byHost: UsageSpeedHostItem[];
   activeSessions: UsageSpeedSessionItem[];
+  trustedTps?: UsageTrustedTpsMetrics;
 }
 
 export interface UsageModelPrice {

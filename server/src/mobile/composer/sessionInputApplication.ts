@@ -1,17 +1,13 @@
 import { hostSupportsAgy, interruptAgyConversation, sendAgyMessage } from "../../agy.js";
-import { agentQueueForConfig } from "../../agents.js";
 import { recordQueuedMessageIntent, type HostRow } from "../../db.js";
-import { env } from "../../env.js";
 import { connectionFor, newClientMessageId } from "../../hub.js";
 import { MentionRequestError } from "../../mentions.js";
 import { citationFailureResponse } from "../../mentions/injectContext.js";
 import { resolveOutboundMentionContext } from "../../mentions/injectWorkspaceMentions.js";
 import { ContextError } from "../../pm/context/types.js";
 import { contextForDelivery, projectForContextSession } from "../../pm/context/delivery.js";
-import {
-  interruptLocalCodexEphemeralTurn,
-  sendLocalCodexEphemeralMessage,
-} from "../../providers/codex/ephemeralTurn.js";
+import { interruptLocalCodexEphemeralTurn, sendLocalCodexEphemeralMessage } from "../../providers/codex/ephemeralTurn.js";
+import { preflightCodexCommandRunner } from "../../providers/codex/commandRunnerCapability.js";
 import {
   interruptLocalAgyResume,
   sendLocalAgyResumeMessage,
@@ -27,13 +23,10 @@ import {
 import { syncAcpPromptConfig } from "../../providers/acp/commands.js";
 import { ensureAcpSessionForMessage } from "../../providers/agy/acpHydrate.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
-import { runRemote } from "../../rpc/host-connection.js";
 import { RpcError } from "../../rpc/transport.js";
 import { WorkspaceScopeError } from "../../hostPathScope.js";
-import {
-  InputWriteError,
-  withCodexInput,
-} from "../../codexInput.js";
+import { InputWriteError, withCodexInput } from "../../codexInput.js";
+import { effectiveCodexInputPermission } from "./sessionInputPermission.js";
 import { sessionRuntimeDefaults } from "../../sessionRuntimeDefaults.js";
 import { cachedSession } from "../../sessions.js";
 import {
@@ -52,6 +45,7 @@ import {
   failure,
   inputFailure,
   permissionPolicies,
+  codexRuntimePermissionForSessionInput,
 } from "./sessionInputErrors.js";
 import type {
   ClaudeSessionInputContext,
@@ -62,6 +56,8 @@ import type {
   SessionMessageInput,
   SessionInputTarget,
 } from "./sessionInputTypes.js";
+import { queueMessage } from "./sessionQueueMessage.js";
+export { queueMessage } from "./sessionQueueMessage.js";
 
 export type {
   ClaudeSessionInputContext,
@@ -167,7 +163,7 @@ export async function executeSessionMessageInput(input: SessionMessageInput): Pr
   return result;
 }
 async function runSessionMessageInput(input: SessionMessageInput): Promise<SessionInputExecutionResult> {
-  const { userId, host, target, body, signal } = input;
+  const { userId, host, target, body, signal, beforeWrite } = input;
   const { provider, nativeId, threadId } = target;
   const runtimeDefaults = sessionRuntimeDefaults(userId, host.id, threadId);
   if (
@@ -416,7 +412,17 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
   }
   if (citationContext) items.unshift({ type: "text", text: citationContext.text });
   const mode = String(body.mode ?? "auto");
-  const clientId = newClientMessageId();
+  const effectivePermission = effectiveCodexInputPermission({
+    host, threadId, requested: body.permission, runtimeDefault: runtimeDefaults?.permission,
+    persist: body.persistPermission !== false,
+  });
+  const clientId = input.clientMessageId ?? newClientMessageId();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId)) {
+    return failure(
+      { status: 400, error: "clientMessageId must be a UUID", code: "validation_failed" },
+      { protocolCode: "invalid_params" },
+    );
+  }
   const hasAttachments = items.some(
     (item) => String((item as Record<string, unknown>).type ?? "") !== "text",
   );
@@ -444,9 +450,10 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
       sessionId: threadId,
       label: checkpointLabelFromText(body.text),
     });
-    const policies = permissionPolicies(String(body.permission ?? ""));
+    const policies = permissionPolicies(effectivePermission);
     try {
       const result = await withCodexInput(host, threadId, "structured", async (dispatch) => {
+        beforeWrite?.();
         const outcome = await sendLocalCodexEphemeralMessage({
           userId,
           host,
@@ -461,6 +468,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
           sandboxPolicy: policies.sandboxPolicy,
           cwd: cachedSession(host.id, threadId)?.session.cwd ?? null,
           dispatch,
+          beforeWrite,
         });
         if (outcome.mode === "queue") noteQueueAccepted();
         return outcome;
@@ -473,6 +481,11 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
 
   const connection = connectionFor(userId, host);
   try {
+    const permission = effectivePermission;
+    await preflightCodexCommandRunner({
+      request: connection, host, cwd: codexCwd,
+      permission: codexRuntimePermissionForSessionInput(permission),
+    });
     const result = await withCodexInput(
       host,
       threadId,
@@ -480,6 +493,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
       async (dispatch, managed) => {
         const runningTurnId = await activeTurnId(connection, threadId, managed);
         const queue = async () => {
+          beforeWrite?.();
           if (managed) {
             await dispatch(() =>
               connection.request("thread/queue/add", {
@@ -497,6 +511,8 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
               items,
               String(body.text ?? ""),
               citationContext === null,
+              undefined,
+              beforeWrite,
             ))
           ) {
             throw new Error("could not queue the message");
@@ -504,6 +520,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
           noteQueueAccepted();
         };
         if (runningTurnId && (mode === "steer" || hasAttachments)) {
+          beforeWrite?.();
           await dispatch(() =>
             connection.request("turn/steer", {
               threadId,
@@ -515,6 +532,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
           return { mode: "steer", turnId: runningTurnId };
         }
         if (runningTurnId) {
+          beforeWrite?.();
           await queue();
           return { mode: "queue", queued: true, turnId: runningTurnId };
         }
@@ -550,7 +568,6 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
         if (body.effort || runtimeDefaults?.effort) {
           turnParams.effort = String(body.effort ?? runtimeDefaults?.effort);
         }
-        const permission = String(body.permission ?? runtimeDefaults?.permission ?? "");
         if (permission === "full") {
           turnParams.approvalPolicy = "never";
           turnParams.sandboxPolicy = { type: "dangerFullAccess" };
@@ -561,6 +578,7 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
           turnParams.approvalPolicy = "on-request";
           turnParams.sandboxPolicy = { type: "readOnly" };
         }
+        beforeWrite?.();
         const turn = await dispatch(() =>
           connection.request<{ turn?: { id?: string } }>(
             "turn/start",
@@ -577,59 +595,6 @@ async function runSessionMessageInput(input: SessionMessageInput): Promise<Sessi
   }
 }
 
-export async function queueMessage(
-  connection: ReturnType<typeof connectionFor>,
-  host: HostRow,
-  threadId: string,
-  clientId: string,
-  items: unknown[],
-  text: string,
-  allowLegacyText = true,
-  runLegacyQueue: typeof runRemote = runRemote,
-): Promise<boolean> {
-  const textOnly =
-    allowLegacyText &&
-    !items.some((item) => String((item as Record<string, unknown>).type ?? "") !== "text");
-  if (host.config.kind === "agent" && textOnly && text.trim()) {
-    try {
-      const result = await agentQueueForConfig(host.config, threadId, text);
-      if (result?.ok) return true;
-    } catch (error) {
-      if (!/agent is not connected/i.test((error as Error).message)) throw error;
-    }
-  }
-  if (connection.connected) {
-    try {
-      await connection.request("thread/queue/add", {
-        threadId,
-        clientUserMessageId: clientId,
-        input: items,
-      });
-      return true;
-    } catch (error) {
-      if (!isQueueMethodUnsupported(error)) throw error;
-    }
-  }
-  if (!textOnly || !text.trim()) return false;
-  if (host.config.kind === "agent") return false;
-  const bin = host.config.codexBin || env.codexBin;
-  const result = runLegacyQueue(
-    host.config,
-    [bin, "queue", "--thread", threadId, "--message", text, "--resume"],
-    90_000,
-  );
-  return result.ok;
-}
-
-function isQueueMethodUnsupported(error: unknown): boolean {
-  return (
-    error instanceof RpcError &&
-    (error.code === -32601 ||
-      (error.code === -32600 &&
-        /method not found|unsupported|unknown method/i.test(error.message)))
-  );
-}
-
 export interface SessionInterruptRuntime {
   readonly interruptLocalAgy?: typeof interruptLocalAgyResume;
   readonly interruptAgyConversation?: typeof interruptAgyConversation;
@@ -639,7 +604,7 @@ export async function executeSessionInterruptInput(
   input: SessionInterruptInput,
   runtime: SessionInterruptRuntime = {},
 ): Promise<SessionInputExecutionResult> {
-  const { userId, host, target, body } = input;
+  const { userId, host, target, body, beforeWrite } = input;
   const { provider, nativeId, threadId } = target;
   if (isPaseoSessionId(threadId)) {
     return failure(
@@ -732,6 +697,7 @@ export async function executeSessionInterruptInput(
             threadId,
             turnId: String(body.turnId ?? ""),
             dispatch,
+            beforeWrite,
           }),
       );
       return { ok: true, payload: { ok: true, turnId } };
@@ -749,9 +715,14 @@ export async function executeSessionInterruptInput(
         const target = String(body.turnId ?? "") || (await activeTurnId(connection, threadId, managed));
         if (!target) throw new InputWriteError("conflict", "no running turn");
         const interrupt = () =>
-          dispatch(() =>
-            connection.request("turn/interrupt", { threadId, turnId: target }, 60_000),
-          );
+          dispatch(() => {
+            beforeWrite?.();
+            return connection.request(
+              "turn/interrupt",
+              { threadId, turnId: target },
+              60_000,
+            );
+          });
         try {
           await interrupt();
         } catch (error) {

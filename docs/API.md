@@ -11,6 +11,9 @@ WorkItem archive overlay are documented in [Project execution history](project-r
 Project review preview, explicit confirmation and source conflict behavior are
 documented in [Review drafts](pm-review-drafts.md).
 
+Provider, Display, and End-to-end speed fields and their ordered-event adapter
+contract are documented in [Trusted TPS metrics](trusted-tps-metrics.md).
+
 ## Product health
 
 `GET /api/health` is unauthenticated and returns
@@ -20,6 +23,14 @@ order: `CODEX_HUB_VERSION` from the process supervisor, `version.json` stamped
 into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
 repository `package.json`. `"unknown"` means no readable descriptor was found;
 callers must not treat it as a build identity.
+
+## Web UI asset root
+
+The bundled browser UI is resolved relative to the Gateway installation, not
+the process working directory. Source builds use `web/dist`; packaged resources
+use the sibling `web` directory. `CODEX_HUB_WEB` remains the explicit override,
+relative overrides are resolved from the launch directory, and startup fails
+before listening when the override does not contain `index.html`.
 
 ## Admin diagnostics
 
@@ -735,6 +746,21 @@ stable OpenSSH authentication or host-key text and returns a fixed message; raw
 stderr is never exposed or persisted. Managed-websocket SSH startup captures the
 same bounded tail from its server and tunnel processes.
 
+Non-Agent Hosts also expose `codexCompatibility`. It is the last bounded
+app-server compatibility check, not an independently probed cache:
+
+- `status: "checking"` while `initialize` is in flight;
+- `status: "compatible"` only after the response identifies Codex with one
+  unambiguous version and an absolute `codexHome`;
+- `status: "incompatible"` with a stable `errorCode`, sanitized `message`, and
+  concrete `nextAction` when initialization fails or the response is unusable.
+
+`codexCompatibility` never contains `codexHome` or raw provider stderr. A Host
+does not become `online` or report a connected Codex runtime while the report is
+checking or incompatible. `transportConnected` can remain `true` on an
+incompatible result so clients can distinguish a working SSH/WebSocket
+transport from a provider-protocol failure.
+
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
 use the Gateway process's OS metrics; SSH Hosts run a bounded read-only
 `/proc`/`df` command on the remote machine. Agent Hosts run the same bounded
@@ -1082,7 +1108,8 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid` | `turns`, `itemsView`, `fresh=1` | `{ session, turns: [Turn], nextCursor }` |
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
-| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
+| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | legacy plus `event: snapshot / turn / item / status / usage / session_event / request-state / request / request-invalidated / error`, each progress event carrying `projection` |
+| GET | `/api/hosts/:id/sessions/:sid/projection` | `cursor?` | `{ snapshot, events, nextCursor, cursorReset }` from the same ordered projection as SSE |
 | GET | `/api/hosts/:id/codex/observer` | optional `threadId` | SSE `observer-descriptor` / `codex-observed`; read-only, no replay |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
@@ -1095,6 +1122,10 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control/diagnose` | - | `{ threadId, readOnly, connected, hostStatus, activeTurn, queuedInput, pendingApprovals, pendingRequests, inputControl, blockers, handoffReady }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
+| GET | `/api/agent-messages/targets` | `hostId?`, `providerId?`, `fresh=1` | `channel: "live-agent-message"`, target identities/generations, and separate `readOnlyContextMention: { readOnly: true }` |
+| POST | `/api/agent-messages` | `{ messageId, target, mode: "queue"\|"steer"\|"interrupt", text, expectedTurnId? }` | 202 dispatch receipt; exact retries return the existing 200 receipt |
+| GET | `/api/agent-messages/:messageId` | - | `{ message: AgentMessageRecord }` with separate delivery receipt and turn settlement |
+| GET | `/api/agent-messages/:messageId/events` | `cursor?`, `connectionEpoch?`, `follow=1` | JSON event snapshot or SSE events fenced by generation and connection epoch |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/search` | `q`, `host`, `project`, `provider`, `status`, `archived=0\|1\|all`, `includeContent=0\|1`, `limit`, `fresh=1` | `{ results: [{ session, score, matchedFields, snippet }], total, scannedContent, warnings }` |
 | GET | `/api/sessions/naming/settings` | - | `{ settings, presets }` |

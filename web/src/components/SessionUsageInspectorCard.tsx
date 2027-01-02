@@ -5,6 +5,7 @@ import {
   ApiError,
   type AcpUsage,
   type SessionSummary,
+  type UsageTrustedTpsMetrics,
   type UsageSessionDetailResponse,
 } from '../lib/api';
 import { useT } from '../i18n/store';
@@ -18,12 +19,21 @@ import {
   formatUsd,
 } from '../views/usage/usageFormat';
 import { classifySessionUsageState } from '../lib/sessionUsage';
+import {
+  mergeTrustedTpsWithServerProvider,
+  pickSessionTrustedTps,
+} from '../lib/trustedTps';
+import { subscribeSharedSpeedStream } from '../lib/usageSpeedStream';
+import { TrustedTpsMetrics } from '../views/usage/TrustedTpsMetrics';
 
 export interface SessionUsageInspectorCardProps {
   hostId: string | null;
   sessionId: string | null;
   session?: SessionSummary | null;
   liveUsage?: AcpUsage | null;
+  clientTrustedTps?: UsageTrustedTpsMetrics | null;
+  /** Optional preloaded server snapshot for deterministic SSR/unit tests. */
+  initialServerTrustedTps?: UsageTrustedTpsMetrics | null;
   onOpenUsage?: () => void;
   /** Optional preloaded response for deterministic SSR/unit tests. */
   initialDetail?: UsageSessionDetailResponse | null;
@@ -35,6 +45,8 @@ export function SessionUsageInspectorCard({
   sessionId,
   session = null,
   liveUsage = null,
+  clientTrustedTps = null,
+  initialServerTrustedTps = null,
   onOpenUsage,
   initialDetail = null,
   autoLoad = true,
@@ -48,6 +60,8 @@ export function SessionUsageInspectorCard({
   );
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const [serverTrustedTps, setServerTrustedTps] =
+    useState<UsageTrustedTpsMetrics | null>(initialServerTrustedTps);
   const sessionRefreshKey = [
     session?.updatedAt ?? '',
     session?.status ?? '',
@@ -102,8 +116,22 @@ export function SessionUsageInspectorCard({
     };
   }, [autoLoad, hostId, initialDetail, sessionId, sessionRefreshKey, t]);
 
+  useEffect(() => {
+    setServerTrustedTps(initialServerTrustedTps ?? null);
+    if (!hostId || !sessionId || typeof window === 'undefined') return;
+    return subscribeSharedSpeedStream({
+      onSnapshot: (snapshot) => {
+        setServerTrustedTps(pickSessionTrustedTps(snapshot, hostId, sessionId));
+      },
+    });
+  }, [hostId, initialServerTrustedTps, sessionId]);
+
   if (!hostId || !sessionId) return null;
   void notFound;
+  const trustedTps = mergeTrustedTpsWithServerProvider(
+    clientTrustedTps,
+    serverTrustedTps,
+  );
 
   const liveInput = liveUsage?.inputTokens ?? liveUsage?.lastInputTokens ?? 0;
   const liveCached = liveUsage?.cachedInputTokens ?? liveUsage?.lastCachedInputTokens ?? 0;
@@ -235,6 +263,7 @@ export function SessionUsageInspectorCard({
           <span className={costBadge.className}>{costBadge.label}</span>
         ) : null}
       </header>
+      <TrustedTpsMetrics metrics={trustedTps} />
 
       {loading ? (
         <div className="usage-inspector-card__state">

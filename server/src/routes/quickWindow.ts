@@ -25,6 +25,10 @@ import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } 
 import { createAcpSession, acpSessionSnapshot, hostSupportsAcp } from "../providers/acp.js";
 import { createLocalClaudeSession } from "../providers/claude/localResume.js";
 import { startLocalEphemeralCodexThread } from "../providers/codex/ephemeralTurn.js";
+import {
+  CodexCommandRunnerUnavailableError,
+  preflightCodexCommandRunner,
+} from "../providers/codex/commandRunnerCapability.js";
 import { cachedSummary, mapThread } from "../sessions.js";
 import { rememberSummary } from "../sessions/cache.js";
 import { getUserClaudeResumeMode } from "../db.js";
@@ -131,7 +135,7 @@ async function defaultStartProviderSession(input: {
   }
   if (host.config.kind === "local") {
     const started = await startLocalEphemeralCodexThread({ userId, host, params });
-    registerManagedCodexInput(host, started.sessionId);
+    registerManagedCodexInput(host, started.sessionId, input.permission ?? "default");
     const mapped = mapThread(started.thread);
     rememberSummary(host.id, started.sessionId, mapped);
     return {
@@ -140,10 +144,16 @@ async function defaultStartProviderSession(input: {
     };
   }
   const connection = connectionFor(userId, host);
+  await preflightCodexCommandRunner({
+    request: connection,
+    host,
+    permission: input.permission ?? "default",
+    cwd,
+  });
   const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
   const sid = String((result?.thread as Record<string, unknown> | undefined)?.id ?? "");
   if (!sid) throw new Error("Codex did not return a new thread ID");
-  registerManagedCodexInput(host, sid);
+  registerManagedCodexInput(host, sid, input.permission ?? "default");
   const mapped = mapThread(result.thread);
   rememberSummary(host.id, sid, mapped);
   return { sessionId: sid, session: { ...mapped, cwd, provider: "codex" } };
@@ -471,6 +481,10 @@ export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {})
         },
       });
     } catch (error) {
+      if (error instanceof CodexCommandRunnerUnavailableError) {
+        res.status(error.status).json(error.toHttpBody());
+        return;
+      }
       res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
     }
   });

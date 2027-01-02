@@ -44,6 +44,10 @@ import type {
   UserInputResponse,
 } from './types';
 import { request, requestWithTimeout, jsonBody } from './core';
+import {
+  beginSessionDispatch,
+  cancelSessionDispatch,
+} from '../sessionDispatch';
 
 export function messageAttachments(images: MediaRef[] | undefined): unknown[] {
   if (!images) return [];
@@ -399,18 +403,24 @@ export const sessionsApi = {
     sessionId: string,
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
-    return request<SendMessageResult>(
-      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
-      jsonBody({
-        text: input.text,
-        mode: input.mode ?? 'auto',
-        attachments: messageAttachments(input.images),
-        model: input.model,
-        effort: input.effort,
-        permission: input.permission,
-        ...(input.context ? { context: input.context } : {}),
-      }),
-    );
+    const dispatch = beginSessionDispatch(hostId, sessionId);
+    try {
+      return await request<SendMessageResult>(
+        `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
+        jsonBody({
+          text: input.text,
+          mode: input.mode ?? 'auto',
+          attachments: messageAttachments(input.images),
+          model: input.model,
+          effort: input.effort,
+          permission: input.permission,
+          ...(input.context ? { context: input.context } : {}),
+        }),
+      );
+    } catch (error) {
+      cancelSessionDispatch(dispatch);
+      throw error;
+    }
   },
 
   async interrupt(

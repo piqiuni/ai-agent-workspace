@@ -146,21 +146,37 @@ test("acceptance gates only pass when every declared check passed", () => {
     },
     gateway: {
       health: { ok: true, product: "ai-agent-workspace", version: "0.1.12" },
-      setupStatus: { body: { required: true } },
+      setupStatus: { body: { required: false, localOwnerMode: true } },
       termination: { graceful: true },
       portReleased: true,
     },
     ui: {
       static: { assets: 2, assetFailures: [] },
-      browser: { ok: true },
+      browser: { ok: true, authMode: "local-owner" },
     },
     cleanup: { removed: true },
   };
   const pass = acceptanceGates(passing);
   assert.equal(pass.ok, true);
   assert.equal(Object.values(pass.gates).every(Boolean), true);
+  const sessionPass = acceptanceGates({
+    ...passing,
+    gateway: {
+      ...passing.gateway,
+      setupStatus: { body: { required: true, localOwnerMode: false } },
+    },
+    ui: {
+      ...passing.ui,
+      browser: { ok: true, authMode: "session" },
+    },
+  });
+  assert.equal(sessionPass.ok, true);
 
   const failures = {
+    authEntryValid: {
+      ...passing,
+      ui: { ...passing.ui, browser: { ok: true, authMode: "session" } },
+    },
     gracefulShutdown: {
       ...passing,
       gateway: { ...passing.gateway, termination: { graceful: false } },
@@ -250,6 +266,21 @@ test("Gateway environment drops inherited hub settings before isolation", () => 
       "CODEX_HUB_WEB",
     ],
   );
+
+  const unrelatedLaunch = gatewayEnvironment(
+    { PATH: "C:\\tools", CODEX_HUB_WEB: "C:\\real-user-web" },
+    {
+      gatewayDir: "C:\\temp\\gateway",
+      dataDir: "C:\\temp\\hub-data",
+      port: 19_001,
+      codexHome: "C:\\temp\\local-codex-home",
+      webDir: null,
+      secret: "ephemeral-fixture-secret",
+    },
+  );
+  assert.equal("CODEX_HUB_WEB" in unrelatedLaunch, false);
+  assert.equal(unrelatedLaunch.CODEX_HOME, "C:\\temp\\local-codex-home");
+  assert.equal(unrelatedLaunch.CODEX_HUB_SECRET, "ephemeral-fixture-secret");
 });
 
 test("package metadata fails closed when the filename has no version", async (t) => {

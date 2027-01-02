@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import process from "node:process";
 
+import { spawnSyncCaptured } from "./file-backed-process-capture.mjs";
 import {
   buildSshArgs,
   configFromEnv,
@@ -99,10 +99,8 @@ if (artifacts.issues.length) {
   process.exit(1);
 }
 
-const result = spawnSync("ssh", buildSshArgs(config), {
-  encoding: "utf8",
-  timeout: 20_000,
-  windowsHide: true,
+const result = spawnSyncCaptured("ssh", buildSshArgs(config), {
+  timeoutMs: 20_000,
   maxBuffer: 256 * 1024,
 });
 

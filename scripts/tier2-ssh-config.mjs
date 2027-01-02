@@ -557,7 +557,13 @@ export function buildObserverScript(config) {
 
 export function buildObserverSshArgs(config) {
   const args = buildSshArgs(config).slice(0, -5);
-  args.push("--", `${config.user}@${config.host}`, "sh", "-c", buildObserverScript(config));
+  args.push(
+    "--",
+    `${config.user}@${config.host}`,
+    "sh",
+    "-c",
+    shellQuote(buildObserverScript(config)),
+  );
   return args;
 }
 
@@ -574,7 +580,13 @@ export function buildSshArgs(config) {
     "-o", "IdentitiesOnly=yes",
   ];
   if (config.port !== null) args.push("-p", String(config.port));
-  args.push("--", `${config.user}@${config.host}`, "sh", "-c", buildPreflightScript(config));
+  args.push(
+    "--",
+    `${config.user}@${config.host}`,
+    "sh",
+    "-c",
+    shellQuote(buildPreflightScript(config)),
+  );
   return args;
 }
 

@@ -10,7 +10,7 @@ export interface StreamCallbacks {
 
 export interface StreamHandle {
   close(): void;
-  retry(): void;
+  retry(options?: { resetCursor?: boolean }): void;
 }
 
 export interface StreamOptions {
@@ -61,7 +61,16 @@ function readData(data: string): unknown {
 
 const PERMANENT_HTTP_STATUSES = new Set([400, 401, 403, 404, 409, 410]);
 const HEALTHY_CONNECTION_MS = 5_000;
-const REAL_DATA_EVENTS = new Set(['meta', 'snapshot', 'patch', 'item', 'turn']);
+const REAL_DATA_EVENTS = new Set([
+  'meta',
+  'snapshot',
+  'patch',
+  'item',
+  'turn',
+  'status',
+  'usage',
+  'session_event',
+]);
 
 function sanitizeStreamDetail(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
@@ -225,11 +234,12 @@ export function connectEventStream(
       cleanup();
       callbacks.onPhase('stopped', attempt);
     },
-    retry() {
+    retry(options = {}) {
       if (closed) return;
       terminal = false;
       cleanup();
       attempt = 0;
+      if (options.resetCursor) lastEventId = null;
       callbacks.onPhase('connecting', 0);
       void run('manual retry');
     },

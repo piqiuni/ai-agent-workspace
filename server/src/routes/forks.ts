@@ -29,7 +29,15 @@ import {
   type ForkTargetInput,
 } from "../conversationForks.js";
 import { connectionFor } from "../hub.js";
-import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
+import {
+  codexInputPermission,
+  registerManagedCodexInput,
+  withCodexInput,
+} from "../codexInput.js";
+import {
+  CodexCommandRunnerUnavailableError,
+  preflightCodexCommandRunner,
+} from "../providers/codex/commandRunnerCapability.js";
 import { mapThread } from "../sessions.js";
 import { invalidateSessionListCache } from "./sessions.js";
 import { invalidateSessionIndexSnapshots } from "./conversations.js";
@@ -270,7 +278,11 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const thread = result.thread as Record<string, unknown> | undefined;
       targetNativeId = String(thread?.id ?? "");
       if (!targetNativeId) throw new Error("Codex did not return the forked thread ID");
-      registerManagedCodexInput(targetHost, targetNativeId);
+      registerManagedCodexInput(
+        targetHost,
+        targetNativeId,
+        codexInputPermission(sourceHost, source.nativeId) ?? undefined,
+      );
       const mapped = mapThread(thread);
       session = {
         ...mapped,
@@ -279,6 +291,12 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       };
     } else if (target.providerId === "codex") {
       const connection = connectionFor(user.id, targetHost);
+      await preflightCodexCommandRunner({
+        request: connection,
+        host: targetHost,
+        permission: "default",
+        cwd: targetRoot,
+      });
       const started = await connection.request<{ thread?: unknown }>(
         "thread/start",
         targetRoot ? { cwd: targetRoot } : {},
@@ -352,6 +370,13 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       targetNativeId,
       error: message.slice(0, 1_000),
     });
+    if (error instanceof CodexCommandRunnerUnavailableError) {
+      res.status(error.status).json({
+        ...error.toHttpBody(),
+        fork: publicFork(failed, true),
+      });
+      return;
+    }
     res.status(502).json({
       error: message,
       code: "upstream_failed",

@@ -44,6 +44,8 @@ export * from "./db/delegations.js";
 export * from "./db/delegationWorkerReviews.js";
 export * from "./db/taskOperations.js";
 export * from "./db/queuedMessages.js";
+export * from "./db/agentMessages.js";
+export * from "./db/agentMessageDispatchLease.js";
 export * from "./db/projects.js";
 export * from "./db/conversations.js";
 export * from "./db/sideChats.js";

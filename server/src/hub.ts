@@ -73,15 +73,21 @@ export function respondToRequest(
   result: unknown,
   expectedThreadId?: string,
 ): RequestResponseOutcome {
+  const pending = pendingRequestsFor(userId, hostId).find((request) => request.id === requestId);
+  if (!pending) return "stale";
+  const pendingThreadId =
+    typeof pending.params.threadId === "string" ? pending.params.threadId : undefined;
+  if (expectedThreadId !== undefined && pendingThreadId !== expectedThreadId) return "stale";
+  const boundThreadId = pendingThreadId ?? expectedThreadId;
   const ephemeralOutcome = respondEphemeralRequest(
     userId,
     hostId,
     requestId,
     result,
-    expectedThreadId,
+    boundThreadId,
   );
   if (ephemeralOutcome !== "stale") return ephemeralOutcome;
-  return observedConnectionFor(userId, hostId)?.respond(requestId, result, expectedThreadId) ?? "stale";
+  return observedConnectionFor(userId, hostId)?.respond(requestId, result, boundThreadId) ?? "stale";
 }
 
 function key(userId: string, hostId: string): string {

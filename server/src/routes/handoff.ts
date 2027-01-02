@@ -9,6 +9,7 @@ import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { AcpProviderError } from "../providers/acp.js";
 import { LocalAgyResumeError } from "../providers/agy/localResume.js";
 import { LocalClaudeResumeError } from "../providers/claude/localResume.js";
+import { CodexCommandRunnerUnavailableError } from "../providers/codex/commandRunnerCapability.js";
 import { MentionRequestError } from "../mentions.js";
 import { executeCrossAgentHandoff, HandoffError } from "../sessions/handoff.js";
 import { TurnLeaseBusyError } from "../sessions/turnLease.js";
@@ -32,6 +33,10 @@ function resolveHost(req: Request, res: Response) {
 
 function respondHandoffError(error: unknown, res: Response): void {
   if (error instanceof TurnLeaseBusyError) {
+    res.status(error.status).json(error.toHttpBody());
+    return;
+  }
+  if (error instanceof CodexCommandRunnerUnavailableError) {
     res.status(error.status).json(error.toHttpBody());
     return;
   }

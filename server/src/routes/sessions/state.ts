@@ -36,6 +36,7 @@ import {
   mapTurn,
   readSession,
   searchFiles,
+  type SessionSummary,
 } from "../../sessions.js";
 import {
   normalizeExternalActivity,
@@ -54,16 +55,22 @@ import {
 } from "../../workspaceAutoVerify.js";
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { hostOr404 } from "./shared.js";
+import {
+  latestSessionProjection,
+  observeSessionSnapshot,
+  recentSessionProjection,
+} from "../../sessionProjection/registry.js";
 
 export const sessionStateRouter = express.Router();
 
-function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
+function enrichLocalReadSummary<T extends { session: unknown }>(
   userId: string,
   host: HostRow,
   provider: ProviderId,
   nativeId: string,
   result: T,
 ): T {
+  const currentSession = result.session as { status?: unknown };
   const identityKey = conversationIdentityKey({ providerId: provider, hostId: host.id, nativeId });
   const savedState = getConversationState(userId, identityKey);
   const savedCustomTitle = savedState?.customTitle ?? null;
@@ -85,8 +92,8 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
           externalActivity: null,
         }
       : lockInfo.externalBusy &&
-          result.session.status !== "idle" &&
-          result.session.status !== "error"
+          currentSession.status !== "idle" &&
+          currentSession.status !== "error"
         ? {
             status: "running",
             liveOwner: "external",
@@ -276,20 +283,66 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   }
   const connection = connectionFor(context.userId, context.host);
   try {
-    const result = await readSession(connection, context.host.id, String(req.params.sid), {
+    const sessionId = String(req.params.sid);
+    const fresh = loadAll || String(req.query.fresh ?? "") === "1";
+    const recent = !loadAll && !fresh
+      ? recentSessionProjection(context.userId, context.host.id, sessionId)
+      : null;
+    if (recent) {
+      res.set("Cache-Control", "no-store").json({
+        ...recent,
+        nextCursor: null,
+        hasOlder: recent.projection.hasOlder,
+        warning: null,
+        source: "ordered-projection",
+      });
+      return;
+    }
+    const result = await readSession(connection, context.host.id, sessionId, {
       turns: requestedTurns,
-      fresh: loadAll || String(req.query.fresh ?? "") === "1",
+      fresh,
     });
-    res.json(
-      enrichLocalReadSummary(
-        context.userId,
-        context.host,
-        "codex",
-        String(req.params.sid),
-        result as unknown as { session: Record<string, unknown> },
-      ),
+    const enriched = enrichLocalReadSummary(
+      context.userId,
+      context.host,
+      "codex",
+      sessionId,
+      result,
     );
+    const projected = observeSessionSnapshot({
+      userId: context.userId,
+      host: context.host,
+      providerId: "codex",
+      sessionId,
+      connectionEpoch: connection.connectionEpoch,
+      session: enriched.session as unknown as SessionSummary,
+      turns: enriched.turns,
+      usage: enriched.usage,
+      hasOlder: enriched.hasOlder === true,
+    });
+    res.json({
+      ...enriched,
+      session: projected.projected.session,
+      turns: projected.projected.turns,
+      usage: projected.projected.usage ?? enriched.usage,
+      projection: projected.projected.projection,
+    });
   } catch (error) {
+    const latest = latestSessionProjection(
+      context.userId,
+      context.host.id,
+      String(req.params.sid),
+    );
+    if (latest) {
+      res.set("Cache-Control", "no-store").json({
+        ...latest,
+        nextCursor: null,
+        hasOlder: latest.projection.hasOlder,
+        warning: "stale projection",
+        source: "ordered-projection",
+      });
+      return;
+    }
     const fallback = cachedSession(connection.host.id, String(req.params.sid));
     if (fallback) {
       res.json({ ...fallback, warning: "stale cache" });

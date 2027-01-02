@@ -53,6 +53,7 @@ import type {
   ClaudeSetupState,
   ClaudeTranscriptDetail,
 } from '../../lib/claudeTerminalReadiness';
+import { useSessionProjectionTps } from './useSessionProjectionTps';
 import { useT } from '../../i18n/store';
 import { createSessionHistory } from './sessionHistory';
 import {
@@ -94,6 +95,7 @@ function addApproval(
 }
 
 export function useSessionStream({
+  userId = null,
   store,
   streamRef,
   tabSessionsByHost,
@@ -108,8 +110,12 @@ export function useSessionStream({
   setSession,
   setRunningStarts,
   setError,
+  tpsClock,
 }: UseSessionStreamOptions): SessionStreamController {
   const { t } = useT();
+  const projectionTps = useSessionProjectionTps(
+    `${userId ?? ''}:${streamRef?.key ?? ''}:${streamRetryKey}`,
+  );
   const [structure, setStructure] = useState<TurnView[]>([]);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [hasServerOlder, setHasServerOlder] = useState(false);
@@ -301,7 +307,7 @@ export function useSessionStream({
     const itemBatcher = createItemBatcher<Item>((turnId, item) =>
       store.upsertItem(turnId, item),
     );
-
+    const projectionBridge = projectionTps.open({ userId, hostId, sessionId, providerId: ref.provider, clock: tpsClock });
     const streamCallbacks: StreamCallbacks = {
       onPhase: (phase, attempt, detail) => {
         if (!active) return;
@@ -325,6 +331,17 @@ export function useSessionStream({
       },
       onEvent: (event, data) => {
         if (!active) return;
+        const projection = projectionBridge.onEvent(event, data);
+        const projectionEnvelope = projection.envelope;
+        if (!projection.accept) {
+          if (projection.resync) handle?.retry({ resetCursor: true });
+          return;
+        }
+        if (projection.status) {
+          setSession((current) =>
+            current?.id === sessionId ? { ...current, status: projection.status! } : current,
+          );
+        }
         if (event === 'meta') {
           const record = asRecord(data);
           const sessionRecord = record ? asRecord(record.session) : null;
@@ -440,10 +457,14 @@ export function useSessionStream({
           if (turnStatus && !isRunningStatus(turnStatus)) {
             // Terminal turn: clear the running clock + send indicator even if
             // the trailing `status` event never arrives (cancel / drop).
-            setRunningStarts((current) =>
-              current.get(key) == null ? current : new Map(current).set(key, null),
-            );
-            dispatchSendActivity(false, hostId, sessionId);
+            const terminalAllowed =
+              !projectionEnvelope || !turnId || projectionBridge.canShowIdle(turnId);
+            if (terminalAllowed) {
+              setRunningStarts((current) =>
+                current.get(key) == null ? current : new Map(current).set(key, null),
+              );
+              dispatchSendActivity(false, hostId, sessionId);
+            }
           }
           if (indexedBaseline && turnStatus) {
             const activityAt =
@@ -493,6 +514,13 @@ export function useSessionStream({
         if (event === 'status') {
           const status = readStatusEvent(data);
           if (!status) return;
+          if (
+            status.status === 'idle'
+            && projectionEnvelope
+            && !projectionBridge.canShowIdle(projectionEnvelope.turnId)
+          ) {
+            return;
+          }
           setSession((current) =>
             current?.id === sessionId
               ? normalizeSessionOwnership({
@@ -520,6 +548,23 @@ export function useSessionStream({
                     null,
                 ),
             );
+          }
+          return;
+        }
+        if (event === 'session_event') {
+          const phase = projectionEnvelope?.phase;
+          const status = projection.status;
+          if (status) {
+            setSession((current) =>
+              current?.id === sessionId ? { ...current, status } : current,
+            );
+            patchSessionStatus(hostId, sessionId, status);
+            if (status !== 'running') {
+              markUsageDirty();
+            }
+          }
+          if (phase === 'idle' || phase === 'failed' || phase === 'canceled') {
+            dispatchSendActivity(false, hostId, sessionId);
           }
           return;
         }
@@ -674,10 +719,11 @@ export function useSessionStream({
       }
       closeStream();
       itemBatcher.dispose();
+      projectionBridge.dispose();
       history.close();
       markReadSession(key);
     };
-  }, [streamRef?.key ?? null, streamRetryKey]);
+  }, [streamRef?.key ?? null, streamRetryKey, userId]);
 
   // Terminal tabs own no SSE stream; keep their indexed summary fresh without
   // touching the transcript store.
@@ -730,6 +776,7 @@ export function useSessionStream({
     sessionOpen,
     approvals,
     acpUsage,
+    trustedTps: projectionTps.trustedTps,
     acpConfigOptions,
     swarmEvent,
     swarmSnapshot,

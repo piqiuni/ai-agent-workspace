@@ -4,11 +4,18 @@ import { RpcError } from "./rpc/transport.js";
 
 type Channel = "structured" | "pty";
 type State = "ready" | "reserved" | "dispatching" | "switching" | "outcome_unknown";
+export type CodexInputPermission =
+  | "unknown"
+  | "default"
+  | "readonly"
+  | "workspace"
+  | "full";
 type Row = {
   channel: Channel;
   state: State;
   operation_id: string | null;
   owner_epoch: number;
+  permission_mode: CodexInputPermission;
 };
 type Host = Pick<HostRow, "userId" | "id">;
 
@@ -28,12 +35,22 @@ export class InputWriteError extends Error {
 }
 
 const lookup = db.prepare(`
-  SELECT channel, state, operation_id, owner_epoch FROM codex_input_ownership
+  SELECT channel, state, operation_id, owner_epoch, permission_mode FROM codex_input_ownership
   WHERE user_id = ? AND host_id = ? AND thread_id = ?
 `);
 const register = db.prepare(`
-  INSERT OR IGNORE INTO codex_input_ownership (user_id, host_id, thread_id)
-  SELECT user_id, id, ? FROM hosts WHERE user_id = ? AND id = ?
+  INSERT OR IGNORE INTO codex_input_ownership (user_id, host_id, thread_id, permission_mode)
+  SELECT user_id, id, ?, ? FROM hosts WHERE user_id = ? AND id = ?
+`);
+const updatePermission = db.prepare(`
+  UPDATE codex_input_ownership SET permission_mode = ?
+  WHERE user_id = ? AND host_id = ? AND thread_id = ?
+`);
+const listManagedThreads = db.prepare(`
+  SELECT thread_id FROM codex_input_ownership
+  WHERE user_id = ? AND host_id = ?
+  ORDER BY rowid DESC
+  LIMIT ?
 `);
 const reserve = db.prepare(`
   UPDATE codex_input_ownership SET state = 'reserved', operation_id = ?
@@ -110,8 +127,37 @@ export function recoverAbandonedCodexInputOperations(): void {
 
 recoverAbandonedCodexInputOperations();
 
-export function registerManagedCodexInput(host: Host, threadId: string): void {
-  register.run(threadId, host.userId, host.id);
+export function registerManagedCodexInput(
+  host: Host,
+  threadId: string,
+  permission?: CodexInputPermission,
+): void {
+  register.run(threadId, permission ?? "unknown", host.userId, host.id);
+  if (permission && permission !== "unknown") {
+    updatePermission.run(permission, host.userId, host.id, threadId);
+  }
+}
+
+export function listManagedCodexThreadIds(host: Host, limit = 32): string[] {
+  const boundedLimit = Math.min(Math.max(Number.isSafeInteger(limit) ? limit : 32, 1), 100);
+  return (listManagedThreads.all(host.userId, host.id, boundedLimit) as Array<{ thread_id: string }>)
+    .map((row) => row.thread_id);
+}
+
+export function setCodexInputPermission(
+  host: Host,
+  threadId: string,
+  permission: CodexInputPermission,
+): boolean {
+  if (permission === "unknown") return false;
+  return Number(updatePermission.run(permission, host.userId, host.id, threadId).changes) > 0;
+}
+
+export function codexInputPermission(
+  host: Host,
+  threadId: string,
+): CodexInputPermission | null {
+  return rowFor(host, threadId)?.permission_mode ?? null;
 }
 
 export function codexInputStatus(host: Host, threadId: string) {

@@ -341,5 +341,6 @@ test("buildSshArgs and buildPreflightScript stay pinned and read-only", () => {
   assert.ok(args.includes("IdentitiesOnly=yes"));
   assert.ok(args.includes("StrictHostKeyChecking=yes"));
   assert.ok(args.includes(`GlobalKnownHostsFile=${EMPTY_SSH_CONFIG}`));
+  assert.ok(args.at(-1).startsWith("'") && args.at(-1).endsWith("'"));
   assert.doesNotMatch(buildPreflightScript(config), /apply_patch|thread\/|turn\/|rm |mv |cp |mkdir/);
 });

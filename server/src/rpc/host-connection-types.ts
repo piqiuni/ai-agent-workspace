@@ -1,4 +1,5 @@
 import type { HostErrorKind } from "../probe.js";
+import type { CodexAppServerCompatibilityReport } from "../codexAppServerCompatibility.js";
 import type { Notification, ServerRequest } from "./transport.js";
 
 export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
@@ -12,6 +13,7 @@ export interface HostState {
   error: string | null;
   serverVersion: string | null;
   codexHome: string | null;
+  providerCompatibility: CodexAppServerCompatibilityReport | null;
 }
 
 export type HostEvent = Notification | ServerRequest;

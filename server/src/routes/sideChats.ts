@@ -13,6 +13,7 @@ import {
   subscribeSideChatStream,
 } from "../conversationSideChats.js";
 import { listSafeDirectModelEndpoints } from "../recap/directModelConfig.js";
+import { CodexCommandRunnerUnavailableError } from "../providers/codex/commandRunnerCapability.js";
 import type { SideChatDirectModelSelection, SideChatModeRequest } from "../sideChatContract.js";
 
 export const sideChatsRouter = express.Router();
@@ -31,6 +32,10 @@ function parseDirectModelBody(raw: unknown): SideChatDirectModelSelection | null
 }
 
 function handleError(error: unknown, res: Response): void {
+  if (error instanceof CodexCommandRunnerUnavailableError) {
+    res.status(error.status).json(error.toHttpBody());
+    return;
+  }
   if (error instanceof SideChatError) {
     res.status(error.status).json({ error: error.message, code: error.code });
     return;

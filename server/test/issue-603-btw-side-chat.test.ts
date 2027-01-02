@@ -130,6 +130,9 @@ function createFakeConnection(overrides: {
     },
     async request(method: string, params: Record<string, unknown>) {
       calls.push({ method, params });
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") {
         return { data: overrides.turns ?? [{ id: "t-done", status: "completed" }] };
       }

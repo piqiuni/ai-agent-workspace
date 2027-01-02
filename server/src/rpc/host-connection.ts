@@ -49,6 +49,12 @@ import {
   type ManagedRemoteCleanup,
 } from "./host-managed-process.js";
 import {
+  CodexAppServerCompatibilityError,
+  boundedCodexAppServerInitTimeoutMs,
+  codexAppServerCompatibilityFailure,
+  negotiateCodexAppServer,
+} from "../codexAppServerCompatibility.js";
+import {
   ObservedReplayBuffer,
   type ObservedCodexListener,
   type ObservedReplayResult,
@@ -83,6 +89,7 @@ export class HostConnection {
     error: null,
     serverVersion: null,
     codexHome: null,
+    providerCompatibility: null,
   };
 
   private transport: Transport | null = null;
@@ -485,9 +492,14 @@ export class HostConnection {
   private async open(): Promise<void> {
     const config = this.host.config;
     const previousStatus = this.state.status;
+    const previousVersion = this.state.serverVersion;
     ensureHostEnabled(config);
     this.state.status = "unknown";
     this.state.error = null;
+    this.state.errorKind = null;
+    this.state.serverVersion = null;
+    this.state.codexHome = null;
+    this.state.providerCompatibility = null;
 
     let transport: Transport;
     try {
@@ -591,26 +603,31 @@ export class HostConnection {
       return;
     }
 
+    const timing = {
+      now: this.runtime.now(),
+      versionHint: previousVersion,
+      versionSource: previousVersion ? "previous_initialize" as const : null,
+    };
     try {
-      const init = await transport.request<{
-        userAgent?: string;
-        codexHome?: string;
-      }>(
-        "initialize",
-        {
-          clientInfo: { name: "codex_hub", title: "codex-hub", version: "0.1.0" },
-          capabilities: {
-            experimentalApi: true,
-            ...(config.kind === "ssh" && config.codexSshTransport === "managed-websocket"
-              ? { requiredHumanApproval: true } : {}),
-          },
+      const negotiated = await negotiateCodexAppServer({
+        transport,
+        capabilities: {
+          experimentalApi: true,
+          ...(config.kind === "ssh" && config.codexSshTransport === "managed-websocket"
+            ? { requiredHumanApproval: true } : {}),
         },
-        INIT_TIMEOUT_MS,
-      );
+        timeoutMs: boundedCodexAppServerInitTimeoutMs(
+          this.runtime.initTimeoutMs ?? INIT_TIMEOUT_MS,
+        ),
+        timing,
+        onChecking: (report) => {
+          this.state.providerCompatibility = report;
+        },
+      });
       if (this.transport !== transport || transport.closed) throw new Error("connection closed during initialization");
-      transport.notify("initialized", {});
-      this.state.serverVersion = init?.userAgent ?? null;
-      this.state.codexHome = init?.codexHome ?? null;
+      this.state.serverVersion = negotiated.result.userAgent;
+      this.state.codexHome = negotiated.result.codexHome;
+      this.state.providerCompatibility = negotiated.report;
       this.state.status = "online";
       this.state.lastSeenAt = Date.now();
       this.state.error = null;
@@ -618,16 +635,22 @@ export class HostConnection {
       await this.publishInitializeCapabilities(transport, connectionEpoch);
       this.recordLifecycle(previousStatus, "online", null);
     } catch (error) {
-      const message = (error as Error).message || "initialize failed";
-      const kind = classifyHostError(message, "offline");
-      this.state.status =
-        kind === "auth-required" || kind === "host-key" ? "auth-required" : "offline";
+      const compatibilityError = error instanceof CodexAppServerCompatibilityError
+        ? error
+        : new CodexAppServerCompatibilityError(
+            codexAppServerCompatibilityFailure(error, ["experimentalApi"], timing),
+          );
+      const message = compatibilityError.message;
+      this.state.status = "offline";
       this.state.error = message;
+      this.state.errorKind = "protocol-error";
+      this.state.lastErrorAt = this.runtime.now();
+      this.state.providerCompatibility = compatibilityError.compatibility;
       this.recordLifecycle(previousStatus, this.state.status, message);
       this.detachTransport(transport, connectionEpoch);
       transport.close();
       await this.managedProcesses.stopManagedChildren();
-      throw error;
+      throw compatibilityError;
     }
   }
 

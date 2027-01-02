@@ -1,0 +1,316 @@
+.agent-message-entry,
+.agent-message-entry *,
+.agent-message-backdrop,
+.agent-message-backdrop * {
+  box-sizing: border-box;
+}
+
+.agent-message-entry {
+  position: relative;
+  display: inline-flex;
+}
+
+.agent-message-trigger,
+.agent-message-icon-button,
+.agent-message-send,
+.agent-message-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 28px;
+  min-height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.agent-message-trigger {
+  height: 28px;
+  padding: 0 9px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.agent-message-trigger:hover,
+.agent-message-icon-button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.agent-message-trigger:focus-visible,
+.agent-message-icon-button:focus-visible,
+.agent-message-send:focus-visible,
+.agent-message-modes button:focus-visible,
+.agent-message-dialog select:focus-visible,
+.agent-message-compose textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.agent-message-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim-strong);
+}
+
+.agent-message-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(86dvh, 760px);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.agent-message-dialog__head,
+.agent-message-dialog__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-color: var(--line);
+}
+
+.agent-message-dialog__head {
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-message-dialog__head > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-message-dialog__head h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-ui-strong);
+}
+
+.agent-message-live-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-ui-strong);
+  white-space: nowrap;
+}
+
+.agent-message-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+
+.agent-message-controls label,
+.agent-message-compose {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.agent-message-dialog select,
+.agent-message-compose textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.agent-message-dialog select {
+  height: 32px;
+  padding: 0 8px;
+}
+
+.agent-message-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 0 14px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.agent-message-modes button {
+  min-width: 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.agent-message-modes button:last-child {
+  border-right: 0;
+}
+
+.agent-message-modes button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-ui-strong);
+}
+
+.agent-message-compose {
+  padding: 0 14px;
+}
+
+.agent-message-compose textarea {
+  min-height: 92px;
+  max-height: 32dvh;
+  resize: vertical;
+  padding: 9px 10px;
+  line-height: 1.45;
+}
+
+.agent-message-error,
+.agent-message-warning {
+  margin: 8px 14px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.agent-message-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.agent-message-warning {
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.agent-message-dialog__foot {
+  justify-content: flex-end;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.agent-message-send {
+  padding: 0 11px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface-raised);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-ui-strong);
+}
+
+.agent-message-send:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.agent-message-receipt {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.agent-message-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-message-statuses > span {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.agent-message-statuses > span[data-state="failed"],
+.agent-message-statuses > span[data-state="outcome_unknown"] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.agent-message-statuses > span[data-state="completed"],
+.agent-message-statuses > span[data-state="delivered"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-message-events {
+  display: grid;
+  gap: 2px;
+  max-height: 112px;
+  margin: 9px 0 0;
+  padding: 7px 9px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+  list-style: none;
+}
+
+.agent-message-events li {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-message-events li span {
+  min-width: 20px;
+  color: var(--accent);
+  text-align: right;
+}
+
+.agent-message-final {
+  max-height: 180px;
+  margin: 9px 0 0;
+  padding: 9px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .agent-message-trigger {
+    width: 28px;
+    padding: 0;
+  }
+
+  .agent-message-trigger span {
+    display: none;
+  }
+
+  .agent-message-controls {
+    grid-template-columns: 1fr;
+  }
+}

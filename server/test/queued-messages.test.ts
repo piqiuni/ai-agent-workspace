@@ -49,6 +49,14 @@ appServer.on("connection", (socket) => {
       });
       return;
     }
+    if (request.method === "command/exec") {
+      respond(socket, request.id, {
+        exitCode: 0,
+        stdout: "SOVREL_COMMAND_RUNNER_OK\n",
+        stderr: "",
+      });
+      return;
+    }
     if (request.method === "thread/start") {
       respond(socket, request.id, {
         thread: {

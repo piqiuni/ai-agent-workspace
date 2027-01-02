@@ -227,7 +227,7 @@ export function portInUse(port) {
   });
 }
 
-async function pickFreePort() {
+export async function pickFreePort() {
   for (let attempt = 0; attempt < 40; attempt++) {
     const port = 18_000 + Math.floor(Math.random() * 9_000);
     if (port === USER_GATEWAY_PORT) continue;
@@ -236,7 +236,7 @@ async function pickFreePort() {
   throw new Error("could not find a free isolated port");
 }
 
-async function fetchHealth(port, timeoutMs = 1_000) {
+export async function fetchHealth(port, timeoutMs = 1_000) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -284,7 +284,7 @@ export function readExeVersion(exePath) {
   return parseJson(runPowerShell(script));
 }
 
-function extractMsi(packagePath, extractRoot, logPath) {
+export function extractMsi(packagePath, extractRoot, logPath) {
   const result = spawnSync(
     "msiexec.exe",
     ["/a", packagePath, "/qn", `TARGETDIR=${extractRoot}`, "/l*v", logPath],
@@ -311,7 +311,14 @@ function waitForExit(child, timeoutMs) {
   });
 }
 
-export function gatewayEnvironment(source, { gatewayDir, dataDir, port }) {
+export function gatewayEnvironment(source, {
+  gatewayDir,
+  dataDir,
+  port,
+  codexHome,
+  webDir,
+  secret,
+}) {
   const env = {};
   for (const [key, value] of Object.entries(source)) {
     const normalizedKey = key.toUpperCase();
@@ -324,24 +331,48 @@ export function gatewayEnvironment(source, { gatewayDir, dataDir, port }) {
     }
     env[key] = value;
   }
-  return {
+  const resolved = {
     ...env,
     HOST: "127.0.0.1",
     PORT: String(port),
     CODEX_HUB_DATA: dataDir,
-    CODEX_HUB_WEB: path.join(gatewayDir, "web"),
     CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
     CODEX_HUB_MANAGED: "1",
   };
+  if (webDir === undefined) {
+    resolved.CODEX_HUB_WEB = path.join(gatewayDir, "web");
+  } else if (webDir) {
+    resolved.CODEX_HUB_WEB = webDir;
+  }
+  if (codexHome) resolved.CODEX_HOME = codexHome;
+  if (secret) resolved.CODEX_HUB_SECRET = secret;
+  return resolved;
 }
 
-async function startPackagedGateway({ gatewayDir, dataDir, port, timeoutMs, logDir }) {
+export async function startPackagedGateway({
+  gatewayDir,
+  dataDir,
+  port,
+  timeoutMs,
+  logDir,
+  cwd,
+  codexHome,
+  webDir,
+  secret,
+}) {
   const nodeExe = path.join(gatewayDir, "runtime", "node.exe");
   const entry = path.join(gatewayDir, "server", "dist", "index.js");
-  const env = gatewayEnvironment(process.env, { gatewayDir, dataDir, port });
+  const env = gatewayEnvironment(process.env, {
+    gatewayDir,
+    dataDir,
+    port,
+    codexHome,
+    webDir,
+    secret,
+  });
 
   const child = spawn(nodeExe, [entry], {
-    cwd: gatewayDir,
+    cwd: cwd ?? gatewayDir,
     env,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -388,7 +419,7 @@ async function startPackagedGateway({ gatewayDir, dataDir, port, timeoutMs, logD
   };
 }
 
-async function checkStaticUi(baseUrl) {
+export async function checkStaticUi(baseUrl) {
   const page = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(5_000) });
   if (!page.ok) throw new Error(`GET / returned ${page.status}`);
   const html = await page.text();
@@ -408,7 +439,7 @@ async function checkStaticUi(baseUrl) {
   return { htmlBytes: html.length, assets: assets.length, assetFailures: failures };
 }
 
-async function renderUi(baseUrl) {
+async function renderUi(baseUrl, { localOwnerMode = false } = {}) {
   const browser = await chromium.launch({
     channel: process.env.PLAYWRIGHT_CHANNEL || "msedge",
   });
@@ -418,16 +449,27 @@ async function renderUi(baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 15_000 });
-    await page.locator(".login-card").waitFor({ timeout: 15_000 });
-    const label = await page.locator(".login-mark span").innerText();
+    const expectedSurface = localOwnerMode ? ".console" : ".login-card";
+    await page.locator(expectedSurface).waitFor({ timeout: 15_000 });
+    const loginVisible = await page.locator(".login-card").isVisible().catch(() => false);
+    const consoleVisible = await page.locator(".console").isVisible().catch(() => false);
     const passwordInputs = await page.locator("input[type=password]").count();
     const title = await page.title();
     const bodyText = (await page.locator("body").innerText()).trim();
+    const authMode = localOwnerMode ? "local-owner" : "session";
+    const surfaceMatches = localOwnerMode
+      ? consoleVisible && !loginVisible
+      : loginVisible && passwordInputs > 0;
     return {
-      ok: passwordInputs > 0 && pageErrors.length === 0 && bodyText.length > 0,
+      ok: surfaceMatches && pageErrors.length === 0 && bodyText.length > 0,
+      authMode,
       title,
-      label,
+      label: localOwnerMode
+        ? null
+        : await page.locator(".login-mark span").innerText().catch(() => null),
       passwordInputs,
+      loginVisible,
+      consoleVisible,
       bodyTextLength: bodyText.length,
       pageErrors,
     };
@@ -436,7 +478,7 @@ async function renderUi(baseUrl) {
   }
 }
 
-async function stopPackagedGateway(child) {
+export async function stopPackagedGateway(child) {
   if (child.exitCode !== null) return { graceful: true, forced: false };
   try {
     child.stdin.write("shutdown\n");
@@ -462,6 +504,13 @@ export function processIdentity(processId) {
 }
 
 export function acceptanceGates(report) {
+  const setupStatus = report.gateway?.setupStatus?.body;
+  const localOwnerMode = setupStatus?.localOwnerMode === true;
+  const setupRequired = setupStatus?.required === true;
+  const browserAuthMode = report.ui?.browser?.authMode;
+  const authEntryValid = localOwnerMode
+    ? setupRequired === false && browserAuthMode === "local-owner"
+    : setupRequired === true && browserAuthMode === "session";
   const gates = {
     sha256Matches: report.package?.sha256MatchesExpected === true,
     payloadComplete: report.extraction?.layout?.ok === true,
@@ -477,7 +526,7 @@ export function acceptanceGates(report) {
     gatewayVersionMatchesPackage:
       typeof report.package?.versionFromName === "string" &&
       report.gateway?.health?.version === report.package?.versionFromName,
-    setupRequired: report.gateway?.setupStatus?.body?.required === true,
+    authEntryValid,
     staticAssets: report.ui?.static?.assets > 0 && report.ui?.static?.assetFailures?.length === 0,
     browserUi: report.ui?.browser?.ok === true,
     gracefulShutdown: report.gateway?.termination?.graceful === true,
@@ -607,7 +656,9 @@ export async function runWindowsInstallAcceptance(options) {
       const staticUi = await checkStaticUi(`http://127.0.0.1:${port}`);
       let browserUi;
       try {
-        browserUi = await renderUi(`http://127.0.0.1:${port}`);
+        browserUi = await renderUi(`http://127.0.0.1:${port}`, {
+          localOwnerMode: report.gateway.setupStatus?.body?.localOwnerMode === true,
+        });
       } catch (error) {
         browserUi = { ok: false, error: error.message };
         report.issues.push({ code: "browser-unavailable", message: error.message });

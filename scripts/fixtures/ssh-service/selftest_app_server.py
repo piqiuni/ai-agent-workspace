@@ -238,7 +238,7 @@ def main() -> int:
                     "capabilities": {"experimentalApi": True},
                 },
             )
-            assert init["result"]["userAgent"].startswith("fake-codex-app-server"), init
+            assert init["result"]["userAgent"] == "codex-cli 0.172.0", init
             conn.sendall(
                 masked_frame(0x1, b'{"method":"initialized","params":{}}')
             )

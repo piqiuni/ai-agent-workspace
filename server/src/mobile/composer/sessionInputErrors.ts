@@ -4,6 +4,7 @@ import { InputWriteError } from "../../codexInput.js";
 import { AcpProviderError } from "../../providers/acp.js";
 import { LocalAgyResumeError } from "../../providers/agy/localResume.js";
 import { LocalClaudeResumeError } from "../../providers/claude/localResume.js";
+import { CodexCommandRunnerUnavailableError } from "../../providers/codex/commandRunnerCapability.js";
 import type { ResolvedSessionAttachments } from "../../sessions/inputAttachments.js";
 import { TurnLeaseBusyError } from "../../sessions/turnLease.js";
 import type { SessionInputFailure } from "./sessionInputTypes.js";
@@ -12,6 +13,17 @@ export interface InputError {
   readonly status: number;
   readonly error: string;
   readonly code: string;
+}
+
+export class SessionInputPreconditionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SessionInputPreconditionError";
+  }
 }
 
 export function failure(
@@ -49,6 +61,21 @@ export function attachmentFailure(
 }
 
 export function inputFailure(error: unknown): SessionInputFailure {
+  if (error instanceof SessionInputPreconditionError) {
+    return failure(
+      { status: error.status, error: error.message, code: error.code },
+      { protocolCode: "conflict" },
+    );
+  }
+  if (error instanceof CodexCommandRunnerUnavailableError) {
+    return failure(
+      { status: error.status, error: error.message, code: error.code },
+      {
+        protocolCode: "provider_unsupported",
+        responseBody: error.toHttpBody(),
+      },
+    );
+  }
   if (error instanceof TurnLeaseBusyError) {
     return failure(
       {
@@ -134,4 +161,12 @@ export function permissionPolicies(permission: string): {
     return { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } };
   }
   return {};
+}
+
+export function codexRuntimePermissionForSessionInput(
+  permission: string,
+): "default" | "readonly" | "workspace" | "full" {
+  return permission === "readonly" || permission === "workspace" || permission === "full"
+    ? permission
+    : "default";
 }

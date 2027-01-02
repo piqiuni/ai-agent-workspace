@@ -51,6 +51,10 @@ export interface SessionMessageInput {
   readonly target: SessionInputTarget;
   readonly body: Record<string, unknown>;
   readonly signal: AbortSignal;
+  /** Stable Provider input identity used by cross-host delivery correlation. */
+  readonly clientMessageId?: string;
+  /** Revalidates the target immediately before a Provider write. */
+  readonly beforeWrite?: () => void;
 }
 
 export interface SessionInterruptInput {
@@ -58,4 +62,6 @@ export interface SessionInterruptInput {
   readonly host: HostRow;
   readonly target: SessionInputTarget;
   readonly body: Record<string, unknown>;
+  /** Revalidates the target immediately before a Provider interrupt. */
+  readonly beforeWrite?: () => void;
 }

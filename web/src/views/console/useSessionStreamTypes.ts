@@ -8,18 +8,21 @@ import type {
   ApprovalEvent,
   SessionStatus,
   SessionSummary,
+  UsageTrustedTpsMetrics,
 } from '../../lib/api';
 import type { SessionOpenProgress } from '../../lib/sessionOpenLifecycle';
 import type { StreamPhase } from '../../lib/sse';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
 import type { SessionStreamRef } from '../../lib/sessionStream';
 import type { BoundCapabilityDescriptor } from '../../lib/providerCapability';
+import type { SessionTpsClock } from '../../lib/sessionTpsProjection';
 import type {
   ClaudeSetupState,
   ClaudeTranscriptDetail,
 } from '../../lib/claudeTerminalReadiness';
 
 export interface UseSessionStreamOptions {
+  userId?: string | null;
   store: TranscriptStore;
   streamRef: SessionStreamRef | null;
   tabSessionsByHost: Map<string, SessionSummary[]>;
@@ -46,6 +49,7 @@ export interface UseSessionStreamOptions {
   setSession: Dispatch<SetStateAction<SessionSummary | null>>;
   setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
   setError: Dispatch<SetStateAction<string>>;
+  tpsClock?: SessionTpsClock;
 }
 
 export interface SessionStreamController {
@@ -55,6 +59,7 @@ export interface SessionStreamController {
   sessionOpen: SessionOpenProgress;
   approvals: ApprovalEvent[];
   acpUsage: AcpUsage | null;
+  trustedTps: UsageTrustedTpsMetrics | null;
   acpConfigOptions: AcpConfigOption[];
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;

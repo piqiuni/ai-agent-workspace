@@ -78,6 +78,7 @@ import { sessionsRouter } from "./routes/sessions.js";
 import { claudeResumeRouter, claudeSettingsRouter } from "./routes/claudeResume.js";
 import { toolPolicyRouter } from "./routes/toolPolicy.js";
 import { handoffRouter } from "./routes/handoff.js";
+import { agentMessagesRouter } from "./routes/agentMessages.js";
 import { checkpointsRouter } from "./routes/checkpoints.js";
 import {
   serviceHostProxy,
@@ -109,6 +110,7 @@ import { cliNativeConfigsRouter } from "./routes/cliNativeConfigs.js";
 import { secretBundlesRouter } from "./routes/secretBundles.js";
 import { pluginsRouter } from "./routes/plugins.js";
 import { usageRouter } from "./routes/usage.js";
+import { installSessionProjectionTpsBridge } from "./usage/sessionProjectionTpsBridge.js";
 import { relayQuotaRouter } from "./routes/relayQuota.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
 import { createExternalMcpRouter, createMcpTokensRouter } from "./mcpServer/router.js";
@@ -138,6 +140,7 @@ import { closeAllLocalClaudeResumeTurns } from "./providers/claude/localResume.j
 import { closeAllEphemeralCodexTurns } from "./providers/codex/ephemeralTurn.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env, loadSecret } from "./env.js";
+import { resolveContainedWebFile } from "./webRoot.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
@@ -180,8 +183,8 @@ const app = express();
 app.disable("x-powered-by");
 app.use(securityHeaders);
 const PRODUCT_VERSION = productVersion();
-// A started turn from a previous Gateway process has no observable terminal
-// event. It is unknown, never a successful completion.
+const stopSessionProjectionTpsBridge = installSessionProjectionTpsBridge();
+// A started turn from a previous Gateway process has no observable terminal event.
 recoverAbandonedTurnActivity();
 recoverAbandonedDelegationRuntimeRuns();
 recoverAbandonedDelegationReviewControllers();
@@ -420,6 +423,7 @@ app.use("/api", runtimeMetricsMiddleware());
 app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
+app.use("/api/agent-messages", agentMessagesRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", paseoImportRouter);
 app.use("/api/ssh-config", sshConfigRouter);
@@ -557,9 +561,8 @@ app.use((req: Request, res: Response, next) => {
     next();
     return;
   }
-  const root = path.resolve(env.webDir);
-  const absolute = path.resolve(root, `.${req.path}`);
-  if (!absolute.startsWith(root)) {
+  const absolute = resolveContainedWebFile(env.webDir, req.path);
+  if (!absolute) {
     next();
     return;
   }
@@ -741,6 +744,7 @@ const shutdown = (): void => {
   closeAllProjectDocumentIndexes();
   stopMemoryReclaimLoop();
   stopRuntimeMetrics();
+  stopSessionProjectionTpsBridge();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

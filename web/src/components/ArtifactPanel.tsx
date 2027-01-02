@@ -7,6 +7,7 @@ import type {
   Host,
   MediaRef,
   SessionSummary,
+  UsageTrustedTpsMetrics,
 } from '../lib/api';
 import { basename } from '../lib/format';
 import { mediaTabIdOf } from '../lib/mediaTabs';
@@ -51,6 +52,7 @@ export function ArtifactPanel({
   onOpenSession,
   onOpenUsage,
   liveUsage = null,
+  trustedTps = null,
 }: {
   session: SessionSummary | null;
   structure: TurnView[];
@@ -78,6 +80,7 @@ export function ArtifactPanel({
   onOpenSession?: (hostId: string, sessionId: string) => void;
   onOpenUsage?: () => void;
   liveUsage?: AcpUsage | null;
+  trustedTps?: UsageTrustedTpsMetrics | null;
 }) {
   const { t } = useT();
 
@@ -180,6 +183,7 @@ export function ArtifactPanel({
             sessionId={session.id}
             session={session}
             liveUsage={liveUsage}
+            clientTrustedTps={trustedTps}
             onOpenUsage={onOpenUsage}
           />
         ) : null}

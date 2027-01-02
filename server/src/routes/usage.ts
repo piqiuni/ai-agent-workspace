@@ -14,6 +14,12 @@ import {
 } from "../usage/aggregation.js";
 import { getSpeedSnapshot, subscribeSpeedEvents } from "../usage/speedTracker.js";
 import {
+  attachTrustedTpsMetrics,
+  subscribeTrustedTpsMetrics,
+  trustedTpsReceiptClock,
+  type TrustedTpsReceiptClock,
+} from "../usage/trustedTpsStore.js";
+import {
   acquireSpeedAggregatorStream,
   touchSpeedAggregatorRest,
 } from "../usage/liveHostSpeedAggregator.js";
@@ -59,6 +65,7 @@ export interface UsageRouterDeps {
   syncDeps?: UsageSyncDeps;
   remotePricingDeps?: RemotePricingFetchDeps;
   now?: () => number;
+  tpsClock?: TrustedTpsReceiptClock;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -152,6 +159,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
   registerDefaultLiveSpeedProviders();
   const router = express.Router();
   const clock = deps.now ?? Date.now;
+  const tpsClock = deps.tpsClock ?? trustedTpsReceiptClock;
   const inFlightPricingByUser = new Map<string, Promise<Record<string, unknown>>>();
   const usageReadCache = createSwrReadCache<unknown>({
     id: "usageRead",
@@ -165,7 +173,11 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
     if (!deps.now) touchSpeedAggregatorRest(user.id);
-    res.json(getSpeedSnapshot(user.id, clock()));
+    res.json(attachTrustedTpsMetrics(
+      user.id,
+      getSpeedSnapshot(user.id, clock()),
+      { clock: tpsClock },
+    ));
   });
 
   router.get("/speed/stream", requireUser, (req: Request, res: Response) => {
@@ -190,7 +202,11 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     const writeSnapshot = () => {
       if (closed || res.writableEnded) return;
       clearDecay();
-      const snapshot = getSpeedSnapshot(user.id, clock());
+      const snapshot = attachTrustedTpsMetrics(
+        user.id,
+        getSpeedSnapshot(user.id, clock()),
+        { clock: tpsClock },
+      );
       res.write(`event: speed\ndata: ${JSON.stringify(snapshot)}\n\n`);
       // While tokens were recently streaming or within the 60s decay window,
       // schedule a lightweight decay tick so TPS smoothly transitions back to idle.
@@ -204,13 +220,18 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     };
 
     writeSnapshot();
-    const unsubscribe = subscribeSpeedEvents(user.id, () => {
+    const scheduleSnapshot = () => {
       if (closed || pushTimer) return;
       pushTimer = setTimeout(() => {
         pushTimer = null;
         writeSnapshot();
       }, 120);
-    });
+    };
+    const unsubscribe = subscribeSpeedEvents(user.id, scheduleSnapshot);
+    const unsubscribeTrustedTps = subscribeTrustedTpsMetrics(
+      user.id,
+      scheduleSnapshot,
+    );
     const keepalive = setInterval(() => {
       if (!closed && !res.writableEnded) res.write(": keepalive\n\n");
     }, 15_000);
@@ -221,6 +242,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       clearDecay();
       clearInterval(keepalive);
       unsubscribe();
+      unsubscribeTrustedTps();
       releaseAggregator();
       releaseSse();
       if (!res.writableEnded) res.end();

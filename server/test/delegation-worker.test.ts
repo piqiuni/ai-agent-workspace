@@ -317,6 +317,9 @@ test("summary injection starts an idle conversation and queues into a running on
   const fakeConnection = {
     host: { id: hostId, config: { name: "fixture", kind: "local" } },
     request: async (method: string) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       calls.push(method);
       if (method === "thread/turns/list") return { data: [] };
       if (method === "thread/resume") return {};
@@ -338,6 +341,9 @@ test("summary injection starts an idle conversation and queues into a running on
   const runningConnection = {
     host: { id: hostId, config: { name: "fixture", kind: "local" } },
     request: async (method: string) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       queueCalls.push(method);
       if (method === "thread/turns/list") {
         return { data: [{ id: "turn-running", status: "inProgress" }] };
@@ -384,6 +390,9 @@ test("one summary receipt sends the bounded result exactly once", async () => {
   const fakeConnection = {
     host: { id: hostId, config: { name: "fixture", kind: "local" } },
     request: async (method: string, params: Record<string, unknown>) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       calls.push({ method, params });
       if (method === "thread/turns/list") return { data: [] };
       if (method === "thread/resume") return {};
@@ -459,6 +468,9 @@ test("a queue ACK is accepted as queued input, not as delivered output", async (
   const fakeConnection = {
     host: { id: hostId, config: { name: "fixture", kind: "local" } },
     request: async (method: string) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") {
         return { data: [{ id: "turn-running", status: "inProgress" }] };
       }
@@ -503,6 +515,9 @@ test("a lost summary ACK is outcome_unknown and is never resent", async () => {
   const lostAck = {
     host: { id: hostId, config: { name: "fixture", kind: "local" } },
     request: async (method: string) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") return { data: [] };
       if (method === "thread/resume") return {};
       if (method === "turn/start") {
@@ -657,6 +672,9 @@ test("source blockers end the receipt while the Worker result stays readable", a
   const conflictConnection = {
     host: { id: conflictHost, config: { name: "fixture", kind: "local" } },
     request: async (method: string) => {
+      if (method === "command/exec") {
+        return { exitCode: 0, stdout: "SOVREL_COMMAND_RUNNER_OK\n", stderr: "" };
+      }
       if (method === "thread/turns/list") return { data: [] };
       if (method === "thread/resume") {
         throw new Error("Another channel has input control of this session");
