@@ -186,6 +186,7 @@ test("schema initialization is idempotent and converges legacy columns", async (
       "state",
       "operation_id",
       "owner_epoch",
+      "permission_mode",
     ]),
   );
   assert.ok(columnNames(legacy, "delegation_runtime_runs").has("capability_evidence_json"));

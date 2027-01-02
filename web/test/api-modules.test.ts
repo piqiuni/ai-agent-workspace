@@ -158,6 +158,7 @@ import type {
   VoiceTtsResponse,
   Workspace,
 } from '../src/lib/api';
+import { agentMessagesApi } from '../src/lib/api/agentMessages';
 import { authApi } from '../src/lib/api/auth';
 import { automationApi } from '../src/lib/api/automation';
 import { checkpointsApi } from '../src/lib/api/checkpoints';
@@ -330,6 +331,10 @@ const MODULES = {
   workers: workersApi,
 };
 
+const NAMESPACE_MODULES = {
+  agentMessages: agentMessagesApi,
+} as const;
+
 test('barrel composes every domain module without duplicate methods', () => {
   const seen = new Map<string, string>();
   for (const [module, methods] of Object.entries(MODULES)) {
@@ -340,8 +345,21 @@ test('barrel composes every domain module without duplicate methods', () => {
     }
   }
 
-  assert.deepEqual(Object.keys(api).sort(), [...seen.keys()].sort());
-  assert.deepEqual(Object.keys(api).sort(), [...EXPECTED_METHODS].sort());
+  for (const [ns, methods] of Object.entries(NAMESPACE_MODULES)) {
+    assert.equal(seen.has(ns), false, `namespace ${ns} collides with flat method`);
+    const exported = (api as Record<string, unknown>)[ns];
+    assert.equal(typeof exported, 'object', `namespace ${ns} should be an object`);
+    assert.notEqual(exported, null, `namespace ${ns} should not be null`);
+    const exportedNs = exported as Record<string, unknown>;
+    assert.deepEqual(Object.keys(exportedNs).sort(), Object.keys(methods).sort());
+    for (const method of Object.keys(methods)) {
+      assert.equal(typeof exportedNs[method], 'function', `${ns}.${method} missing`);
+    }
+  }
+
+  const namespaceKeys = Object.keys(NAMESPACE_MODULES);
+  assert.deepEqual(Object.keys(api).sort(), [...seen.keys(), ...namespaceKeys].sort());
+  assert.deepEqual(Object.keys(api).sort(), [...EXPECTED_METHODS, ...namespaceKeys].sort());
   for (const method of EXPECTED_METHODS) {
     assert.equal(typeof (api as Record<string, unknown>)[method], 'function', `${method} missing`);
   }

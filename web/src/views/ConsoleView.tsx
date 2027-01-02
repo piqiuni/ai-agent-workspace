@@ -40,11 +40,7 @@ import { SessionActions } from './console/SessionActions';
 import { useQuickWindowBridge } from './console/useQuickWindowBridge';
 import { SplitStage } from './console/SplitStage';
 import {
-  activeServiceFor,
-  buildWorkspaceTabItems,
-  deriveProjectTitle,
-  inspectorAvailability,
-  unreadSessionKeys,
+  activeServiceFor, buildWorkspaceTabItems, deriveProjectTitle, inspectorAvailability, unreadSessionKeys,
 } from './console/consoleViewModel';
 import { useConsoleNavigation } from './console/useConsoleNavigation';
 import { useConsoleActiveTabSync } from './console/useConsoleActiveTabSync';
@@ -78,14 +74,8 @@ import { useBtwSideChat } from './console/useBtwSideChat';
 import { archiveToggleBlockedReason, lastRunningTurnView, messageOf } from './console/sessionEvents';
 import { useT } from '../i18n/store';
 export { archiveToggleBlockedReason };
-export function ConsoleView({
-  user,
-  onSignedOut,
-  chatLayoutMode,
-}: {
-  user: User;
-  onSignedOut: () => void;
-  chatLayoutMode?: ChatLayoutMode;
+export function ConsoleView({ user, onSignedOut, chatLayoutMode }: {
+  user: User; onSignedOut: () => void; chatLayoutMode?: ChatLayoutMode;
 }) {
   const { t } = useT();
   const store = useRef(new TranscriptStore()).current;
